@@ -16,6 +16,8 @@ next-env.d.ts
 .next-prod
 .next-pg
 .next-qa
+.next-production-qa
+.next-sms
 .next-build
 # Vendor reference server state (never commit signing keys or issued serials)
 vendor/data/
@@ -23,3 +25,7 @@ vendor/data/
 # Docker build contexts / local data
 .data/
 dist/
+
+# Extracted reference plugin sources (never shipped)
+.ref/
+_source/

@@ -17,31 +17,50 @@ and a native Kotlin Multiplatform mobile app.
 
 ### What it is
 
-Rayomand CMS is a self-contained content and commerce platform. It is not a
-WordPress fork and shares none of its look: the admin ("Studio") is a modern
-React app, and the stack is built around PostgreSQL instead of MySQL. It is
-designed to run on a single server with one process tree — the web server and
-the mail engine start and stop together.
+Rayomand CMS is a self-contained content and commerce platform with a native
+React administration workspace ("Studio"), its own publishing and theme
+systems, and a PostgreSQL data layer. It is designed to run on a single server
+with one process tree — the web server and the mail engine start and stop
+together.
 
 ### Features
 
-- **Bilingual by design** — full English and Persian (RTL) UI, per-user language.
-- **Content modeling** — posts, pages, custom content types, terms/taxonomy,
-  a block editor, menus, revisions, media library.
-- **Commerce** — products, cart, checkout, coupons, orders, downloads, shipping
-  zones and tax classes (Iran province/city data included).
+- **Bilingual by design** — full English and Persian (RTL) UI, per-user language,
+  configurable content languages, translation groups, translated URL segments
+  and locale-prefixed publishing routes.
+- **Content modeling** — posts, pages, custom content types/bundles/fields,
+  taxonomy, block editor, revisions, media library, workflow/moderation states,
+  parameterized Views, configuration import/export/sync, layout builder and
+  field/entity access rules.
+- **Commerce** — products, cart, checkout, coupons, orders, refunds, digital
+  downloads, shipping zones and tax classes (Iran province/city data included).
+- **Customer care** — authenticated support tickets, a customer notification
+  feed, available-coupon listings, referral attribution and a public contact
+  form backed by a Studio inbox.
+- **Online payments** — Zarinpal with server-side request verification and a
+  development-only mock provider. Manual payment methods remain available.
 - **SEO** — per-page metadata, Open Graph, JSON-LD, `sitemap.xml`, `robots.txt`,
   RSS feed.
+- **Search Intelligence** — native editor analysis with keyphrase, synonym and
+  distribution checks, readability (including Persian), previously used keyphrase
+  detection, social previews, internal-link suggestions, redirects, structured
+  data, and advisory-only AI writing assistance.
+- **Automation & MCP** — a bundled MCP server so AI agents (Qoder, Claude,
+  Codex, DeepSeek) can drive the whole workspace through scoped bearer tokens,
+  with dry-run, explicit confirmation for destructive calls and a full audit
+  log. See [docs/mcp.md](docs/mcp.md) / [docs/mcp-fa.md](docs/mcp-fa.md).
 - **Built-in mail server** — SMTP (25/587/465), IMAP (143/993), POP3 (110/995),
   DKIM, and a native webmail client. No external SMTP relay required.
 - **SMS** — 12 gateway integrations plus a custom HTTP gateway.
 - **Theme & frontend packages** — install declarative themes (T1), prebuilt
   static apps (T2), or SSR/Node frontends (T3) with per-file integrity checks and
-  Ed25519 license verification. Foreign-CMS packages (T4) are rejected.
+  Ed25519 license verification. Packages built for another CMS (T4) are rejected.
 - **Mobile API** — bearer-token API for the app: auth, bootstrap, notifications,
   content, moderation, device management.
 - **Access & auth** — sessions, roles (administrator/editor/author/subscriber),
-  OTP login, password reset, IP/user blocking, CSV/Excel/VCF export.
+  OTP login, password reset, IP/user blocking, CSV/Excel/VCF export, Telegram
+  sign-in and account linking/unlinking with validated init data and replay
+  protection.
 
 ### Tech stack
 
@@ -49,11 +68,26 @@ the mail engine start and stop together.
 | --- | --- |
 | Web | Next.js 14 (App Router), React 18, TypeScript |
 | Styling | Tailwind CSS |
-| Database | PostgreSQL 14+ |
+| Database | PostgreSQL 14+ only |
 | Mail | Custom engine (SMTP/IMAP/POP3), `mailauth`, `mailparser`, `smtp-server` |
 | Mobile | Kotlin Multiplatform + Compose Multiplatform (Android + iOS) |
 
+PostgreSQL is the only runtime database. Any `data/_legacy/` SQLite files are a
+stale archive from an earlier storage engine: Rayomand CMS never reads them,
+never migrates from them at runtime, and must not use them as a recovery source
+for current data.
+
+For a new manual checkout, the recommended folder name is **`rayomand-cms`**.
+An existing checkout whose folder is still named `wordpress-clone` should keep
+that folder and its configured paths; the historical folder name does not change
+the product's Rayomand identity, and this documentation update does not rename it.
+
 ### Installation — Docker (recommended)
+
+Prerequisite: install **Docker Engine**, keep its daemon running, and install the
+**Docker Compose v2 plugin** (`docker compose version` must work). The generated
+mobile SSH payload uses `sudo` for Git, setup scripts, and Docker, so the SSH user
+must be allowed to run those commands through passwordless `sudo`.
 
 `compose.yaml` is the normal standalone stack: the app plus a bundled
 PostgreSQL container, with host mappings for the web port and the mail ports.
@@ -73,7 +107,10 @@ generates an independent `SETUP_TOKEN` and `MAIL_SESSION_SECRET`. If an older
 `.env` still has split `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` /
 `POSTGRES_PORT` values, it converts them into `DATABASE_URL` and removes the
 split entries. Pass `--web-port 8080` (or set `WEB_PORT` in `.env`) to publish
-a different web port; the default is 3131.
+a different web port; the default is 3131. URLs are validated and credentials
+are percent-encoded; `.env` values are quoted so `$`, `#`, quotes, and
+backslashes stay literal rather than becoming Compose interpolation or new
+entries.
 
 Then open **http://localhost:3131** and paste your `SETUP_TOKEN` to create the
 first administrator account.
@@ -82,13 +119,21 @@ Notes:
 
 - The app container is granted only `NET_BIND_SERVICE` so the mail daemon can
   bind privileged ports; it runs as an unprivileged user.
-- Host ports 25/587/465/143/993/110/995 come from the app container. For
-  **inbound mail** from the internet, port 25 must be reachable; if another
-  mail server on the host already owns it, the stack still runs but external
-  inbound SMTP for Rayomand is not reachable until you choose which server owns
-  that port (see the Coolify section for the same trade-off).
+- Host ports 25/587/465/143/993/110/995 come from the app container. Each host
+  port is configurable independently with `MAIL_*_HOST_PORT`; for example,
+  `MAIL_SMTP_HOST_PORT=2525` publishes container port 25 on host port 2525. A
+  conflicting fixed host port prevents the app container from starting, so move
+  it rather than assuming Compose will skip it. Internet inbound SMTP normally
+  still requires a public port-25 mapping and an MX record pointing to it.
+- `MAIL_SECRET_KEY`, `RAYOMAND_INTERNAL_ORIGIN`, `RAYOMAND_TRUSTED_PROXIES`, and
+  all internal `MAIL_*_PORT` values are forwarded to the app by every Compose
+  variant. Coolify does not publish mail ports even when host-port variables are
+  present.
 - Named volumes keep PostgreSQL data, frontends, uploads, downloads and app data
-  (mail and logs) across rebuilds.
+  (mail and logs) across rebuilds. For an initialized `pgdata` volume, bootstrap
+  refuses a changed username, password, or database name instead of leaving the
+  app and PostgreSQL with different credentials. Keep the existing `DATABASE_URL`,
+  or back up and deliberately recreate the volume (which erases the database).
 
 ### Deployment — Coolify (`compose.coolify.yaml`)
 
@@ -113,8 +158,16 @@ Coolify then adds the Traefik labels that terminate HTTPS.
    paste a URL whose host is something else (a Coolify-generated name or an
    external server), the bundled stack ignores the host and connects to its own
    `postgres` service using the same username, password and database name; use
-   `compose.external-db.yaml` to target a truly external database.
+   `compose.external-db.yaml` to target a truly external database. The bundled
+   bootstrap also refuses credential/database changes on an already initialized
+   `pgdata` volume so a redeploy cannot silently point the app at unusable
+   credentials.
 5. Deploy. The first build takes a few minutes.
+
+Optional mail encryption and proxy settings (`MAIL_SECRET_KEY`,
+`RAYOMAND_INTERNAL_ORIGIN`, `RAYOMAND_TRUSTED_PROXIES`, and internal
+`MAIL_*_PORT` values) are forwarded when set; only the three values above are
+required.
 
 `compose.coolify.yaml` bundles PostgreSQL and publishes **no** host web or mail
 ports — Traefik routes to the internal `app:3131`. Named volumes keep the
@@ -147,12 +200,13 @@ cp .env.example .env
 docker compose -f compose.external-db.yaml up -d --build
 ```
 
-This file is not the Coolify default; use `compose.coolify.yaml` there, or omit
-its mail mappings if another mail server on the host already owns those ports.
+This file is not the Coolify default; use `compose.coolify.yaml` there. If a host
+mail port is occupied, set the corresponding `MAIL_*_HOST_PORT` in `.env` to a
+free port instead of leaving a conflicting fixed mapping in place.
 
 ### Installation — bare metal / VPS (systemd)
 
-Requirements: Linux, Node 18+, and root or sudo. PostgreSQL 14+ is installed by
+Requirements: Linux, Node 24.15.0+, and root or sudo. PostgreSQL 14+ is installed by
 the provisioning script when it is missing.
 
 ```bash
@@ -167,7 +221,10 @@ sudo env WEB_PORT=3131 bash ./install.sh --yes
 
 `provision-postgres.sh` uses apt, dnf, yum or apk, creates a dedicated
 `rayomand` role and database, and writes `DATABASE_URL`, `SETUP_TOKEN` and
-`MAIL_SESSION_SECRET` into `.env`. Skip it when PostgreSQL already runs: export
+`MAIL_SESSION_SECRET` into `.env`. It first authenticates an existing
+`DATABASE_URL` with `SELECT 1`, or probes local PostgreSQL health and
+administrative credentials; a broken existing server is never replaced just to
+make installation proceed. Skip it when PostgreSQL already runs: export
 `DATABASE_URL` (`DATABASE_URL=... ./install.sh --yes`) or let the installer ask
 for it.
 
@@ -192,6 +249,32 @@ sudo journalctl -u rayomand -f     # logs
 
 Bare-metal data lives in `data/` (mail and logs), `public/uploads/`,
 `public/downloads/` and `public/frontends/` inside the install directory.
+
+Cart identity uses the HttpOnly `ry_cart` cookie. For one release only, an
+absent `ry_cart` causes the server to read an existing `wc_cart`, copy its value
+to `ry_cart`, and continue with the same cart. Do not use a user ID as a cart key.
+
+### Commerce payment configuration
+
+Configure payments in **Studio → Commerce → Settings**, not with invented
+frontend environment variables. Zarinpal requires its enabled flag and merchant
+ID; its sandbox mode defaults on and its callback base defaults empty, in which
+case payment start uses the configured site origin or the proxy-aware public
+request origin. The `mock` provider is available
+only outside production and only when explicitly enabled; it makes no real
+charge.
+
+Zarinpal amounts are normally **IRR**. Configure the shop and order currency
+consistently, normally IRR, and ensure the gateway amount matches the order
+currency and total exactly. The provider sends a rounded whole-unit amount and
+no currency field: there is no frontend conversion or client-supplied total.
+Checkout creates an order; only a verified provider callback proves online
+payment success. Refunds remain administrator-recorded manual accounting, not
+automatic gateway transfers.
+
+For optional order bot notifications, `super_admin_bot_url` is an
+operator-configured complete send endpoint. Its default is empty, no host is
+assumed, and sending is skipped until both the endpoint and recipients are set.
 
 ### Secrets and the setup token
 
@@ -233,25 +316,25 @@ full details.
 
 **Install the CMS from your phone (mobile installer 1.2.0):** on the sign-in
 screen tap **"Install the CMS on your server"**. The app asks for server
-address, SSH user, install directory and web port, then produces a ready-to-run
-command that clones or updates this repository and starts the stack — copy it
-and run it over SSH. The app never opens the SSH connection, so no server
-credentials pass through the phone.
+address, SSH user, install directory and web port, then produces one safe command
+with a quoted `ssh -- … 'bash -s' <<'REMOTE'` payload. Copy it into your local
+terminal; the app never opens SSH, so no server credentials pass through the
+phone. Inputs are validated and quoted, secrets are generated only on the
+server, and existing git checkouts use `git pull --ff-only`.
 
-The generated commands are idempotent (they `git pull --ff-only` when the
-directory already exists):
+- **Docker:** requires Docker Engine running and the Docker Compose v2 plugin;
+  the remote payload checks both before changing the checkout. It uses
+  passwordless `sudo` for Git, setup scripts, and Docker, then runs
+  `scripts/configure-docker.sh --web-port PORT`, which writes one `DATABASE_URL`
+  and generates `SETUP_TOKEN` plus `MAIL_SESSION_SECRET`, followed by
+  `docker compose up -d --build`.
+- **Bare metal:** runs `scripts/provision-postgres.sh`, which authenticates an
+  existing URL or probes local PostgreSQL health/credentials with `SELECT 1`
+  before deciding whether to install PostgreSQL 14+. Then `install.sh --yes`
+  runs with your `WEB_PORT`. Node 24.15.0+ remains a prerequisite.
 
-- **Docker:** runs `scripts/configure-docker.sh --web-port PORT`, which writes
-  one `DATABASE_URL` and generates `SETUP_TOKEN` plus `MAIL_SESSION_SECRET`,
-  then `docker compose up -d --build`.
-- **Bare metal:** runs `scripts/provision-postgres.sh`, which installs
-  PostgreSQL 14+ from apt, dnf, yum or apk when missing, starts it, creates a
-  dedicated `rayomand` role and database, and writes `DATABASE_URL` and the two
-  secrets. Then `install.sh --yes` runs with your `WEB_PORT`. Node 18+ remains a
-  prerequisite.
-
-Both forms shell-quote every input, and an invalid web port is rejected and
-falls back to 3131.
+An invalid web port is rejected by the screen (the shared generator falls back
+to 3131 for non-UI callers).
 
 **Build it yourself:** JDK 17 and Android SDK (platform 35) for Android; macOS +
 Xcode 15+ for iOS. A prebuilt APK appears on the
@@ -301,6 +384,16 @@ git pull
 ```
 
 Database migrations are forward-only and run automatically on the first request.
+The current ledger runs through **v30**; v18–v30 add support/contact storage,
+referrals, payment attempts, Telegram identities and replay protection, scoped
+OTP metadata, payment/refund idempotency, coupon reservations, notification
+privacy cleanup, ticket read state, contact rate-limit indexing and durable
+payment-confirmation delivery records. Back up PostgreSQL and persistent upload,
+download and frontend storage before upgrading.
+
+Run `npm run test:commerce` for the commerce smoke suite. `npm run test:woo`
+remains as a temporary one-release alias to the same `commerce-smoke.mjs`
+entrypoint; new automation should use `test:commerce`.
 
 ### License
 
@@ -343,31 +436,44 @@ Dockerfile      Multi-stage production image
 
 ### این پروژه چیست
 
-رایومند یک پلتفرم یکپارچه برای انتشار محتوا و فروشگاه اینترنتی است، با پشتیبانی
-کامل از دو زبان فارسی و انگلیسی. این پروژه فورک وردپرس نیست و ظاهر آن هم شبیه
-وردپرس نیست: پنل مدیریت («استودیو») یک اپلیکیشن مدرن React است و پایگاه داده
-PostgreSQL جای MySQL را گرفته است. برای اجرا روی یک سرور واحد طراحی شده؛ وب‌سرور
-و موتور ایمیل در یک فرایند والد با هم بالا می‌آیند و با هم خاموش می‌شوند.
+رایومند یک پلتفرم یکپارچه برای انتشار محتوا و فروشگاه اینترنتی است، با
+پشتیبانی کامل از رابط فارسی و انگلیسی، فضای مدیریت بومی React («استودیو»)،
+سامانهٔ اختصاصی انتشار محتوا و قالب، و لایهٔ دادهٔ PostgreSQL. برای اجرا روی
+یک سرور واحد طراحی شده؛ وب‌سرور و موتور ایمیل در یک فرایند والد با هم بالا
+می‌آیند و با هم خاموش می‌شوند.
 
 ### امکانات
 
-- **دوزبانه از پایه** — رابط کامل انگلیسی و فارسی (راست‌به‌چپ)، زبان به‌ازای هر کاریر.
-- **مدل‌سازی محتوا** — نوشته‌ها، برگه‌ها، انواع محتوای دلخواه، دسته/برچسب،
-  ویرایشگر بلوکی، فهرست‌ها، نسخه‌ها، کتابخانهٔ رسانه.
-- **فروشگاه** — محصولات، سبد خرید، تسویه‌حساب، کد تخفیف، سفارش‌ها، دانلود،
-  مناطق ارسال و رده‌های مالیات (شامل دادهٔ استان/شهر ایران).
+- **دوزبانه از پایه** — رابط کامل انگلیسی و فارسی (راست‌به‌چپ)، زبان به‌ازای هر
+  کاربر، زبان‌های قابل تنظیم محتوا، گروه‌های ترجمه، بخش‌های ترجمه‌شدهٔ نشانی و
+  مسیرهای انتشار محتوا با پیشوند زبان.
+- **مدل‌سازی محتوا** — نوشته‌ها، برگه‌ها، انواع محتوای دلخواه، bundle و فیلد،
+  دسته/برچسب، ویرایشگر بلوکی، فهرست‌ها، نسخه‌ها، کتابخانهٔ رسانه، وضعیت‌ها و
+  انتقال‌های تأیید محتوا، Views پارامتری، ورود/خروج/همگام‌سازی پیکربندی،
+  سازندهٔ چیدمان و قواعد دسترسی به موجودیت و فیلد.
+- **فروشگاه** — محصولات، سبد خرید، تسویه‌حساب، کد تخفیف، سفارش‌ها، بازپرداخت،
+  دانلود، مناطق ارسال و رده‌های مالیات (شامل دادهٔ استان/شهر ایران).
+- **پشتیبانی مشتری** — تیکت با احراز هویت، فهرست اعلان مشتری، نمایش کدهای
+  تخفیف، ارجاع کاربر و فرم تماس عمومی با صندوق ورودی در استودیو.
+- **پرداخت آنلاین** — زرین‌پال با تأیید سمت سرور و درگاه آزمایشی مخصوص توسعه.
+  روش‌های پرداخت دستی نیز در دسترس‌اند.
 - **سئو** — متادیتای هر صفحه، Open Graph، JSON-LD، `sitemap.xml`، `robots.txt`،
   فید RSS.
+- **هوش جستجو** — تحلیل بومی در ویرایشگر شامل بررسی کلمهٔ کلیدی، مترادف‌ها و
+  توزیع آن، خوانایی (از جمله فارسی)، تشخیص تکرار کلمهٔ کلیدی، پیش‌نمایش شبکه‌های
+  اجتماعی، پیشنهاد پیوند داخلی، تغییرمسیرها، دادهٔ ساختاریافته و کمک نوشتاری
+  هوش مصنوعی صرفاً مشورتی.
 - **سرور ایمیل داخلی** — SMTP (25/587/465)، IMAP (143/993)، POP3 (110/995)،
   DKIM، و کلاینت وب‌میل بومی. نیازی به رلهٔ SMTP خارجی نیست.
 - **پیامک** — اتصال به ۱۲ درگاه آماده به‌علاوهٔ یک درگاه HTTP سفارشی.
 - **بستهٔ قالب و فرانت‌اند** — نصب قالب‌های اعلانی (T1)، اپ‌های استاتیک آمادهٔ
   اجرا (T2)، یا فرانت‌اند SSR/Node (T3) با بررسی صحت فایل‌ها و تأیید لایسنس با
-  امضای Ed25519. بسته‌های مربوط به CMS دیگر (T4) رد می‌شوند.
+  امضای Ed25519. بسته‌های ساخته‌شده برای CMS دیگر (T4) رد می‌شوند.
 - **API موبایل** — API توکن‌محور برای اپ: احراز هویت، بوت‌استرپ، اعلان‌ها،
   محتوا، مدیریت نظرات، مدیریت دستگاه‌ها.
 - **دسترسی و احراز هویت** — نشست‌ها، نقش‌ها (مدیر/ویرایشگر/نویسنده/مشترک)،
-  ورود با کد یک‌بارمصرف، بازیابی رمز، مسدودسازی IP/کاربر، خروجی Excel/CSV/VCF.
+  ورود با کد یک‌بارمصرف، بازیابی رمز، مسدودسازی IP/کاربر، خروجی Excel/CSV/VCF،
+  ورود و اتصال/قطع حساب تلگرام با اعتبارسنجی init data و محافظت از بازپخش.
 
 ### پشتهٔ فناوری
 
@@ -375,11 +481,26 @@ PostgreSQL جای MySQL را گرفته است. برای اجرا روی یک س
 | --- | --- |
 | وب | Next.js 14 (App Router)، React 18، TypeScript |
 | استایل | Tailwind CSS |
-| پایگاه داده | PostgreSQL نسخهٔ ۱۴ به بالا |
+| پایگاه داده | فقط PostgreSQL نسخهٔ ۱۴ به بالا |
 | ایمیل | موتور اختصاصی (SMTP/IMAP/POP3)، `mailauth`، `mailparser`، `smtp-server` |
 | موبایل | Kotlin Multiplatform + Compose Multiplatform (اندروید و iOS) |
 
+PostgreSQL تنها پایگاه دادهٔ اجرایی است. فایل‌های SQLite احتمالی در
+`data/_legacy/` بایگانی کهنه از موتور ذخیره‌سازی قبلی‌اند: رایومند هرگز آن‌ها
+را نمی‌خواند، در زمان اجرا از آن‌ها مهاجرت نمی‌کند و نباید منبع بازیابی دادهٔ
+جاری بدانند.
+
+برای clone دستی جدید، نام پوشهٔ پیشنهادی **`rayomand-cms`** است. اگر پوشهٔ
+فعلی هنوز `wordpress-clone` نام دارد، همان پوشه و مسیرهای تنظیم‌شده حفظ شوند؛
+این نام تاریخی هویت رایومند را تغییر نمی‌دهد و این به‌روزرسانی مستندات پوشه را
+تغییر نام نمی‌دهد.
+
 ### نصب با داکر (پیشنهادی)
+
+پیش‌نیاز: **Docker Engine** نصب و در حال اجرا باشد و افزونهٔ **Docker Compose v2**
+هم موجود باشد (`docker compose version` باید کار کند). payload موبایل برای Git،
+اسکریپت‌های نصب و Docker از `sudo` استفاده می‌کند؛ بنابراین کاربر SSH باید این
+دستورها را بدون درخواست رمز از طریق `sudo` اجرا کند.
 
 فایل `compose.yaml` پشتهٔ معمول و مستقل است: اپ به‌همراه PostgreSQL درون‌ساز، با
 نگاشت پورت وب و پورت‌های ایمیل روی میزبان. رلهٔ ایمیل خارجی و سرور دیتابیس جدا
@@ -399,7 +520,9 @@ docker compose up -d --build
 مقادیر جداگانهٔ `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` /
 `POSTGRES_PORT` باشد، آن‌ها را به `DATABASE_URL` تبدیل و حذف می‌کند. برای پورت وب
 دیگر از `--web-port 8080` (یا `WEB_PORT` در `.env`) استفاده کنید؛ پیش‌فرض ۳۱۳۱
-است.
+است. نشانی‌ها اعتبارسنجی و بخش اعتبارنامهٔ آن‌ها percent-encode می‌شود؛ مقادیر
+`.env` داخل quote امن نوشته می‌شوند تا `$`، `#`، quote و backslash به‌جای
+درج‌شدن در Compose یا ساختن ورودی تازه، Literal بمانند.
 
 سپس **http://localhost:3131** را باز کنید و `SETUP_TOKEN` را وارد کنید تا
 حساب مدیر نخست ساخته شود.
@@ -409,12 +532,19 @@ docker compose up -d --build
 - کانتینر اپ فقط مجوز `NET_BIND_SERVICE` می‌گیرد تا موتور ایمیل بتواند به
   پورت‌های ویژه bind شود؛ خود کانتینر با کاربر غیرروت اجرا می‌شود.
 - پورت‌های میزبان ۲۵/۵۸۷/۴۶۵/۱۴۳/۹۹۳/۱۱۰/۹۹۵ از کانتینر اپ منتشر می‌شوند.
-  برای **دریافت ایمیل** از اینترنت، پورت ۲۵ باید قابل دسترسی باشد؛ اگر سرور
-  ایمیل دیگری روی میزبان از قبل آن را در اختیار دارد، پشته باز هم اجرا می‌شود اما
-  SMTP ورودی بیرونی رایومند در دسترس نیست تا خودتان تصمیم بگیرید کدام سرور مالک
-  آن پورت باشد (همان تصمیم در بخش Coolify توضیح داده شده است).
+  هر پورت میزبان با `MAIL_*_HOST_PORT` مستقل قابل تغییر است؛ مثلاً
+  `MAIL_SMTP_HOST_PORT=2525` پورت ۲۵ کانتینر را روی پورت ۲۵۲۵ میزبان منتشر
+  می‌کند. اگر پورت ثابت میزبان تعارض داشته باشد، کانتینر اپ اجرا نمی‌شود؛ پس
+  پورت را جابه‌جا کنید و فرض نکنید Compose آن را خودکار حذف می‌کند. دریافت SMTP
+  از اینترنت معمولاً همچنان به نگاشت عمومی پورت ۲۵ و رکورد MX متناظر نیاز دارد.
+- `MAIL_SECRET_KEY`، `RAYOMAND_INTERNAL_ORIGIN`، `RAYOMAND_TRUSTED_PROXIES` و
+  همهٔ مقادیر پورت داخلی `MAIL_*_PORT` به اپ در هر سه فایل Compose منتقل می‌شوند.
+  Coolify حتی اگر متغیرهای پورت میزبان تنظیم شده باشند، پورت ایمیلی منتشر نمی‌کند.
 - volumeهای نام‌دار دادهٔ PostgreSQL، فرانت‌اندها، آپلودها، دانلودها و دادهٔ اپ
-  (ایمیل و لاگ) را در بازسازی‌ها نگه می‌دارند.
+  (ایمیل و لاگ) را در بازسازی‌ها نگه می‌دارند. برای volume آماده‌شدهٔ `pgdata`،
+  bootstrap تغییر نام کاربر، رمز یا نام دیتابیس را رد می‌کند تا اپ و PostgreSQL با
+  اعتبارنامه‌های متفاوت باقی نمانند. `DATABASE_URL` فعلی را نگه دارید یا از volume
+  پشتیبان بگیرید و آن را آگاهانه بازسازی کنید (این کار دیتابیس را پاک می‌کند).
 
 ### استقرار با Coolify (`compose.coolify.yaml`)
 
@@ -435,8 +565,14 @@ docker compose up -d --build
    | `MAIL_SESSION_SECRET` | یک `openssl rand -hex 32` جداگانه |
 
    میزبان دیتابیس نام سرویس Compose یعنی `postgres` است. هر کلید را جداگانه
-   بسازید و هیچ‌کدام را برای کاربرد دیگری استفاده نکنید.
+   بسازید و هیچ‌کدام را برای کاربرد دیگری استفاده نکنید. bootstrap هم‌پوشان نیز
+   تغییر اعتبارنامه یا نام دیتابیس روی volume آمادهٔ `pgdata` را رد می‌کند تا
+   بازاستقرار اپ را بی‌صدا با اعتبارنامه‌های نامعتبر رها نکند.
 5. استقرار را اجرا کنید. نخستین ساخت چند دقیقه طول می‌کشد.
+
+تنظیمات اختیاری رمزنگاری ایمیل و پروکسی (`MAIL_SECRET_KEY`،
+`RAYOMAND_INTERNAL_ORIGIN`، `RAYOMAND_TRUSTED_PROXIES` و پورت‌های داخلی
+`MAIL_*_PORT`) در صورت تنظیم منتقل می‌شوند؛ فقط سه مقدار بالا الزامی‌اند.
 
 `compose.coolify.yaml` خودش PostgreSQL را همراه دارد و هیچ پورت وب یا ایمیلی روی
 میزبان منتشر نمی‌کند — Traefik به `app:3131` داخلی مسیر می‌دهد. volumeهای نام‌دار
@@ -469,13 +605,13 @@ cp .env.example .env
 docker compose -f compose.external-db.yaml up -d --build
 ```
 
-این فایل پیش‌فرض Coolify نیست؛ آنجا از `compose.coolify.yaml` استفاده کنید یا
-اگر سرور ایمیل دیگری روی میزبان مالک آن پورت‌هاست، نگاشت‌های ایمیل این فایل را
-حذف کنید.
+این فایل پیش‌فرض Coolify نیست؛ آنجا از `compose.coolify.yaml` استفاده کنید. اگر
+پورت ایمیلی میزبان اشغال است، متغیر متناظر `MAIL_*_HOST_PORT` را در `.env` روی
+یک پورت آزاد بگذارید و نگاشت ثابتِ متعارض را در فایل باقی نگذارید.
 
 ### نصب روی سرور مستقیم (systemd)
 
-پیش‌نیازها: لینوکس، Node نسخهٔ ۱۸ به بالا، و دسترسی root یا sudo. اگر PostgreSQL
+پیش‌نیازها: لینوکس، Node نسخهٔ ۲۴٫۱۵٫۰ به بالا، و دسترسی root یا sudo. اگر PostgreSQL
 ۱۴ به بالا نصب نباشد، اسکریپت آماده‌سازی آن را نصب می‌کند.
 
 ```bash
@@ -490,7 +626,9 @@ sudo env WEB_PORT=3131 bash ./install.sh --yes
 
 `provision-postgres.sh` از apt، dnf، yum یا apk استفاده می‌کند، role و database
 اختصاصی `rayomand` را می‌سازد و `DATABASE_URL`، `SETUP_TOKEN` و
-`MAIL_SESSION_SECRET` را در `.env` می‌نویسد. اگر PostgreSQL از قبل در حال اجراست،
+`MAIL_SESSION_SECRET` را در `.env` می‌نویسد. نخست `DATABASE_URL` موجود را با
+`SELECT 1` اعتبارسنجی می‌کند یا سلامت و اعتبارنامه‌های مدیریتی PostgreSQL محلی را
+بررسی می‌کند؛ سرور موجودِ معیوب برای عبور از نصب جایگزین نمی‌شود. اگر PostgreSQL از قبل در حال اجراست،
 از آن صرف‌نظر کنید: `DATABASE_URL` را export کنید
 (`DATABASE_URL=... ./install.sh --yes`) یا بگذارید نصب‌کننده آن را بپرسد.
 
@@ -517,6 +655,30 @@ sudo journalctl -u rayomand -f     # مشاهدهٔ لاگ‌ها
 
 دادهٔ نصب مستقیم در `data/` (ایمیل و لاگ)، `public/uploads/`،
 `public/downloads/` و `public/frontends/` در پوشهٔ نصب قرار دارد.
+
+هویت سبد خرید در کوکی HttpOnly به نام `ry_cart` نگهداری می‌شود. فقط برای یک
+نسخه، اگر `ry_cart` موجود نباشد سرور `wc_cart` فعلی را می‌خواند، مقدار آن را به
+`ry_cart` می‌نویسد و همان سبد را ادامه می‌دهد. شناسهٔ کاربر را جای کلید سبد
+استفاده نکنید.
+
+### تنظیم پرداخت‌های فروشگاه
+
+پرداخت‌ها را در **استودیو ← فروشگاه ← تنظیمات** تنظیم کنید، نه با متغیرهای
+فرانت‌اند ساختگی. زرین‌پال به فعال‌سازی و شناسهٔ پذیرنده نیاز دارد؛ حالت sandbox
+به‌صورت پیش‌فرض روشن و آدرس پایهٔ callback خالی است و در این حالت آغاز پرداخت از
+origin درخواست استفاده می‌کند. درگاه `mock` فقط خارج از production و با
+فعال‌سازی صریح در دسترس است و هیچ مبلغ واقعی دریافت نمی‌کند.
+
+مبلغ زرین‌پال معمولاً **ریال (IRR)** است. ارز فروشگاه و سفارش را یکسان تنظیم
+کنید، معمولاً IRR، و مطمئن شوید مبلغ درگاه دقیقاً با ارز و مبلغ کل سفارش
+برابر است. درگاه مبلغ را به واحد صحیح گرد می‌کند و فیلد ارز نمی‌فرستد؛ تبدیل
+فرانت‌اندی یا مبلغ کل ارائه‌شده توسط کلاینت وجود ندارد. تسویه‌حساب سفارش می‌سازد
+و فقط callback تأییدشدهٔ درگاه موفقیت پرداخت آنلاین را ثابت می‌کند. بازپرداخت‌ها
+ثبت حسابداری دستی مدیر هستند، نه انتقال خودکار وجه از درگاه.
+
+برای اعلان اختیاری ربات سفارش، `super_admin_bot_url` یک نشانی کامل ارسال است
+که اپراتور تنظیم می‌کند. پیش‌فرض آن خالی است، هیچ میزبانی فرض نمی‌شود و تا
+تنظیم نشدن نشانی و گیرندگان، ارسال انجام نمی‌شود.
 
 ### کلیدها و توکن نصب
 
@@ -564,24 +726,24 @@ Xcode 15 به بالا برای iOS. فایل APK آماده فقط وقتی د�
 
 **نصب CMS از روی گوشی (نصب‌کنندهٔ موبایل نسخهٔ ۱٫۲٫۰):** در صفحهٔ ورود روی
 **«Install the CMS on your server»** بزنید. اپ آدرس سرور، کاربر SSH، مسیر نصب و
-پورت وب را می‌پرسد و سپس دستور آمادهٔ اجرایی می‌سازد که این مخزن را clone یا
-به‌روزرسانی کرده و پشته را بالا می‌آورد — دستور را کپی کنید و با SSH اجرا کنید.
-خود اپ هرگز اتصال SSH باز نمی‌کند، پس هیچ رمز سروری از گوشی عبور نمی‌کند.
+پورت وب را می‌پرسد و یک دستور امن با payload نقل‌شده به صورت
+`ssh -- … 'bash -s' <<'REMOTE'` می‌سازد. آن را در ترمینال محلی کپی و اجرا کنید؛
+خود اپ هرگز اتصال SSH باز نمی‌کند، هیچ رمز سروری از گوشی عبور نمی‌کند و همهٔ
+کلیدها فقط روی سرور ساخته می‌شوند. ورودی‌ها اعتبارسنجی و quote می‌شوند و در
+checkout موجود به‌جای clone از `git pull --ff-only` استفاده می‌شود.
 
-دستورهای تولیدشده idempotent هستند (اگر پوشه از قبل باشد `git pull --ff-only`
-اجرا می‌شود):
+- **Docker:** سرور باید Docker Engine در حال اجرا و افزونهٔ Docker Compose v2
+  داشته باشد؛ payload پیش از تغییر checkout هر دو را بررسی می‌کند. برای Git،
+  اسکریپت‌های نصب و Docker از `sudo` بدون درخواست رمز استفاده می‌کند. سپس
+  `scripts/configure-docker.sh --web-port PORT` یک `DATABASE_URL` و دو کلید
+  مستقل می‌سازد و `docker compose up -d --build` اجرا می‌شود.
+- **نصب مستقیم:** `scripts/provision-postgres.sh` پیش از تصمیم دربارهٔ نصب،
+  `DATABASE_URL` موجود یا سلامت و اعتبارنامه‌های PostgreSQL محلی را با
+  `SELECT 1` بررسی می‌کند. پس از آن `install.sh --yes` با `WEB_PORT` شما اجرا
+  می‌شود. Node نسخهٔ ۲۴٫۱۵٫۰ به بالا همچنان پیش‌نیاز است.
 
-- **Docker:** `scripts/configure-docker.sh --web-port PORT` را اجرا می‌کند که یک
-  `DATABASE_URL` می‌نویسد و `SETUP_TOKEN` و `MAIL_SESSION_SECRET` را می‌سازد،
-  سپس `docker compose up -d --build`.
-- **نصب مستقیم:** `scripts/provision-postgres.sh` را اجرا می‌کند که در صورت نبود
-  PostgreSQL ۱۴+ را از apt، dnf، yum یا apk نصب می‌کند، آن را اجرا می‌کند، role و
-  database اختصاصی `rayomand` را می‌سازد و `DATABASE_URL` و دو کلید را می‌نویسد.
-  سپس `install.sh --yes` با `WEB_PORT` شما اجرا می‌شود. Node 18+ همچنان پیش‌نیاز
-  است.
-
-در هر دو حالت ورودی‌ها با shell quote امن می‌شوند و پورت وب نامعتبر رد شده و به
-۳۱۳۱ برمی‌گردد.
+پورت وب نامعتبر در صفحه رد می‌شود (تولیدکنندهٔ shared برای فراخوانی‌های غیر UI
+به ۳۱۳۱ برمی‌گردد).
 
 ```bash
 cd mobile
@@ -624,7 +786,16 @@ git pull
 ```
 
 مهاجرت‌های پایگاه داده فقط رو به جلو هستند و به‌صورت خودکار در نخستین درخواست
-اجرا می‌شوند.
+اجرا می‌شوند. دفتر مهاجرت فعلی تا **v30** است؛ v18 تا v30 پشتیبانی و صندوق
+تماس، ارجاع کاربر، تلاش‌های پرداخت، هویت تلگرام و محافظت از بازپخش، فرادادهٔ
+محدودشدهٔ OTP، یکتاسازی پرداخت/بازپرداخت، رزرو کوپن، پاک‌سازی حریم اعلان‌ها،
+وضعیت خوانده‌شدن تیکت، ایندکس محدودیت تماس و سوابق ماندگار تحویل تأیید پرداخت
+را اضافه می‌کنند. پیش از ارتقا از PostgreSQL و ذخیره‌سازی ماندگار آپلود، دانلود
+و فرانت‌اند پشتیبان بگیرید.
+
+برای آزمون smoke فروشگاه `npm run test:commerce` را اجرا کنید.
+`npm run test:woo` فقط تا یک نسخهٔ بعد نام مستعار موقت همان ورودی
+`commerce-smoke.mjs` است؛ اتوماسیون جدید باید از `test:commerce` استفاده کند.
 
 ### مجوز
 
