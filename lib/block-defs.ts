@@ -11,7 +11,7 @@ export interface BlockDef {
 export const BLOCK_DEFS: BlockDef[] = [
   { type: "paragraph", label: "Paragraph", icon: "¶", keywords: ["text"], defaults: { text: "" } },
   { type: "heading", label: "Heading", icon: "H", keywords: ["title", "h2"], defaults: { text: "", level: 2 } },
-  { type: "image", label: "Image", icon: "▣", keywords: ["photo", "picture"], defaults: { url: "", alt: "", caption: "" } },
+  { type: "image", label: "Image", icon: "▣", keywords: ["photo", "picture"], defaults: { media_id: null, url: "", alt: "", caption: "", visibility: "public" } },
   { type: "gallery", label: "Gallery", icon: "▦", keywords: ["images"], defaults: { images: [] } },
   { type: "list", label: "List", icon: "≣", keywords: ["bullet", "ul", "ol"], defaults: { ordered: false, items: [""] } },
   { type: "quote", label: "Quote", icon: "❝", keywords: ["blockquote"], defaults: { text: "", citation: "" } },
@@ -22,8 +22,17 @@ export const BLOCK_DEFS: BlockDef[] = [
   { type: "spacer", label: "Spacer", icon: "↕", keywords: ["gap"], defaults: { height: 40 } },
   { type: "html", label: "Custom HTML", icon: "<>", keywords: ["embed"], defaults: { html: "" } },
   { type: "buttons", label: "Buttons", icon: "▢", keywords: ["link", "cta"], defaults: { buttons: [{ text: "Button", url: "" }] } },
-  { type: "cover", label: "Cover", icon: "▧", keywords: ["banner"], defaults: { url: "", text: "" } },
+  { type: "cover", label: "Cover", icon: "▧", keywords: ["banner"], defaults: { media_id: null, url: "", text: "", visibility: "public" } },
   { type: "embed", label: "Embed", icon: "⧉", keywords: ["video", "url"], defaults: { url: "" } },
+  { type: "faq", label: "FAQ", icon: "?", keywords: ["questions", "answers", "discovery"], defaults: { title: "Frequently asked questions", items: [{ question: "", answer: "" }] } },
+  { type: "howto", label: "How-to", icon: "☷", keywords: ["steps", "guide", "instructions"], defaults: { title: "", description: "", duration: "", steps: [{ title: "", text: "", image: "" }] } },
+  { type: "related", label: "Related content", icon: "↗", keywords: ["related", "entity", "links"], defaults: { title: "Related content", items: [{ kind: "link", title: "", url: "" }] } },
+  { type: "siblings", label: "Siblings & subpages", icon: "⑂", keywords: ["pages", "hierarchy", "children"], defaults: { title: "Siblings & subpages", mode: "auto" } },
+  { type: "reading_time", label: "Reading time", icon: "◷", keywords: ["minutes", "estimate"], defaults: {} },
+  { type: "video", label: "Video", icon: "▶", keywords: ["youtube", "vimeo", "watch"], defaults: { title: "", url: "", caption: "" } },
+  { type: "location", label: "Location", icon: "⌖", keywords: ["address", "map", "place"], defaults: { name: "", address: "", locality: "", region: "", postal_code: "", country: "", latitude: "", longitude: "" } },
+  { type: "layout", label: "Reusable layout", icon: "▤", keywords: ["template", "regions"], defaults: { layout_id: null, machine_name: "" } },
+  { type: "section", label: "Reusable section", icon: "▥", keywords: ["region", "template"], defaults: { layout_id: null, machine_name: "", section_id: "", section_machine_name: "" } },
 ];
 
 let counter = 0;

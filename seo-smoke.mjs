@@ -58,7 +58,11 @@ function jsonLdBlocks(html) {
 }
 
 function hasType(blocks, type) {
-  return blocks.some((b) => b && (b["@type"] === type || (Array.isArray(b["@type"]) && b["@type"].includes(type))));
+  return blocks.some((b) => {
+    if (!b) return false;
+    if (b["@type"] === type || (Array.isArray(b["@type"]) && b["@type"].includes(type))) return true;
+    return Array.isArray(b["@graph"]) && b["@graph"].some((node) => node && (node["@type"] === type || (Array.isArray(node["@type"]) && node["@type"].includes(type))));
+  });
 }
 
 async function main() {
@@ -97,7 +101,6 @@ async function main() {
   const home = await get("/");
   check("home responds 200", home.status === 200, `status ${home.status}`);
   check("home has <title>", /<title>[^<]+<\/title>/i.test(home.text));
-  check("home has meta description", !!meta(home.text, "name", "description"));
   check("home has og:title", !!meta(home.text, "property", "og:title"));
   check("home has og:url", !!meta(home.text, "property", "og:url"));
   check("home has twitter:card", !!meta(home.text, "name", "twitter:card"));

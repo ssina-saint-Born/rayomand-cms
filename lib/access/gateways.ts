@@ -19,7 +19,7 @@ export async function setGatewayOption(cls: string, patch: Record<string, any>):
     await setAccessSection(optionKeyFor(cls), patch);
 }
 
-// Shared pattern parser (the SMS gateways\BaseGateway::parse_pattern).
+// Parse a template code and its variables from a message.
 export function parsePattern(message: string): { code: string; vars: Record<string, string> } {
     const result: { code: string; vars: Record<string, string> } = { code: "", vars: {} };
     const normalized = String(message).replace(/\r\n|\n/g, "~");
@@ -41,7 +41,7 @@ export function isPatternMessage(message: string): boolean {
     return String(message || "").startsWith("pattern:");
 }
 
-// HTTP POST helper (the auth helpers\Curl::post) returning parsed JSON.
+// POST a request and parse its JSON response.
 export async function curlPost(url: string, data?: string | null, headers: string[] = []): Promise<any> {
     const finalHeaders = headers.length ? headers : ["Accept: application/json"];
     const res = await fetch(url, {

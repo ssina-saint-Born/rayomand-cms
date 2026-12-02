@@ -28,7 +28,7 @@ export default function FreeDownloadButton({ product, variationId = 0, state, co
 }) {
     const { t: tr } = useI18n();
     const { settings, toast } = useStore();
-    const som = settings?.downloads;
+    const downloads = settings?.downloads;
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState<{
         type: "success" | "error" | "info";
@@ -42,7 +42,7 @@ export default function FreeDownloadButton({ product, variationId = 0, state, co
     const [pending, setPending] = useState<Record<string, any>>({});
     const files = product.files || [];
     const multi = files.length > 1;
-    const display = multi ? som?.display_multi || "button_links" : som?.display_single || "button";
+    const display = multi ? downloads?.display_multi || "button_links" : downloads?.display_single || "button";
     const useCheckboxes = multi && display === "checkboxes";
     async function startDownload(payloadExtra: Record<string, any> = {}) {
         setBusy(true);
@@ -116,7 +116,7 @@ export default function FreeDownloadButton({ product, variationId = 0, state, co
     function onClick() {
         if (useCheckboxes) {
             if (!checked.length) {
-                setMessage({ type: "error", text: som?.checkbox_error_text || "Please select at least one file to download." });
+                setMessage({ type: "error", text: downloads?.checkbox_error_text || "Please select at least one file to download." });
                 return;
             }
             startDownload({ files: checked });
@@ -125,11 +125,11 @@ export default function FreeDownloadButton({ product, variationId = 0, state, co
             startDownload();
         }
     }
-    const btnText = som?.button_text || "Download Now";
+    const btnText = downloads?.button_text || "Download Now";
     const asLink = !multi && display === "link";
     const btnClass = asLink
-        ? `text-shop-purple font-bold hover:underline inline-flex items-center gap-1.5 ${som?.link_class || ""}`
-        : `shop-btn shop-btn-free ${compact ? "shop-btn-sm" : ""} ${som?.button_class || ""}`;
+        ? `text-shop-purple font-bold hover:underline inline-flex items-center gap-1.5 ${downloads?.link_class || ""}`
+        : `shop-btn shop-btn-free ${compact ? "shop-btn-sm" : ""} ${downloads?.button_class || ""}`;
     if (settings && !settings.enable_downloads)
         return null;
     if (state && !state.offered)
@@ -140,53 +140,53 @@ export default function FreeDownloadButton({ product, variationId = 0, state, co
           <Link href="/auth/sign-in" className="font-bold text-shop-purple underline">{tr("Log in")}</Link>
         </div>) : (<>
           {useCheckboxes && (<div className="space-y-1.5 text-sm">
-              <p className="font-semibold text-shop-ink">{tr(som?.file_list_text || tr("Files included:"))}</p>
+              <p className="font-semibold text-shop-ink">{tr(downloads?.file_list_text || tr("Files included:"))}</p>
               {files.map((f, i) => (<label key={i} className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={checked.includes(i)} onChange={(e) => setChecked((prev) => e.target.checked ? [...prev, i] : prev.filter((x) => x !== i))}/>
-                  <span className="text-shop-muted">{som?.show_filename ? f.name : tr("File {0}", {"0": String(i + 1 ?? "")})}</span>
+                  <span className="text-shop-muted">{downloads?.show_filename ? f.name : tr("File {0}", {"0": String(i + 1 ?? "")})}</span>
                 </label>))}
             </div>)}
           {display !== "links" && <button className={btnClass} disabled={busy} onClick={onClick}>
             {busy ? tr("Preparing…") : (<>{!asLink && <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>}{tr(btnText)}</>)}
           </button>}
           {multi && !useCheckboxes && (display === "button_links" || display === "links" || display === "filenames") && (<div className="text-xs space-y-1">
-              <p className="font-semibold text-shop-muted">{tr(som?.file_list_text || tr("Files included:"))}</p>
+              <p className="font-semibold text-shop-muted">{tr(downloads?.file_list_text || tr("Files included:"))}</p>
               {files.map((f, i) => (<div key={i}>
-                  {display === "filenames" ? (<span className="text-shop-muted">{f.name}</span>) : (<button className={`text-shop-purple font-semibold hover:underline ${som?.link_class || ""}`} onClick={() => startDownload({ files: [i] })}>
-                      {tr(som?.link_text || tr("Download"))} {som?.show_filename ? f.name : tr("file {0}", {"0": String(i + 1 ?? "")})}
+                  {display === "filenames" ? (<span className="text-shop-muted">{f.name}</span>) : (<button className={`text-shop-purple font-semibold hover:underline ${downloads?.link_class || ""}`} onClick={() => startDownload({ files: [i] })}>
+                      {tr(downloads?.link_text || tr("Download"))} {downloads?.show_filename ? f.name : tr("file {0}", {"0": String(i + 1 ?? "")})}
                     </button>)}
                 </div>))}
             </div>)}
-          {!compact && som?.docviewer_enable && files.some((f) => f.file.toLowerCase().endsWith(".pdf")) && (<div>
+          {!compact && downloads?.docviewer_enable && files.some((f) => f.file.toLowerCase().endsWith(".pdf")) && (<div>
               {files.filter((f) => f.file.toLowerCase().endsWith(".pdf")).map((f, i) => (<button key={i} disabled={busy} onClick={() => startDownload({ files: [files.indexOf(f)], view: true })} className="text-xs font-semibold text-shop-blue hover:underline">
-                  {tr(som?.docviewer_link_text || tr("View PDF"))} — {f.name}
+                  {tr(downloads?.docviewer_link_text || tr("View PDF"))} — {f.name}
                 </button>))}
             </div>)}
         </>)}
-      {state?.owned && som?.owned_include ? <p className="text-xs font-semibold text-shop-green">{tr("Owned")}</p> : null}
+      {state?.owned && downloads?.owned_include ? <p className="text-xs font-semibold text-shop-green">{tr("Owned")}</p> : null}
       {state?.limitText && <p className="text-xs font-semibold text-shop-purple">{tr(state.limitText)}</p>}
-      {state && som?.download_counts ? <p className="text-xs text-shop-muted">{tr(state.countText)}</p> : null}
+      {state && downloads?.download_counts ? <p className="text-xs text-shop-muted">{tr(state.countText)}</p> : null}
       {message && (<p className={`text-sm rounded-md px-3 py-2 ${message.type === "success" ? "bg-shop-green/10 text-shop-green" : message.type === "error" ? "bg-shop-red/10 text-shop-red" : "bg-shop-blue/10 text-shop-blue"}`}>
           {tr(message.text)}
         </p>)}
 
-      {captureOpen && (<div className="noma-modal-scrim fixed inset-0 z-[80] flex items-center justify-center p-4" onClick={() => setCaptureOpen(false)} onKeyDown={(e) => {
+      {captureOpen && (<div className="ry-modal-scrim fixed inset-0 z-[80] flex items-center justify-center p-4" onClick={() => setCaptureOpen(false)} onKeyDown={(e) => {
                 if (e.key === "Escape")
                     setCaptureOpen(false);
             }}>
           <div className="shop-card w-full max-w-md overflow-hidden" role="dialog" aria-modal="true" aria-labelledby={captureTitleId} onClick={(e) => e.stopPropagation()}>
-            <div className="px-6 py-4" style={{ background: !som?.capture_email_title_bg || som.capture_email_title_bg === "#7f54b3" ? "#656080" : som.capture_email_title_bg, color: som?.capture_email_title_colour || "#fff" }}>
-              <h3 id={captureTitleId} className="font-bold text-lg">{tr(som?.capture_email_title || tr("Enter your email to download"))}</h3>
+            <div className="px-6 py-4" style={{ background: !downloads?.capture_email_title_bg || downloads.capture_email_title_bg === "#7f54b3" ? "#656080" : downloads.capture_email_title_bg, color: downloads?.capture_email_title_colour || "#fff" }}>
+              <h3 id={captureTitleId} className="font-bold text-lg">{tr(downloads?.capture_email_title || tr("Enter your email to download"))}</h3>
             </div>
             <div className="p-6 space-y-3">
               {message?.type === "error" && <p role="alert" className="text-sm text-shop-red">{tr(message.text)}</p>}
-              <p className="text-sm text-shop-muted">{tr(som?.capture_email_body || "")}</p>
-              <input autoFocus aria-label={tr("Email address")} className="shop-input" type="email" placeholder={tr(som?.capture_email_placeholder || tr("you@example.com"))} value={email} onChange={(e) => setEmail(e.target.value)}/>
+              <p className="text-sm text-shop-muted">{tr(downloads?.capture_email_body || "")}</p>
+              <input autoFocus aria-label={tr("Email address")} className="shop-input" type="email" placeholder={tr(downloads?.capture_email_placeholder || tr("you@example.com"))} value={email} onChange={(e) => setEmail(e.target.value)}/>
               <input aria-label={tr("Your name (optional)")} className="shop-input" type="text" placeholder={tr("Your name (optional)")} value={name} onChange={(e) => setName(e.target.value)}/>
-              {som?.capture_email_subscribe ? <p className="text-xs text-shop-muted">{tr("You'll also be subscribed to our newsletter. Unsubscribe anytime.")}</p> : null}
+              {downloads?.capture_email_subscribe ? <p className="text-xs text-shop-muted">{tr("You'll also be subscribed to our newsletter. Unsubscribe anytime.")}</p> : null}
               <div className="flex gap-2 pt-1">
                 <button className="shop-btn shop-btn-primary flex-1" disabled={busy} onClick={() => startDownload({ ...pending, email, name })}>
-                  {busy ? tr("Preparing…") : tr(som?.capture_email_button || "Get my download")}
+                  {busy ? tr("Preparing…") : tr(downloads?.capture_email_button || "Get my download")}
                 </button>
                 <button className="shop-btn shop-btn-outline" onClick={() => setCaptureOpen(false)}>{tr("Cancel")}</button>
               </div>

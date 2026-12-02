@@ -66,8 +66,8 @@ export default function SettingsForm() {
     return (<div>
       <PageHeader title={tr("Settings")}/>
       {msg && <Notice type={msg.type}>{msg.text}</Notice>}
-      <div className="noma-tab-strip mb-4" aria-label={tr("Workspace settings sections")}>
-        {TABS.map((t) => (<button key={t} onClick={() => setTab(t)} className="noma-tab" aria-pressed={tab === t}>{tr(t)}</button>))}
+      <div className="ry-tab-strip mb-4" aria-label={tr("Workspace settings sections")}>
+        {TABS.map((t) => (<button key={t} onClick={() => setTab(t)} className="ry-tab" aria-pressed={tab === t}>{tr(t)}</button>))}
       </div>
 
       <div className="rm-admin-card p-5 max-w-3xl">
@@ -137,7 +137,7 @@ export default function SettingsForm() {
         {tab === "Media" && (<div className="text-sm text-rm-muted space-y-2">
             <p>{tr("Uploaded files are stored locally in")}{" "}<code>public/uploads</code>.</p>
             <p>{tr("Maximum upload size:")}{" "}<strong>{tr("20 MB")}</strong>{tr(". Allowed types: PNG, JPEG, GIF, WebP, PDF, TXT, MP3, MP4, ZIP.")}</p>
-            <p>{tr("Image thumbnail sizes are generated on demand by the browser in this clone.")}</p>
+            <p>{tr("Image thumbnail sizes are generated on demand by the browser in Rayomand CMS.")}</p>
           </div>)}
 
         {tab === "Permalinks" && (<div className="space-y-2 text-sm">

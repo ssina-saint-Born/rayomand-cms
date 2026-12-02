@@ -24,7 +24,7 @@ export default function DownloadsEmails() {
     return <div>
     <ShopHeader title={tr("Email log")} sub={tr("Actual SMTP attempts — the latest 200 messages")} action={<button className="rm-btn rm-btn-secondary" onClick={load}>{tr("Refresh")}</button>}/>
     <ErrorNote error={error}/>
-    <p className="noma-notice bg-blue-50 text-rm-blue">{tr("Accepted means the SMTP server accepted the message, not guaranteed inbox delivery. Failed or unconfigured attempts are never reported as sent.")}</p>
+    <p className="ry-notice bg-blue-50 text-rm-blue">{tr("Accepted means the SMTP server accepted the message, not guaranteed inbox delivery. Failed or unconfigured attempts are never reported as sent.")}</p>
     <input className="rm-input !w-72 mb-4" placeholder={tr("Search recipient, subject or type…")} value={search} onChange={(e) => setSearch(e.target.value)}/>
     {!items ? <Spinner /> : <div className="rm-admin-card overflow-x-auto"><table className="rm-table"><thead><tr><th>{tr("Recipient")}</th><th>{tr("Subject")}</th><th>{tr("Status")}</th><th>{tr("Attempted")}</th><th></th></tr></thead><tbody>
       {filtered.map((m) => <React.Fragment key={m.id}><tr><td className="font-semibold">{m.to_email}</td><td>{m.subject}</td><td><span className="rm-badge bg-shop-purple/10 text-shop-purple">{tr(m.status)}</span></td><td className="text-xs text-rm-muted whitespace-nowrap">{fmtDateTime(m.created_at, locale)}</td><td><button className="text-rm-blue hover:underline" onClick={() => setOpen(open === m.id ? null : m.id)}>{open === m.id ? tr("Close") : tr("Read")}</button></td></tr>

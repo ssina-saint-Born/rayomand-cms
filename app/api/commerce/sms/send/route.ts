@@ -2,8 +2,8 @@ import { ok, auth, readBody } from "@/lib/api";
 import { sendBulkSms, mobilesForOrders } from "@/lib/shop/sms-admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// GET ?orders=1,2,3 mirrors Bulk::handle_bulk_actions(): resolve the selected
-// orders to their buyers' mobiles before opening the send form.
+// Resolve selected order IDs to their buyers' mobile numbers before opening the
+// send form.
 export async function GET(req: Request) {
     const { res } = (await auth("editor"));
     if (res)

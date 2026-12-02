@@ -11,12 +11,17 @@ export default function PluginsManager() {
   const [downloads, setDownloads] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   useEffect(() => {
-    Promise.all([api<any>("/api/downloads/settings"), api<any>("/api/commerce/settings")]).then(([som, woo]) => { setCommerce(!som.disable_ecommerce); setDownloads(!!woo.enable_downloads); }).catch(error => setMessage({ type: "error", text: error.message }));
+    Promise.all([api<any>("/api/downloads/settings"), api<any>("/api/commerce/settings")]).then(([downloads, shop]) => { setCommerce(!downloads.disable_ecommerce); setDownloads(!!shop.enable_downloads); }).catch(error => setMessage({ type: "error", text: error.message }));
   }, []);
   async function toggle(kind: "commerce" | "downloads") {
     try {
-      if (kind === "commerce") { await api("/api/downloads/settings", { method: "POST", body: JSON.stringify({ disable_ecommerce: commerce ? 1 : 0 }) }); setCommerce(!commerce); }
-      else { await api("/api/commerce/settings", { method: "POST", body: JSON.stringify({ enable_downloads: downloads ? 0 : 1 }) }); setDownloads(!downloads); }
+      if (kind === "commerce") {
+        const settings = await api<any>("/api/downloads/settings", { method: "POST", body: JSON.stringify({ disable_ecommerce: commerce ? 1 : 0 }) });
+        setCommerce(!settings.disable_ecommerce);
+      } else {
+        const settings = await api<any>("/api/commerce/settings", { method: "POST", body: JSON.stringify({ enable_downloads: downloads ? 0 : 1 }) });
+        setDownloads(!!settings.enable_downloads);
+      }
       setMessage({ type: "success", text: "Live feature configuration updated." });
     } catch (error: any) { setMessage({ type: "error", text: error.message }); }
   }

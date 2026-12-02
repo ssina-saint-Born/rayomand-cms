@@ -3,7 +3,7 @@ import { getSmsSettings } from "./sms";
 import { sendSms } from "./sms-gateways-registry";
 import { SM_EVENTS } from "./sms-events";
 
-// Archive::archive_table() screens.
+// List archived SMS sends with optional search and event-type filters.
 export async function listArchive(q: { search?: string; type?: number; page?: number; perPage?: number } = {}) {
     const db = getDb();
     const where: string[] = [];
@@ -23,7 +23,7 @@ export async function listArchive(q: { search?: string; type?: number; page?: nu
     return { items, total, pages: Math.max(1, Math.ceil(total / perPage)) };
 }
 
-// delete_records_by_period(): day / week / month / all.
+// Delete archive rows older than one day, week, or month, or all rows.
 export async function deleteArchiveByPeriod(period: string): Promise<number> {
     const days: Record<string, number> = { day: 1, week: 7, month: 30 };
     if (period === "all") {
@@ -59,7 +59,7 @@ export async function contactsCsv(): Promise<string> {
     return [header.join(","), ...rows.map((r: any) => header.map((h) => esc(r[h])).join(","))].join("\n");
 }
 
-// Bulk::bulk_form() / SMSAPI::send() — the "send SMS" test screen.
+// Send a test or bulk SMS and archive the gateway result.
 export async function sendBulkSms(input: { mobile: string; message: string; type?: number }) {
     const settings = await getSmsSettings();
     const message = String(input.message ?? "");
@@ -76,7 +76,7 @@ export async function sendBulkSms(input: { mobile: string; message: string; type
     return { success: false as const, error: result, count: 0 };
 }
 
-// Bulk::handle_bulk_actions() — collect the buyers' mobiles for selected orders.
+// Collect unique buyer mobile numbers for the selected orders.
 export async function mobilesForOrders(orderIds: number[]): Promise<string> {
     if (!orderIds.length)
         return "";

@@ -1,9 +1,8 @@
 import { getDb } from "../db";
 import type { DcContentType } from "./contentTypes";
 
-// Unified entity-type registry (entity type registry equivalent).
 // Each entity type declares its table, id/label/published keys, and capabilities.
-// This is what lets one framework serve posts, products, and media despite their
+// These declarations let one framework serve posts, products, and media despite
 // different schemas and lifecycles.
 
 export type EntityTypeId = "post" | "page" | "product" | "media" | "custom";

@@ -1,6 +1,7 @@
 import { auth } from "@/lib/api";
 import { accessOk } from "@/lib/access/api";
 import { collectUsers } from "@/lib/access/export-users";
+import { getDb } from "@/lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,5 +19,7 @@ export async function GET(req: Request) {
         order: url.searchParams.get("order") || undefined,
     });
 
-    return accessOk(null, { users });
+    const identities = await getDb().many("SELECT user_id,provider,provider_id,username,avatar_url,created_at FROM linked_identities ORDER BY id");
+    const decorated = users.map((user) => ({ ...user, linked_identities: identities.filter((identity) => Number(identity.user_id) === Number(user.id)) }));
+    return accessOk(null, { users: decorated });
 }

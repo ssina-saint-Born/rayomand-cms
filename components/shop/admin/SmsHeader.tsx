@@ -14,8 +14,8 @@ export function SmsHeader({ tab }: {
     tab: string;
 }) {
     const { t: tr } = useI18n();
-    return (<div className="noma-tab-strip mb-4" aria-label={tr("SMS sections")}>
-      {TABS.map((t) => (<Link key={t.id} href={t.href} className="noma-tab" aria-current={tab === t.id ? "page" : undefined} style={tab === t.id ? { borderColor: "#656080", color: "#656080" } : undefined}>
+    return (<div className="ry-tab-strip mb-4" aria-label={tr("SMS sections")}>
+      {TABS.map((t) => (<Link key={t.id} href={t.href} className="ry-tab" aria-current={tab === t.id ? "page" : undefined} style={tab === t.id ? { borderColor: "#656080", color: "#656080" } : undefined}>
           {tr(t.label)}
         </Link>))}
     </div>);

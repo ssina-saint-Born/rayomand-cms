@@ -43,7 +43,7 @@ export default function ShopCoupons() {
                 await api(`/api/commerce/coupons/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) });
             else
                 await api("/api/commerce/coupons", { method: "POST", body: JSON.stringify(body) });
-            setMsg(`Coupon ${editing.code.toLowerCase()} saved.`);
+            setMsg(tr("Coupon {0} saved.", { "0": editing.code.toLowerCase() }));
             setEditing(null);
             load();
         }
@@ -57,7 +57,7 @@ export default function ShopCoupons() {
             return;
         try {
             await api(`/api/commerce/coupons/${c.id}`, { method: "DELETE" });
-            setMsg("Coupon deleted.");
+            setMsg(tr("Coupon deleted."));
             load();
         }
         catch (e: any) {

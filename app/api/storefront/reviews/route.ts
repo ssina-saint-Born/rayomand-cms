@@ -3,6 +3,7 @@ import { currentUser } from "@/lib/auth";
 import { addReview } from "@/lib/shop/people";
 import { getShopSettings } from "@/lib/shop/core";
 import { getProduct } from "@/lib/shop/products";
+import { canViewEntity, getEntityAccessContext } from "@/lib/modeling/access";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
@@ -11,8 +12,11 @@ export async function POST(req: Request) {
         return fail("Reviews are disabled.");
     const body = await readBody(req);
     const user = (await currentUser());
-    const product = (await getProduct(Number(body.product_id)));
-    if (!product)
+    const product = (await getProduct(Number(body.product_id), user));
+    if (!product || product.status !== "publish")
+        return fail("Product not found.", 404);
+    const context = await getEntityAccessContext("products", product.id);
+    if (!context.row || !canViewEntity(user, context))
         return fail("Product not found.", 404);
     const name = user ? user.display_name : String(body.author_name || "").trim();
     const email = user ? user.email : String(body.author_email || "").trim();

@@ -20,7 +20,7 @@ export async function GET(req: Request) {
     });
 
     const body = await buildVcf(users, url.origin);
-    const filename = `sentinel-exported-users-${new Date().toISOString().slice(0, 10)}.vcf`;
+    const filename = `rayomand-exported-users-${new Date().toISOString().slice(0, 10)}.vcf`;
 
     return new Response(body, {
         headers: {

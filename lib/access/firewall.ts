@@ -9,8 +9,8 @@ export interface BlockRow {
     created_at: string;
 }
 
-// Mirrors the auth services\FirewallService. A null `minutes` blocks permanently
-// (blocked_until = NULL), which is how admin-added indefinite blocks are stored.
+// A null `minutes` blocks permanently (blocked_until = NULL), as required for
+// admin-added indefinite blocks.
 export async function block(identifier: string, minutes: number | null, blockedBy?: number): Promise<BlockRow> {
     await getDb().execute(
         `INSERT INTO access_blocks (identifier, blocked_by, blocked_until, created_at)

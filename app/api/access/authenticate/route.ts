@@ -13,9 +13,11 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function sameOriginBack(req: Request, candidate: unknown): string {
-    const origin = new URL(req.url).origin;
     if (typeof candidate === "string" && candidate) {
         try {
+            const host = (req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(",")[0].trim();
+            const proto = (req.headers.get("x-forwarded-proto") || new URL(req.url).protocol.replace(":", "")).split(",")[0].trim();
+            const origin = req.headers.get("origin") || (host ? new URL(`${proto}://${host}`).origin : new URL(req.url).origin);
             const u = new URL(candidate, origin);
             if (u.origin === origin)
                 return u.pathname + u.search;
@@ -39,7 +41,6 @@ export async function POST(req: Request) {
 
     const forceOtpParam = !!body.force_otp;
     const forget = !!body.forget;
-    // Mirrors UserAPI::authenticate(): $force_otp = $force_otp || $forget.
     const forceOtp = forceOtpParam || forget;
 
     const data: Record<string, any> = {
@@ -81,7 +82,12 @@ export async function POST(req: Request) {
         if (identifier.isUsername())
             return accessFail("برای دریافت کد تایید، از تلفن همراه یا ایمیل استفاده کنید.");
 
-        const current = await findCurrentOtp(identifier.getValue());
+        let type: string = OTP_TYPE_REGISTER;
+        if (account) {
+            type = OTP_TYPE_LOGIN;
+            if (forget) type = OTP_TYPE_FORGET;
+        }
+        const current = await findCurrentOtp(identifier.getValue(), type);
 
         if (current) {
             const ttl = Math.floor((new Date(current.expires_at).getTime() - Date.now()) / 1000);
@@ -94,7 +100,7 @@ export async function POST(req: Request) {
             }
             else {
                 data.ttl = ttl;
-                data.jwt = jwtEncode({ otp_id: current.id }, ttl);
+                data.jwt = jwtEncode({ otp_id: current.id, otp_type: current.scope }, ttl);
             }
 
             const sent: string[] = [];
@@ -109,12 +115,6 @@ export async function POST(req: Request) {
         }
         else {
             try {
-                let type: string = OTP_TYPE_REGISTER;
-                if (account) {
-                    type = OTP_TYPE_LOGIN;
-                    if (forget)
-                        type = OTP_TYPE_FORGET;
-                }
                 const channels = await getChannels(identifier.getValue(), identifier.isMobile());
                 const [jwt, successful] = await createOtp(identifier, channels, type, account?.id ?? null);
                 data.jwt = jwt;

@@ -108,8 +108,8 @@ export async function deleteTaxRate(id: number) {
 }
 
 // Resolve the tax rates that apply to a tax class at a destination, grouped by
-// priority. Within each priority tier the rates are applied together; higher
-// tiers apply on top of the previous ones when marked compound (WC behavior).
+// priority. Rates within a tier apply together; higher tiers build on earlier
+// tiers marked compound.
 export async function matchingTaxRates(taxClass: string, dest: Destination): Promise<TaxRate[]> {
   const country = String(dest.country || "").toUpperCase();
   const state = country === "IR" ? normalizeProvinceCode(String(dest.state || "")) : String(dest.state || "").toUpperCase();
@@ -148,7 +148,7 @@ export function computeTaxFor(amount: number, rates: TaxRate[], priceIncludesTax
   const lines: TaxLine[] = [];
   for (const p of priorities) {
     const tier = tiers.get(p)!;
-    // Sum of all rates applied at this tier (WC applies the tier total once).
+    // Apply the combined tier percentage once, then split the breakdown by rate.
     const tierPct = tier.reduce((a, r) => a + r.rate, 0);
     let tax;
     if (priceIncludesTax) {

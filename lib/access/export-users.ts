@@ -7,15 +7,15 @@ export const dynamic = "force-dynamic";
 export interface ExportUser {
     id: number;
     username: string;
-    email: string;
+    email: string | null;
     display_name: string;
     role: string;
     created_at: string;
     mobile: string | null;
 }
 
-// Mirrors ExportUsers::get_users(): all users, optionally filtered by a
-// search term (`s`) and a role, honoring orderby/order.
+// Collect users with optional search and role filters, using a validated sort
+// column and direction.
 export async function collectUsers(params: {
     s?: string;
     role?: string;

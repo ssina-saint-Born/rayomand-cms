@@ -12,8 +12,8 @@ const env = Object.fromEntries(
 );
 
 const BASE = process.env.ACCESS_BASE || "http://localhost:3000";
-const LOG_PATH = process.env.ACCESS_LOG || path.join(os.tmpdir(), "next-sentinel.log");
-const db = new pg.Client({ connectionString: env.DATABASE_URL });
+const LOG_PATH = process.env.ACCESS_LOG || path.join(os.tmpdir(), "next-rayomand.log");
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL || env.DATABASE_URL });
 await db.connect();
 
 let pass = 0, fail = 0;
@@ -29,13 +29,14 @@ function scrypt(password) {
     return `${salt}:${hash}`;
 }
 
-// A cookie jar so the admin session persists between requests.
+// A cookie jar so the admin session and OTP device binding persist between requests.
 let cookie = "";
 async function call(path, opts = {}) {
     const res = await fetch(BASE + path, {
         ...opts,
         headers: {
             "Content-Type": "application/json",
+            Origin: BASE,
             Cookie: cookie,
             ...(opts.headers || {}),
         },
@@ -43,7 +44,7 @@ async function call(path, opts = {}) {
     const setCookie = res.headers.getSetCookie?.() || [];
     for (const c of setCookie) {
         const pair = c.split(";")[0];
-        if (pair.startsWith("rm_session=")) {
+        if (pair.startsWith("rm_session=") || pair.startsWith("access_client=")) {
             const name = pair.split("=")[0];
             const others = cookie.split("; ").filter((p) => p && !p.startsWith(name + "="));
             others.push(pair);
@@ -77,7 +78,7 @@ await db.query("DELETE FROM access_otp");
 await db.query("DELETE FROM access_blocks WHERE blocked_by IS NOT NULL OR identifier='10.9.9.9'");
 await db.query("DELETE FROM users WHERE mobile='+989121234567'");
 
-// ---- 3. Admin password login via the Sentinel endpoint.
+// ---- 3. Admin password login via the access endpoint.
 let r = await call("/api/access/login/password", {
     method: "POST",
     body: JSON.stringify({ identifier: adminName, password: adminPassword }),
@@ -102,16 +103,16 @@ check("settings persisted gateway=logger", r.json?.data?.sections?.sms?.gateway 
 
 // ---- 6. Registration via OTP: new mobile with no account.
 const mobile = "09121234567";
-cookie = "";
+cookie = cookie.split("; ").filter((p) => p.startsWith("access_client=")).join("; ");
 r = await call("/api/access/authenticate", { method: "POST", body: JSON.stringify({ identifier: mobile }) });
 check("authenticate new mobile -> otp", r.json?.success === true && r.json.data?.login_method === "otp" && !!r.json.data?.jwt, r.text);
 const hasAccount = r.json?.data?.has_account;
 check("new mobile reports has_account=false", hasAccount === false, JSON.stringify(r.json?.data));
 const otpJwt = r.json?.data?.jwt;
 
-// Read the code from the server log line "[sentinel:sms] +98... code"
+// Read the code from the server log line emitted by the logger SMS gateway.
 await new Promise((res) => setTimeout(res, 500));
-const log = fs.readFileSync(LOG_PATH, "utf8").split("\n").reverse().find((l) => l.includes("[sentinel:sms]") && l.includes("+98"));
+const log = fs.readFileSync(LOG_PATH, "utf8").split("\n").reverse().find((l) => l.includes("[rayomand:sms]") && l.includes("+98"));
 const code = log ? (log.match(/(\d{4,6})\s*$/)?.[1] || log.match(/: (\d{4,6})/)?.[1]) : null;
 check("OTP code logged by logger gateway", !!code, log || "no log line");
 
@@ -123,9 +124,9 @@ const newUser = await db.query("SELECT id,username,mobile,role FROM users WHERE 
 check("user created with mobile + username", !!newUser.rows[0] && newUser.rows[0].mobile === "+989121234567" && newUser.rows[0].username === "989121234567", JSON.stringify(newUser.rows[0]));
 
 // ---- 8. Existing account with password -> authenticate returns password method.
-cookie = "";
-r = await call("/api/access/authenticate", { method: "POST", body: JSON.stringify({ identifier: adminName }) });
-check("existing admin via email -> password method", r.json?.success === true && r.json.data?.login_method === "password" && r.json.data?.has_password === true, r.text);
+cookie = cookie.split("; ").filter((p) => p.startsWith("access_client=")).join("; ");
+r = await call("/api/access/authenticate", { method: "POST", body: JSON.stringify({ identifier: adminName, back_url: `${BASE}/studio` }) });
+check("existing admin via email -> password method", r.json?.success === true && r.json.data?.login_method === "password" && r.json.data?.has_password === true && r.json.data?.back_url === "/studio", r.text);
 
 // ---- 9. Wrong password rejected.
 r = await call("/api/access/login/password", { method: "POST", body: JSON.stringify({ identifier: adminName, password: "wrong" }) });
@@ -135,12 +136,12 @@ check("wrong password rejected", r.json?.success === false, r.text);
 // Clear the still-live OTP so the flow issues a fresh "forget" code, as it
 // would after the 3-minute window expires in real use.
 await db.query("DELETE FROM access_otp");
-cookie = "";
+cookie = cookie.split("; ").filter((p) => p.startsWith("access_client=")).join("; ");
 r = await call("/api/access/authenticate", { method: "POST", body: JSON.stringify({ identifier: mobile, forget: 1 }) });
 check("forgot authenticate -> otp", r.json?.success === true && r.json.data?.login_method === "otp" && !!r.json.data?.jwt, r.text);
 const forgotJwt = r.json?.data?.jwt;
 await new Promise((res) => setTimeout(res, 400));
-const log2 = fs.readFileSync(LOG_PATH, "utf8").split("\n").reverse().find((l) => l.includes("[sentinel:sms]") && l.includes("+989121234567"));
+const log2 = fs.readFileSync(LOG_PATH, "utf8").split("\n").reverse().find((l) => l.includes("[rayomand:sms]") && l.includes("+989121234567"));
 const code2 = log2 ? (log2.match(/(\d{4,6})\s*$/)?.[1] || null) : null;
 check("forgot OTP code captured", !!code2, log2 || "no log");
 
@@ -155,7 +156,7 @@ r = await call("/api/access/auth/forgot/change", {
 });
 check("forgot change sets password + logs in", r.json?.success === true, r.text);
 
-cookie = "";
+cookie = cookie.split("; ").filter((p) => p.startsWith("access_client=")).join("; ");
 r = await call("/api/access/login/password", { method: "POST", body: JSON.stringify({ identifier: mobile, password: "NewPass!123" }) });
 check("login with newly reset password", r.json?.success === true, r.text);
 
@@ -177,7 +178,7 @@ const listed = r.json?.data?.blocks || [];
 check("block appears in list", listed.some((b) => b.identifier === "+989121234567"), r.text);
 
 // Blocked identifier cannot authenticate.
-cookie = "";
+cookie = cookie.split("; ").filter((p) => p.startsWith("access_client=")).join("; ");
 r = await call("/api/access/authenticate", { method: "POST", body: JSON.stringify({ identifier: mobile }) });
 check("blocked mobile rejected at authenticate", r.json?.success === false && /مسدود/.test(r.json?.message || ""), r.text);
 

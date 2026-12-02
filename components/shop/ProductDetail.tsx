@@ -152,8 +152,8 @@ export default function ProductDetail() {
       </div>
 
       <div className="shop-card">
-        <div className="noma-tab-strip" aria-label={tr("Product information")}>
-          {(["description", "reviews"] as const).map((t) => (<button key={t} onClick={() => setTab(t)} className="noma-tab capitalize" aria-pressed={tab === t}>
+        <div className="ry-tab-strip" aria-label={tr("Product information")}>
+          {(["description", "reviews"] as const).map((t) => (<button key={t} onClick={() => setTab(t)} className="ry-tab capitalize" aria-pressed={tab === t}>
               {t === "reviews" ? tr("Reviews ({0})", {"0": String(reviews.length ?? "")}) : tr("Description")}
             </button>))}
         </div>

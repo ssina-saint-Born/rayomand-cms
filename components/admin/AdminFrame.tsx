@@ -30,6 +30,8 @@ function Icon({ name }: {
         mail: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></>,
         mobile: <><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></>,
         download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></>,
+        bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></>,
+        language: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18"/></>,
         settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 7 19.4a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 7a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/></>,
     };
     return (<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -64,10 +66,14 @@ const NAV: NavItem[] = [
             { label: "Customers", href: "/studio/commerce/customers" },
             { label: "Reviews", href: "/studio/commerce/reviews" },
             { label: "Reports", href: "/studio/commerce/reports" },
+            { label: "Referrals", href: "/studio/commerce/referrals" },
             { label: "SMS", href: "/studio/commerce/sms/settings" },
             { label: "Settings", href: "/studio/commerce/settings" },
         ],
     },
+    { label: "Support", href: "/studio/support", icon: "comment", min: 4 },
+    { label: "Contact", href: "/studio/contact", icon: "mail", min: 4 },
+    { label: "Moderation", href: "/studio/moderation", icon: "shield", min: 2 },
     {
         label: "Free Downloads", href: "/studio/downloads", icon: "download", min: 5,
         children: [
@@ -81,17 +87,29 @@ const NAV: NavItem[] = [
         label: "Content", href: "/studio/content-types", icon: "post", min: 4,
         children: [
             { label: "Content Types", href: "/studio/content-types" },
+            { label: "Layouts", href: "/studio/layouts" },
             { label: "Workflows", href: "/studio/workflows" },
-            { label: "Moderation", href: "/studio/moderation" },
             { label: "Config", href: "/studio/config" },
             { label: "Views", href: "/studio/views" },
         ],
     },
     { label: "Appearance", href: "/studio/themes", icon: "appearance", min: 4, children: [{ label: "Themes", href: "/studio/themes" }, { label: "Menus", href: "/studio/menus" }] },
+    {
+        label: "Languages", href: "/studio/languages", icon: "language", min: 5,
+        children: [
+            { label: "Languages", href: "/studio/languages" },
+            { label: "Strings translations", href: "/studio/languages/strings" },
+            { label: "Machine translation", href: "/studio/languages/services" },
+            { label: "Import & export", href: "/studio/languages/transfer" },
+            { label: "URL slugs & fallbacks", href: "/studio/languages/slugs" },
+            { label: "Setup wizard", href: "/studio/languages/wizard" },
+        ],
+    },
     { label: "Extensions", href: "/studio/extensions", icon: "plugin", min: 5, children: [{ label: "Installed extensions", href: "/studio/extensions" }] },
     { label: "Users", href: "/studio/users", icon: "user", min: 5, children: [{ label: "All Users", href: "/studio/users" }, { label: "Profile", href: "/studio/profile" }] },
+    { label: "Notifications", href: "/studio/notifications", icon: "bell", min: 4 },
     {
-        label: "Sentinel Login", href: "/studio/access/settings", icon: "shield", min: 5,
+        label: "Rayomand Login", href: "/studio/access/settings", icon: "shield", min: 5,
         children: [
             { label: "Settings", href: "/studio/access/settings" },
             { label: "Blocked identifiers", href: "/studio/access/blocks" },
@@ -106,6 +124,44 @@ const NAV: NavItem[] = [
     },
     { label: "Mobile", href: "/studio/mobile", icon: "mobile", min: 5, children: [{ label: "App & tokens", href: "/studio/mobile" }] },
     { label: "Tools", href: "/studio/tools", icon: "tool", min: 4, children: [{ label: "Available Tools", href: "/studio/tools" }] },
+    { label: "Search Intelligence", href: "/studio/discovery", icon: "tool", min: 3 },
+    { label: "Media Care", href: "/studio/media-care", icon: "tool", min: 3 },
+    { label: "Automation & MCP", href: "/studio/mcp", icon: "tool", min: 5 },
+    { label: "Assembly", href: "/studio/assembly", icon: "user", min: 4 },
+    {
+        label: "Network Gallery", href: "/studio/socialfeeds", icon: "media", min: 4,
+        children: [
+            { label: "Overview", href: "/studio/socialfeeds" },
+            { label: "Feeds", href: "/studio/socialfeeds?tab=feeds" },
+            { label: "Connections", href: "/studio/socialfeeds?tab=sources" },
+            { label: "Media library", href: "/studio/socialfeeds?tab=items" },
+            { label: "Display rules", href: "/studio/socialfeeds?tab=display" },
+            { label: "Settings", href: "/studio/socialfeeds?tab=settings" },
+        ],
+    },
+    {
+        label: "Chat Desk", href: "/studio/chatdesk", icon: "comment", min: 4,
+        children: [
+            { label: "Overview", href: "/studio/chatdesk" },
+            { label: "Agents", href: "/studio/chatdesk?tab=agents" },
+            { label: "Widget", href: "/studio/chatdesk?tab=widget" },
+            { label: "Links & analytics", href: "/studio/chatdesk?tab=links" },
+            { label: "Analytics", href: "/studio/chatdesk?tab=analytics" },
+        ],
+    },
+    {
+        label: "Learning", href: "/studio/learning", icon: "post", min: 4,
+        children: [
+            { label: "Overview", href: "/studio/learning" },
+            { label: "Courses", href: "/studio/learning?tab=courses" },
+            { label: "Enrollments", href: "/studio/learning?tab=enrollments" },
+            { label: "Assessments", href: "/studio/learning?tab=assessments" },
+            { label: "Bundles & plans", href: "/studio/learning?tab=monetization" },
+            { label: "Content bank", href: "/studio/learning?tab=content-bank" },
+            { label: "Communication", href: "/studio/learning?tab=communication" },
+            { label: "Settings", href: "/studio/learning?tab=settings" },
+        ],
+    },
     { label: "Settings", href: "/studio/settings", icon: "settings", min: 5, children: [{ label: "General", href: "/studio/settings" }] },
 ];
 export default function AdminFrame({ user, children, }: {
@@ -121,7 +177,7 @@ export default function AdminFrame({ user, children, }: {
     useEffect(() => {
         if (!mobileOpen)
             return;
-        const drawer = document.getElementById("noma-navigation")!;
+        const drawer = document.getElementById("ry-navigation")!;
         const focusable = () => Array.from(drawer.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)"));
         focusable()[0]?.focus();
         const close = (event: KeyboardEvent) => {
@@ -143,7 +199,7 @@ export default function AdminFrame({ user, children, }: {
         document.addEventListener("keydown", close);
         return () => {
             document.removeEventListener("keydown", close);
-            document.getElementById("noma-menu-toggle")?.focus();
+            document.getElementById("ry-menu-toggle")?.focus();
         };
     }, [mobileOpen]);
     async function logout() {
@@ -157,57 +213,58 @@ export default function AdminFrame({ user, children, }: {
         { label: "Workspace", icons: ["dashboard", "post", "media", "page", "comment"] },
         { label: "Commerce", icons: ["commerce", "download"] },
         { label: "Mail", icons: ["mail"] },
-        { label: "Manage", icons: ["appearance", "plugin", "user", "shield", "tool", "settings"] },
+        { label: "Community", icons: ["user"] },
+        { label: "Manage", icons: ["appearance", "language", "plugin", "user", "bell", "shield", "tool", "settings"] },
     ];
     const current = NAV.find((n) => isActive(n.href));
     return (<AdminUserContext.Provider value={user}>
-      <div className="noma-admin">
-        <a className="noma-skip-link" href="#noma-main">{tr("Skip to content")}</a>
-        {mobileOpen && <button className="noma-mobile-scrim" aria-label={tr("Close navigation")} tabIndex={-1} onClick={() => setMobileOpen(false)}/>}
-        <aside id="noma-navigation" className="noma-drawer" data-open={mobileOpen} aria-label={tr("Workspace navigation")}>
-          <div className="noma-drawer-brand">
+      <div className="ry-admin">
+        <a className="ry-skip-link" href="#ry-main">{tr("Skip to content")}</a>
+        {mobileOpen && <button className="ry-mobile-scrim" aria-label={tr("Close navigation")} tabIndex={-1} onClick={() => setMobileOpen(false)}/>}
+        <aside id="ry-navigation" className="ry-drawer" data-open={mobileOpen} aria-label={tr("Workspace navigation")}>
+          <div className="ry-drawer-brand">
             <BrandMark />
-            <div><strong>{tr("Rayomand CMS")}</strong><p className="noma-eyebrow mt-0.5">{tr("Creative workspace")}</p></div>
+            <div><strong>{tr("Rayomand CMS")}</strong><p className="ry-eyebrow mt-0.5">{tr("Creative workspace")}</p></div>
           </div>
-          <button className="noma-icon-button noma-drawer-close" aria-label={tr("Close navigation")} onClick={() => setMobileOpen(false)}>×</button>
-          <nav className="noma-drawer-nav">
+          <button className="ry-icon-button ry-drawer-close" aria-label={tr("Close navigation")} onClick={() => setMobileOpen(false)}>×</button>
+          <nav className="ry-drawer-nav">
             {sections.map((section) => {
             const items = NAV.filter((n) => rank >= n.min && section.icons.includes(n.icon));
             if (!items.length)
                 return null;
             return (<div key={section.label}>
-                  <p className="noma-nav-group noma-eyebrow">{tr(section.label)}</p>
+                  <p className="ry-nav-group ry-eyebrow">{tr(section.label)}</p>
                   {items.map((n) => (<div key={n.href}>
-                      <Link href={n.href} className="noma-nav-link" data-active={isActive(n.href)} aria-current={pathname === n.href ? "page" : undefined} onClick={() => setMobileOpen(false)}>
+                      <Link href={n.href} className="ry-nav-link" data-active={isActive(n.href)} aria-current={pathname === n.href ? "page" : undefined} onClick={() => setMobileOpen(false)}>
                         <Icon name={n.icon}/><span>{tr(n.label)}</span>
-                        {isActive(n.href) && <span className="noma-nav-indicator" aria-hidden="true"/>}
+                        {isActive(n.href) && <span className="ry-nav-indicator" aria-hidden="true"/>}
                       </Link>
-                      {isActive(n.href) && n.children && (<div className="noma-subnav">
+                      {isActive(n.href) && n.children && (<div className="ry-subnav">
                           {n.children.map((c) => (<Link key={c.href} href={c.href} aria-current={pathname === c.href ? "page" : undefined} onClick={() => setMobileOpen(false)}>{tr(c.label)}</Link>))}
                         </div>)}
                     </div>))}
                 </div>);
         })}
           </nav>
-          <div className="noma-drawer-footer"><span><span className="noma-status-dot"/>{tr("Local workspace")}</span><span>{tr("Rayomand CMS 1.0")}</span></div>
+          <div className="ry-drawer-footer"><span><span className="ry-status-dot"/>{tr("Local workspace")}</span><span>{tr("Rayomand CMS 1.0")}</span></div>
         </aside>
-        <div className="noma-admin-body">
-          <header className="noma-appbar">
+        <div className="ry-admin-body">
+          <header className="ry-appbar">
             <div className="flex items-center gap-3 min-w-0">
-              <button id="noma-menu-toggle" className="noma-icon-button noma-menu-toggle" aria-label={tr("Open navigation")} aria-controls="noma-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>
+              <button id="ry-menu-toggle" className="ry-icon-button ry-menu-toggle" aria-label={tr("Open navigation")} aria-controls="ry-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
               </button>
-              <div><p className="noma-eyebrow">{tr("Workspace /")}{" "}{tr(current?.label || "Studio")}</p><p className="noma-appbar-title">{tr("Make room for your ideas.")}</p></div>
+              <div><p className="ry-eyebrow">{tr("Workspace /")}{" "}{tr(current?.label || "Studio")}</p><p className="ry-appbar-title">{tr("Make room for your ideas.")}</p></div>
             </div>
             <div className="flex items-center gap-3 text-[13px]">
               <LanguageSwitch />
-              <Link href="/" aria-label={tr("View site")} className="rm-btn rm-btn-secondary"><Icon name="page"/><span className="noma-appbar-site-label">{tr("View site")}</span></Link>
-              <span className="noma-appbar-user-name text-rm-muted">{user.display_name}</span>
-              <span className="noma-avatar" aria-hidden="true">{user.display_name.slice(0, 1).toUpperCase()}</span>
+              <Link href="/" aria-label={tr("View site")} className="rm-btn rm-btn-secondary"><Icon name="page"/><span className="ry-appbar-site-label">{tr("View site")}</span></Link>
+              <span className="ry-appbar-user-name text-rm-muted">{user.display_name}</span>
+              <span className="ry-avatar" aria-hidden="true">{user.display_name.slice(0, 1).toUpperCase()}</span>
               <button onClick={logout} disabled={loggingOut} className="rm-btn rm-btn-ghost">{loggingOut ? tr("Signing out…") : tr("Sign out")}</button>
             </div>
           </header>
-          <main id="noma-main" className="noma-admin-main" tabIndex={-1}>{children}</main>
+          <main id="ry-main" className="ry-admin-main" tabIndex={-1}>{children}</main>
         </div>
       </div>
     </AdminUserContext.Provider>);

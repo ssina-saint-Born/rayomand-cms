@@ -1,25 +1,14 @@
-import fs from "node:fs";
-import path from "node:path";
-import { randomBytes } from "node:crypto";
-import { listMedia, createMedia, getMedia } from "@/lib/media";
 import { ok, fail, auth } from "@/lib/api";
+import { listMedia } from "@/lib/media";
+import { saveUploadedMedia } from "@/lib/media-upload";
+import { ROLE_RANK, type Role } from "@/lib/types";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const UPLOAD_DIR = path.join(process.cwd(), "public", "uploads");
-const ALLOWED: Record<string, string> = {
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/gif": "gif",
-    "image/webp": "webp",
-    "application/pdf": "pdf",
-    "text/plain": "txt",
-    "audio/mpeg": "mp3",
-    "video/mp4": "mp4",
-    "application/zip": "zip",
-};
-const MAX_BYTES = 20 * 1024 * 1024;
 export async function GET() {
-    return ok((await listMedia()));
+    const { user, res } = await auth("author");
+    if (res) return res;
+    return ok(await listMedia(user!));
 }
 export async function POST(req: Request) {
     const { user, res } = (await auth("author"));
@@ -29,22 +18,14 @@ export async function POST(req: Request) {
     const file = form.get("file");
     if (!(file instanceof File))
         return fail("No file uploaded");
-    const ext = ALLOWED[file.type];
-    if (!ext)
-        return fail(`Unsupported file type: ${file.type || "unknown"}`);
-    if (file.size > MAX_BYTES)
-        return fail("File exceeds 20 MB limit");
-    const buffer = Buffer.from(await file.arrayBuffer());
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    const stored_name = `${randomBytes(16).toString("hex")}.${ext}`;
-    fs.writeFileSync(path.join(UPLOAD_DIR, stored_name), buffer);
-    const id = (await createMedia({
-        filename: file.name,
-        stored_name,
-        mime: file.type,
-        size: file.size,
-        title: file.name.replace(/\.[^.]+$/, ""),
-        uploaded_by: user!.id,
-    }));
-    return ok((await getMedia(id)), 201);
+    const visibility = String(form.get("visibility") || "public");
+    if (visibility !== "public" && visibility !== "private") return fail("Invalid media visibility.");
+    const accessRole = String(form.get("access_role") || "subscriber") as Role;
+    if (!ROLE_RANK[accessRole]) return fail("Invalid access role.");
+    const media = await saveUploadedMedia(file, {
+      uploadedBy: user!.id,
+      visibility: visibility as "public" | "private",
+      accessRole,
+    });
+    return ok(media, 201);
 }

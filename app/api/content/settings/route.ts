@@ -11,6 +11,8 @@ const WRITABLE = [
     "site_url", "default_og_image", "twitter_site", "organization_name",
     "organization_logo", "social_profiles", "search_verification_google",
     "search_verification_bing", "seo_title_separator",
+    "default_language", "force_lang", "hide_default", "browser_detect",
+    "media_support", "sync_post_meta",
 ];
 export async function GET() {
     const { res } = (await auth("administrator"));

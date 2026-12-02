@@ -11,6 +11,7 @@ import { Card } from "@/components/admin/ui";
 import QuickDraft from "@/components/admin/QuickDraft";
 import BrandMark from "@/components/BrandMark";
 import { getTheme } from "@/lib/themes";
+import { openTicketCount } from "@/lib/shop/tickets";
 import { formatDate, timeAgo } from "@/lib/format";
 export const dynamic = "force-dynamic";
 export default async function Dashboard() {
@@ -28,13 +29,14 @@ export default async function Dashboard() {
         { label: "Comments", value: cCounts.approved || 0, href: "/studio/comments" },
         { label: "Media", value: (await countMedia()), href: "/studio/media" },
         { label: "Users", value: (await countUsers()), href: "/studio/users" },
+        { label: "Support", value: (await openTicketCount()), href: "/studio/support" },
     ];
     return (<div>
-      <section className="noma-dashboard-intro">
-        <div><p className="noma-eyebrow">{tr("A fresh perspective")}</p><h1>{tr("Your space to create.")}</h1><p>{tr("Keep your stories, collections and conversations moving. Everything you need, with a little room to breathe.")}</p></div>
+      <section className="ry-dashboard-intro">
+        <div><p className="ry-eyebrow">{tr("A fresh perspective")}</p><h1>{tr("Your space to create.")}</h1><p>{tr("Keep your stories, collections and conversations moving. Everything you need, with a little room to breathe.")}</p></div>
         <BrandMark />
       </section>
-      <div className="noma-dashboard-stats">
+      <div className="ry-dashboard-stats">
         {stats.map((s) => <Link key={s.label} href={s.href}><span>{tr(s.label)}</span><strong>{s.value}</strong></Link>)}
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

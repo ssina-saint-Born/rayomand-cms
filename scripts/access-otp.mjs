@@ -12,7 +12,7 @@ const env = Object.fromEntries(
     }),
 );
 const BASE = process.env.ACCESS_BASE || "http://localhost:3000";
-const db = new pg.Client({ connectionString: env.DATABASE_URL });
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL || env.DATABASE_URL });
 await db.connect();
 
 await db.query(
@@ -22,7 +22,7 @@ await db.query(
 await db.query("DELETE FROM access_otp");
 await db.query("DELETE FROM access_blocks WHERE identifier LIKE '%9351234567%'");
 
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sentinel-otp-"));
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "rayomand-otp-"));
 const chrome = spawn("C:/Program Files/Google/Chrome/Application/chrome.exe", ["--headless=new", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 
 let ws, nextId = 0;
@@ -81,38 +81,44 @@ try {
     await command("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 
     await command("Page.navigate", { url: BASE + "/auth/sign-in" });
-    await wait('document.querySelector(".noma-login")?.dataset.authReady==="1"');
+    await wait('document.querySelector(".ry-login")?.dataset.authReady==="1"');
 
     // OTP registration path for a brand-new mobile.
     const mobile = "09351234567";
     await db.query("DELETE FROM users WHERE mobile=$1", ["+989351234567"]);
-    await fill("#sentinel-identifier", mobile);
+    await fill("#ry-identifier", mobile);
     await evaluate('[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Continue").click()');
-    await wait('document.querySelector("#sentinel-code")');
+    await wait('document.querySelector("#ry-code")');
     check("OTP step renders for new mobile", true);
-    await shot("sentinel-otp-step");
+    await shot("rayomand-otp-step");
 
     const otpRow = (await db.query("SELECT channels FROM access_otp WHERE identifier=$1 ORDER BY id DESC LIMIT 1", ["+989351234567"])).rows[0];
     check("OTP row created with sms channel sent", !!otpRow && JSON.parse(otpRow.channels).sms === true, JSON.stringify(otpRow));
 
     // Grab the code from the server log.
-    const logPath = "C:\\Users\\archi\\AppData\\Local\\Temp\\next-sentinel.log";
-    const line = fs.readFileSync(logPath, "utf8").split("\n").reverse().find((l) => l.includes("[sentinel:sms]") && l.includes("+989351234567"));
+    const logPath = process.env.ACCESS_LOG || path.join(os.tmpdir(), "next-rayomand.log");
+    const line = fs.readFileSync(logPath, "utf8").split("\n").reverse().find((l) => l.includes("[rayomand:sms]") && l.includes("+989351234567"));
     const code = line ? (line.match(/(\d{4,6})\s*$/)?.[1] || null) : null;
     check("code logged for new mobile", !!code, line || "no line");
 
     // Wrong code first -> alert.
-    await fill("#sentinel-code", "0000" === code ? "1111" : "0000");
+    await fill("#ry-code", "0000" === code ? "1111" : "0000");
     await evaluate('[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Confirm").click()');
     await wait('document.querySelector("[role=alert]")');
     check("wrong OTP shows error", true);
-    await shot("sentinel-otp-error");
+    await shot("rayomand-otp-error");
 
-    await fill("#sentinel-code", code);
+    await fill("#ry-code", code);
     await evaluate('[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Confirm").click()');
-    await wait('location.pathname==="/studio" && document.querySelector(".noma-admin")');
-    check("correct OTP signs in and lands in studio", true);
-    await shot("sentinel-studio-after-otp");
+    let otpLanding = null;
+    try {
+        await wait('location.pathname==="/studio" && document.querySelector(".ry-admin")');
+    } catch (error) {
+        otpLanding = await evaluate('({path:location.pathname,text:document.body.innerText.slice(0,1200)})');
+        console.error("OTP landing diagnostic", error.message, JSON.stringify(otpLanding));
+    }
+    check("correct OTP signs in and lands in studio", !otpLanding, JSON.stringify(otpLanding || ""));
+    if (!otpLanding) await shot("ry-studio-after-otp");
 
     // Sign out, then check the forgot-password screen renders.
     const sess = (await db.query("SELECT id,username FROM users WHERE mobile=$1", ["+989351234567"])).rows[0];
@@ -120,16 +126,16 @@ try {
 
     await command("Network.clearBrowserCookies");
     await command("Page.navigate", { url: BASE + "/auth/sign-in" });
-    await wait('document.querySelector(".noma-login")?.dataset.authReady==="1"');
+    await wait('document.querySelector(".ry-login")?.dataset.authReady==="1"');
     await db.query("DELETE FROM access_otp");
     // A passwordless account keeps the OTP method (the plugin only falls back
     // to a password form when the user actually has one).
-    await fill("#sentinel-identifier", mobile);
+    await fill("#ry-identifier", mobile);
     await evaluate('[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Continue").click()');
-    await wait('document.querySelector("#sentinel-code") || document.querySelector("#sentinel-password")');
-    const passwordlessStep = await evaluate('document.querySelector("#sentinel-password") ? "password" : "otp"');
+    await wait('document.querySelector("#ry-code") || document.querySelector("#ry-password")');
+    const passwordlessStep = await evaluate('document.querySelector("#ry-password") ? "password" : "otp"');
     check("passwordless account uses OTP step, not password", passwordlessStep === "otp", passwordlessStep);
-    await shot("sentinel-passwordless-step");
+    await shot("ry-passwordless-step");
 
     // Admin screens in Persian to confirm the settings tabs render.
     const admin = (await db.query("SELECT id FROM users WHERE role='administrator' ORDER BY id LIMIT 1")).rows[0];

@@ -8,9 +8,8 @@ import { getDb } from "@/lib/db";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Mirrors BlocksAPI::expand_identifier(): a valid IP is used verbatim, a
-// username must resolve to an existing account (blocked by its login), and
-// emails/mobiles are stored in their canonical form.
+// Keep valid IPs verbatim, require usernames to resolve to an existing account,
+// and store emails/mobiles in canonical form.
 async function expandIdentifier(raw: string): Promise<string | null> {
     const value = String(raw || "").trim();
     if (!value)

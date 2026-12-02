@@ -36,7 +36,7 @@ export default function ShopProducts() {
     }, [search, status, type, orderby, page]);
     useEffect(() => { load(); }, [load]);
     async function trash(ids: number[]) {
-        if (!confirm(tr("Move {0} product(s) to trash? This deletes them permanently in this clone.", {"0": String(ids.length ?? "")})))
+        if (!confirm(tr("Move {0} product(s) to trash? This deletes them permanently from Rayomand CMS.", {"0": String(ids.length ?? "")})))
             return;
         try {
             for (const id of ids)
@@ -53,7 +53,7 @@ export default function ShopProducts() {
     return (<div>
       <ShopHeader title={tr("Products")} sub={data ? tr("{0} products", {"0": String(data.total ?? "")}) : undefined} action={<Link href="/studio/commerce/products/new" className="rm-btn rm-btn-primary" style={{ background: "#656080", borderColor: "#656080" }}>{tr("Add new product")}</Link>}/>
       <ErrorNote error={error}/>
-      {msg && <div role="status" className="noma-notice bg-green-50 text-rm-green">{tr(msg)}</div>}
+      {msg && <div role="status" className="ry-notice bg-green-50 text-rm-green">{tr(msg)}</div>}
 
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <input className="rm-input !w-56" placeholder={tr("Search products…")} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}/>

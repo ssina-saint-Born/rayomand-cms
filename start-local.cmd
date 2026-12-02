@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-where node >nul 2>nul
+node -e "const [major,minor]=process.versions.node.split('.').map(Number); if(major<24||(major===24&&minor<15)) process.exit(1)"
 if errorlevel 1 (
   echo Install Node.js 24.15 or newer before starting this application.
   pause

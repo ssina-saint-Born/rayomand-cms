@@ -44,7 +44,7 @@ export default function MobilePanel() {
         try {
             const res = await api<{ token: string; note: string }>("/api/admin/api-tokens", {
                 method: "POST",
-                body: JSON.stringify({ name: name || "API token", kind: "script", ttl_days: ttl, scopes: ["content", "notifications"] }),
+                body: JSON.stringify({ name: name || tr("API token"), kind: "script", ttl_days: ttl, scopes: ["content", "notifications"] }),
             });
             setIssued(res.token);
             setName("");
@@ -56,7 +56,7 @@ export default function MobilePanel() {
     }
 
     async function revoke(id: number) {
-        if (!confirm("Revoke this token? Any client using it will be signed out immediately."))
+        if (!confirm(tr("Revoke this token? Any client using it will be signed out immediately.")))
             return;
         try {
             await api(`/api/admin/api-tokens?id=${id}`, { method: "DELETE" });
@@ -69,7 +69,7 @@ export default function MobilePanel() {
 
     return (<div>
       <PageHeader title={tr("Mobile app & API")}/>
-      {msg && <Notice type={msg.type}>{msg.text}</Notice>}
+      {msg && <Notice type={msg.type}>{tr(msg.text)}</Notice>}
 
       <div className="rm-admin-card p-5 mb-5">
         <h3 className="font-semibold text-rm-dark text-sm mb-2">{tr("How the mobile app connects")}</h3>
@@ -99,7 +99,7 @@ export default function MobilePanel() {
 
       {loading ? <Spinner/> : (<>
         <div className="rm-admin-card mb-5">
-          <div className="noma-card-heading text-rm-dark">{tr("API tokens")}</div>
+          <div className="ry-card-heading text-rm-dark">{tr("API tokens")}</div>
           {tokens.length === 0 ? <div className="p-5 text-sm text-rm-muted">{tr("No tokens issued.")}</div> : (
             <table className="rm-table">
               <thead><tr><th>{tr("Name")}</th><th>{tr("Kind")}</th><th>{tr("Expires")}</th><th>{tr("Last used")}</th><th/></tr></thead>
@@ -117,7 +117,7 @@ export default function MobilePanel() {
         </div>
 
         <div className="rm-admin-card">
-          <div className="noma-card-heading text-rm-dark">{tr("Registered devices")}</div>
+          <div className="ry-card-heading text-rm-dark">{tr("Registered devices")}</div>
           {devices.length === 0 ? <div className="p-5 text-sm text-rm-muted">{tr("No devices have signed in yet.")}</div> : (
             <table className="rm-table">
               <thead><tr><th>{tr("Device")}</th><th>{tr("Platform")}</th><th>{tr("App version")}</th><th>{tr("Last seen")}</th></tr></thead>

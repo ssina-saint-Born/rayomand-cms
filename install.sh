@@ -17,13 +17,16 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 source scripts/env-file.sh
+env_file_reject_nul .env || exit 1
 
 YES=0
 UNINSTALL=0
+WITH_MCP=1
 for arg in "$@"; do
     case "$arg" in
         --yes|-y) YES=1 ;;
         --uninstall) UNINSTALL=1 ;;
+        --no-mcp) WITH_MCP=0 ;;
         --help|-h) sed -n '2,20p' "$0"; exit 0 ;;
     esac
 done
@@ -78,12 +81,14 @@ step "Rayomand CMS installer"
 step "1/6  Checking your system"
 
 if ! command -v node >/dev/null 2>&1; then
-    err "Node.js is not installed. Install Node 18 or newer, then rerun."
+    err "Node.js is not installed. Install Node 24.15 or newer, then rerun."
     exit 1
 fi
+NODE_VERSION=$(node -p "process.versions.node")
 NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]")
-if [ "$NODE_MAJOR" -lt 18 ]; then
-    err "Node.js $NODE_MAJOR is too old; install Node 18+."
+NODE_MINOR=$(node -p "process.versions.node.split('.')[1]")
+if [ "$NODE_MAJOR" -lt 24 ] || { [ "$NODE_MAJOR" -eq 24 ] && [ "$NODE_MINOR" -lt 15 ]; }; then
+    err "Node.js $NODE_VERSION is too old; install Node 24.15 or newer."
     exit 1
 fi
 ok "Node.js $(node -v)"
@@ -152,15 +157,8 @@ if [ -z "$database_url" ]; then
     exit 1
 fi
 
-node -e '
-const value = process.argv[1];
-let parsed;
-try { parsed = new URL(value); } catch { console.error("DATABASE_URL is not a valid URL."); process.exit(1); }
-if (!["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.hostname) {
-  console.error("DATABASE_URL must use postgresql:// or postgres:// and include a host.");
-  process.exit(1);
-}
-' "$database_url" || exit 1
+database_url_validate "$database_url" || exit 1
+database_url="$CANONICAL_DATABASE_URL"
 
 setup_token=$(env_get SETUP_TOKEN .env)
 mail_secret=$(env_get MAIL_SESSION_SECRET .env)
@@ -196,6 +194,31 @@ fi
 step "4/6  Building the application"
 if ! npm run build; then err "Build failed. Fix the error above and rerun ./install.sh"; exit 1; fi
 ok "Build complete"
+
+# ── 4b. MCP agent bridge ───────────────────────────────────────────────────
+# Bundled by default so AI agents (Qoder, Claude, Codex, DeepSeek) can drive the
+# CMS. Local agents run it over stdio; a Streamable HTTP service is optional.
+MCP_SERVICE="rayomand-mcp"
+if [ "$WITH_MCP" = 1 ]; then
+    step "4b/6  Building the MCP agent bridge"
+    if [ ! -f mcp/package.json ]; then
+        warn "mcp/ package not found; skipping the MCP bridge."
+    else
+        (cd mcp && npm install --no-audit --no-fund >/dev/null 2>&1 || npm install --no-audit --no-fund) || warn "MCP dependency install had warnings"
+        if (cd mcp && npm run build); then
+            ok "MCP bridge built (rayomand-mcp)"
+        else
+            warn "MCP bridge build failed; agents can still use the CMS REST API."
+        fi
+        if [ "$YES" = 0 ] && [ "$(ask 'Install the MCP HTTP service on 127.0.0.1:8077?' "${MCP_HTTP:-no}")" != "no" ]; then
+            MCP_HTTP_INSTALL=1
+        else
+            MCP_HTTP_INSTALL="${MCP_HTTP:-no}"
+        fi
+    fi
+else
+    ok "MCP bridge skipped (--no-mcp)"
+fi
 
 # ── 4. Database ─────────────────────────────────────────────────────────────
 step "5/6  Preparing the database"
@@ -270,11 +293,51 @@ else
     warn "Service did not start; check: sudo journalctl -u $SERVICE_NAME -n 50"
 fi
 
+# Optional Streamable HTTP bridge for remote agents, bound to localhost only.
+if [ "${MCP_HTTP_INSTALL:-no}" = "1" ]; then
+    MCP_NODE_BIN="$NODE_BIN"
+    MCP_CLI="$APP_DIR/mcp/dist/index.js"
+    "${SUDO[@]}" tee "/etc/systemd/system/$MCP_SERVICE.service" >/dev/null <<EOF
+[Unit]
+Description=Rayomand CMS MCP agent bridge (Streamable HTTP)
+After=network.target $SERVICE_NAME.service
+
+[Service]
+Type=simple
+User=$RUN_USER
+WorkingDirectory=$APP_DIR/mcp
+Environment=NODE_ENV=production
+Environment=MCP_HOST=127.0.0.1
+Environment=MCP_PORT=8077
+Environment=RAYOMAND_URL=http://127.0.0.1:$WEB_PORT
+ExecStart=$MCP_NODE_BIN $MCP_CLI --http --host 127.0.0.1 --port 8077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    "${SUDO[@]}" systemctl daemon-reload
+    "${SUDO[@]}" systemctl enable "$MCP_SERVICE" >/dev/null 2>&1
+    "${SUDO[@]}" systemctl restart "$MCP_SERVICE"
+    if systemctl is-active --quiet "$MCP_SERVICE"; then
+        ok "MCP HTTP service running on http://127.0.0.1:8077/mcp"
+    else
+        warn "MCP HTTP service did not start; check: sudo journalctl -u $MCP_SERVICE -n 50"
+    fi
+fi
+
 echo
 echo "${BOLD}Done.${RESET}"
 echo "  Site:        http://localhost:$WEB_PORT"
 echo "  Setup:       paste the setup token from .env"
 echo "  Logs:        sudo journalctl -u $SERVICE_NAME -f"
+if [ "$WITH_MCP" = 1 ] && [ -f mcp/dist/index.js ]; then
+    echo "  MCP (stdio): node mcp/dist/index.js stdio   # add to your agent's config"
+    echo "  MCP tokens:  open Studio -> Automation & MCP to create a scoped rma_ token"
+fi
 echo "  Stop:        sudo systemctl stop $SERVICE_NAME"
 echo
 echo "${DIM}Next: add your domain under Studio → Mail so the CMS can send email,${RESET}"

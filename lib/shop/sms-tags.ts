@@ -137,7 +137,7 @@ export function productUrl(origin: string, product: ProductLike): string {
     return `${origin}/collection/items/${product.slug}`;
 }
 
-// replace_tags(): product-level shortcodes used by the newsletter and stock texts.
+// Replace product-level shortcodes used by newsletter and stock messages.
 export async function replaceProductTags(content: string, product: ProductLike, parent: ProductLike, origin: string): Promise<string> {
     const settings = await getShopSettings();
     const sku = String(product.sku || parent.sku || "");
@@ -174,7 +174,7 @@ export async function insertSmsArchive(data: {
     await getDb().execute("INSERT INTO sms_archive (post_id,post_type,type,reciever,message,sender,result,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", Number(data.post_id || 0), String(data.post_type || ""), Number(data.type || 0), data.reciever, data.message, data.sender, data.result, new Date().toISOString());
 }
 
-// remove_sent_mobiles(): suppress repeats of the same event within 24 hours.
+// Suppress repeats of the same event within 24 hours.
 export async function removeSentMobiles(mobiles: string[], type: number, postId: number, postType = "product"): Promise<string[]> {
     if (!mobiles.length)
         return [];

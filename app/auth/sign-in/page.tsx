@@ -8,7 +8,7 @@ import BrandMark from "@/components/BrandMark";
 import LanguageSwitch from "@/components/LanguageProvider";
 import PasswordMeter from "@/components/PasswordMeter";
 
-type Step = "identifier" | "password" | "otp" | "forgot" | "change" | "setup";
+type Step = "identifier" | "password" | "otp" | "forgot" | "change" | "setup" | "register";
 
 interface AuthData {
     has_password?: boolean;
@@ -42,6 +42,8 @@ export default function LoginPage() {
     const [siteTitle, setSiteTitle] = useState("Rayomand CMS");
     const [email, setEmail] = useState("");
     const [username, setUsername] = useState("");
+    const [canRegister, setCanRegister] = useState(false);
+    const [referralCode, setReferralCode] = useState("");
 
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -50,7 +52,12 @@ export default function LoginPage() {
     const codeRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
-        api<{ required: boolean }>("/api/auth/setup").then(data => { if (data.required) setStep("setup"); }).catch(err => setError(err.message)).finally(() => setChecking(false));
+        const ref = new URLSearchParams(window.location.search).get("ref") || "";
+        setReferralCode(ref);
+        api<{ required: boolean; can_register: boolean }>("/api/auth/setup").then(data => {
+            setCanRegister(!!data.can_register);
+            if (data.required) setStep("setup");
+        }).catch(err => setError(err.message)).finally(() => setChecking(false));
     }, []);
 
     useEffect(() => {
@@ -141,6 +148,31 @@ export default function LoginPage() {
         } catch (err: any) { setError(err.message || "Something went wrong"); setBusy(false); }
     }
 
+    async function submitRegister(e: React.FormEvent) {
+        e.preventDefault();
+        setError("");
+        if (password !== confirmPassword) { setError(tr("Passwords do not match.")); return; }
+        setBusy(true);
+        try {
+            await api("/api/auth/register", {
+                method: "POST",
+                body: JSON.stringify({ username, email, password, ref: referralCode }),
+            });
+            finish();
+        } catch (err: any) { setError(err.message || "Something went wrong"); }
+        setBusy(false);
+    }
+
+    async function submitTelegram() {
+        const initData = window.Telegram?.WebApp?.initData;
+        if (!initData) { setError(tr("Open this page inside your Telegram bot to sign in.")); return; }
+        setError(""); setBusy(true);
+        try {
+            await api("/api/auth/telegram", { method: "POST", body: JSON.stringify({ initData }) });
+            finish();
+        } catch (err: any) { setError(err.message || "Something went wrong"); setBusy(false); }
+    }
+
     function finish() {
         router.push(backUrl || "/studio");
         router.refresh();
@@ -152,6 +184,7 @@ export default function LoginPage() {
         : step === "otp" ? tr("Enter the code.")
         : step === "forgot" ? tr("Reset your password.")
         : step === "change" ? tr("Choose a new password.")
+        : step === "register" ? tr("Create your account.")
         : tr("Welcome back.");
 
     const subtitle =
@@ -160,20 +193,21 @@ export default function LoginPage() {
         : step === "otp" ? message
         : step === "forgot" ? message
         : step === "change" ? tr("Use at least 8 characters with an uppercase letter, a lowercase letter, a digit and a symbol.")
+        : step === "register" ? tr("Choose a username, email and password to join this workspace.")
         : tr("Sign in with your mobile, email or username.");
 
-    return <div className="noma-login" data-auth-ready={checking ? "0" : "1"}>
+    return <div className="ry-login" data-auth-ready={checking ? "0" : "1"}>
     <div className="rayomand-login-language"><LanguageSwitch /></div>
-    <section className="noma-login-story" aria-label={tr("Rayomand CMS workspace")}>
-      <div className="noma-login-brand"><BrandMark /><strong>{tr("Rayomand CMS")}</strong></div>
+    <section className="ry-login-story" aria-label={tr("Rayomand CMS workspace")}>
+      <div className="ry-login-brand"><BrandMark /><strong>{tr("Rayomand CMS")}</strong></div>
       <div><h2>{tr("A little space.")}<br />{tr("A lot of possibility.")}</h2><p>{tr("Write your next story, build a collection and make something worth sharing. All in one calm workspace.")}</p></div>
-      <span className="noma-login-foot">{tr("PUBLISH · CREATE · CONNECT")}</span>
+      <span className="ry-login-foot">{tr("PUBLISH · CREATE · CONNECT")}</span>
     </section>
-    <main className="noma-login-form"><div>
-      <p className="noma-eyebrow">{tr("Your creative workspace")}</p>
+    <main className="ry-login-form"><div>
+      <p className="ry-eyebrow">{tr("Your creative workspace")}</p>
       <h1>{title}</h1>
       <p className="text-sm text-rm-muted mb-8" dir={step === "otp" || step === "forgot" ? "rtl" : undefined}>{subtitle || tr("Sign in and pick up where you left off.")}</p>
-      {error && <div className="noma-notice bg-red-50 text-rm-red" role="alert">{tr(error)}</div>}
+      {error && <div className="ry-notice bg-red-50 text-rm-red" role="alert">{tr(error)}</div>}
 
       {step === "setup" && <form onSubmit={submitCore} className="space-y-5">
         <div><label htmlFor="setup-token" className="block text-sm font-medium mb-2">{tr("Setup token")}</label><input id="setup-token" type="password" className="rm-input" value={setupToken} onChange={e => setSetupToken(e.target.value)} autoComplete="off" required /><p className="text-xs text-rm-muted mt-2">{tr("Read SETUP_TOKEN from your private .env file. Never share it.")}</p></div>
@@ -184,19 +218,34 @@ export default function LoginPage() {
         <button type="submit" disabled={busy || checking} className="rm-btn rm-btn-primary w-full">{checking ? tr("Checking database…") : busy ? tr("Please wait…") : tr("Create workspace")}</button>
       </form>}
 
-      {step === "identifier" && <form onSubmit={(e) => { e.preventDefault(); authenticate(); }} className="space-y-5">
+      {step === "register" && <form onSubmit={submitRegister} className="space-y-5">
+        <div><label htmlFor="register-username" className="block text-sm font-medium text-rm-text mb-2">{tr("Username")}</label><input id="register-username" className="rm-input" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" autoFocus required minLength={3}/></div>
+        <div><label htmlFor="register-email" className="block text-sm font-medium text-rm-text mb-2">{tr("Email")}</label><input id="register-email" type="email" className="rm-input" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required/></div>
+        <div><label htmlFor="register-password" className="block text-sm font-medium text-rm-text mb-2">{tr("Password")}</label><input id="register-password" type="password" className="rm-input" value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" minLength={12} required/><PasswordMeter value={password}/></div>
+        <div><label htmlFor="register-confirm" className="block text-sm font-medium text-rm-text mb-2">{tr("Confirm your password")}</label><input id="register-confirm" type="password" className="rm-input" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={12} required/></div>
+        <button type="submit" disabled={busy || checking} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Create account")}</button>
+      </form>}
+
+      {step === "identifier" && <><form onSubmit={(e) => { e.preventDefault(); authenticate(); }} className="space-y-5">
         <div>
-          <label htmlFor="sentinel-identifier" className="block text-sm font-medium text-rm-text mb-2">{tr("Mobile, username or email")}</label>
-          <input id="sentinel-identifier" className="rm-input" value={identifier} onChange={e => setIdentifier(e.target.value)} autoComplete="username" autoFocus required dir="ltr" placeholder="0912… / you@site.com" />
+          <label htmlFor="ry-identifier" className="block text-sm font-medium text-rm-text mb-2">{tr("Mobile, username or email")}</label>
+          <input id="ry-identifier" className="rm-input" value={identifier} onChange={e => setIdentifier(e.target.value)} autoComplete="username" autoFocus required dir="ltr" placeholder="0912… / you@site.com" />
         </div>
         <button type="submit" disabled={busy || checking || !identifier.trim()} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Continue")}</button>
-      </form>}
+      </form>
+      <div className="mt-4">
+        <button type="button" className="rm-btn rm-btn-secondary w-full" onClick={submitTelegram} disabled={busy}>{tr("Continue with Telegram")}</button>
+      </div>
+      {canRegister && <div className="mt-4">
+        <button type="button" className="rm-btn rm-btn-secondary w-full" onClick={() => { setError(""); setPassword(""); setConfirmPassword(""); setStep("register"); }} disabled={busy || checking}>{tr("Create account")}</button>
+      </div>}
+      </>}
 
       {step === "password" && <form onSubmit={submitPassword} className="space-y-5">
         <div>
-          <label htmlFor="sentinel-password" className="block text-sm font-medium text-rm-text mb-2">{tr("Password")}</label>
+          <label htmlFor="ry-password" className="block text-sm font-medium text-rm-text mb-2">{tr("Password")}</label>
           <div className="relative">
-            <input id="sentinel-password" type={showPassword ? "text" : "password"} className="rm-input pe-12" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" autoFocus required />
+            <input id="ry-password" type={showPassword ? "text" : "password"} className="rm-input pe-12" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" autoFocus required />
             <button type="button" onClick={() => setShowPassword(s => !s)} className="absolute inset-y-0 end-3 text-xs text-rm-muted" aria-label={tr("Toggle password visibility")}>{showPassword ? tr("Hide") : tr("Show")}</button>
           </div>
         </div>
@@ -209,8 +258,8 @@ export default function LoginPage() {
 
       {(step === "otp" || step === "forgot") && <form onSubmit={step === "forgot" ? submitForgot : submitOtp} className="space-y-5">
         <div>
-          <label htmlFor="sentinel-code" className="block text-sm font-medium text-rm-text mb-2">{tr("Verification code")}</label>
-          <input id="sentinel-code" ref={codeRef} className="rm-input text-center tracking-[0.4em]" inputMode="numeric" dir="ltr" autoComplete="one-time-code" maxLength={codeLength} value={code} onChange={e => { const v = digitsOnly(e.target.value).slice(0, codeLength); setCode(v); if (v.length === codeLength) setTimeout(() => (step === "forgot" ? submitForgot(undefined, v) : submitOtp(undefined, v)), 50); }} required />
+          <label htmlFor="ry-code" className="block text-sm font-medium text-rm-text mb-2">{tr("Verification code")}</label>
+          <input id="ry-code" ref={codeRef} className="rm-input text-center tracking-[0.4em]" inputMode="numeric" dir="ltr" autoComplete="one-time-code" maxLength={codeLength} value={code} onChange={e => { const v = digitsOnly(e.target.value).slice(0, codeLength); setCode(v); if (v.length === codeLength) setTimeout(() => (step === "forgot" ? submitForgot(undefined, v) : submitOtp(undefined, v)), 50); }} required />
         </div>
         <button type="submit" disabled={busy || code.length < codeLength} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Confirm")}</button>
         <div className="flex items-center justify-between gap-3 text-sm">
@@ -220,8 +269,8 @@ export default function LoginPage() {
       </form>}
 
       {step === "change" && <form onSubmit={submitChange} className="space-y-5">
-        <div><label htmlFor="sentinel-new" className="block text-sm font-medium text-rm-text mb-2">{tr("New password")}</label><input id="sentinel-new" type="password" className="rm-input" value={newPassword} onChange={e => setNewPassword(e.target.value)} autoComplete="new-password" required /><PasswordMeter value={newPassword}/></div>
-        <div><label htmlFor="sentinel-confirm" className="block text-sm font-medium text-rm-text mb-2">{tr("Confirm password")}</label><input id="sentinel-confirm" type="password" className="rm-input" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" required /></div>
+        <div><label htmlFor="ry-new" className="block text-sm font-medium text-rm-text mb-2">{tr("New password")}</label><input id="ry-new" type="password" className="rm-input" value={newPassword} onChange={e => setNewPassword(e.target.value)} autoComplete="new-password" required /><PasswordMeter value={newPassword}/></div>
+        <div><label htmlFor="ry-confirm" className="block text-sm font-medium text-rm-text mb-2">{tr("Confirm password")}</label><input id="ry-confirm" type="password" className="rm-input" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" required /></div>
         <button type="submit" disabled={busy || !newPassword || !confirmPassword} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Save password")}</button>
       </form>}
 

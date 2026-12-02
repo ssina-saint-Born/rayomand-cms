@@ -7,7 +7,7 @@ const env = Object.fromEntries(
         return [l.slice(0, i), l.slice(i + 1)];
     }),
 );
-const db = new pg.Client({ connectionString: env.DATABASE_URL });
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL || env.DATABASE_URL });
 await db.connect();
 
 const BASE = process.env.ACCESS_BASE || "http://localhost:3000";
@@ -35,13 +35,13 @@ async function call(path, opts = {}) {
 }
 
 // Ensure COD is available, registration is open + auto mode.
-const wooRow = await db.query("SELECT value FROM options WHERE name='shop_settings'");
-let woo = {};
-try { woo = wooRow.rows[0] ? JSON.parse(wooRow.rows[0].value) : {}; } catch {}
-woo.payment_cod_enabled = true;
+const shopRow = await db.query("SELECT value FROM options WHERE name='shop_settings'");
+let shop = {};
+try { shop = shopRow.rows[0] ? JSON.parse(shopRow.rows[0].value) : {}; } catch {}
+shop.payment_cod_enabled = true;
 await db.query(
     "INSERT INTO options (name,value) VALUES ('shop_settings',$1) ON CONFLICT (name) DO UPDATE SET value=EXCLUDED.value",
-    [JSON.stringify(woo)],
+    [JSON.stringify(shop)],
 );
 await db.query(
     `INSERT INTO options (name,value) VALUES ('access_general',$1)
@@ -55,7 +55,7 @@ let tempProduct = null;
 if (!product) {
     const ins = await db.query(
         `INSERT INTO products (name,slug,description,status,type,regular_price,price,created_at,updated_at)
-         VALUES ('محصول آزمایشی پینوا','sentinel-test-product','تست','publish','simple',1000,1000,$1,$1) RETURNING id,name,price`,
+         VALUES ('محصول آزمایشی رایومند','rayomand-test-product','تست','publish','simple',1000,1000,$1,$1) RETURNING id,name,price`,
         [new Date().toISOString()],
     );
     product = ins.rows[0];
@@ -67,7 +67,7 @@ console.log("using product:", product.id, product.name);
 let r = await call("/api/storefront/cart", { method: "POST", body: JSON.stringify({ product_id: product.id, quantity: 1 }) });
 check("cart add ok", r.status === 200, r.text.slice(0, 200));
 
-const email = `sentinelcheckout${Date.now()}@example.com`;
+const email = `rayomandcheckout${Date.now()}@example.com`;
 const mobile = "09351234567";
 await db.query("DELETE FROM users WHERE mobile=$1", ["+989351234567"]);
 
@@ -168,10 +168,10 @@ await db.query("DELETE FROM sessions WHERE user_id=$1", [created.rows[0]?.id]);
 await db.query("DELETE FROM options WHERE name=$1", [`access_login_method_${created.rows[0]?.id}`]);
 await db.query("DELETE FROM users WHERE id=$1", [created.rows[0]?.id]);
 await db.query("DELETE FROM options WHERE name='access_general'");
-woo.payment_cod_enabled = false;
+shop.payment_cod_enabled = false;
 await db.query(
     "INSERT INTO options (name,value) VALUES ('shop_settings',$1) ON CONFLICT (name) DO UPDATE SET value=EXCLUDED.value",
-    [JSON.stringify(woo)],
+    [JSON.stringify(shop)],
 );
 if (tempProduct) { await db.query("DELETE FROM cart_items WHERE product_id=$1", [tempProduct]).catch(() => {}); await db.query("DELETE FROM products WHERE id=$1", [tempProduct]); }
 await db.end();

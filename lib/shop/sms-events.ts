@@ -5,7 +5,6 @@ import { buildTags, replaceOrderShortCodes, replaceProductTags } from "./sms-tag
 import { getOrder, hydrateOrder } from "./orders";
 import { getProduct } from "./products";
 
-// Event codes mirror the plugin's EventsEnum.
 export const SM_EVENTS = {
     BULK_SEND: 1,
     CUSTOMER_ORDER: 2,
@@ -73,14 +72,19 @@ export function botRecipients(settings: Record<string, any>): string[] {
     return raw.split(/[\n\r,;|]+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
 }
 
-// Bot::send() — posts the message to bot.woocommerce.ir with an order button.
+function botEndpoint(settings: Record<string, any>): string {
+    return String(settings.super_admin_bot_url || "").trim();
+}
+
+// The operator configures the complete bot send endpoint; no host is assumed.
 export async function sendBotMessage(settings: Record<string, any>, data: {
     message: string;
     post_id?: number;
     origin?: string;
 }): Promise<boolean> {
     const recipients = botRecipients(settings);
-    if (!recipients.length || !String(data.message || "").trim())
+    const endpoint = botEndpoint(settings);
+    if (!recipients.length || !endpoint || !String(data.message || "").trim())
         return false;
     const payload: Record<string, any> = { text: data.message, recipients };
     if (data.post_id) {
@@ -88,7 +92,7 @@ export async function sendBotMessage(settings: Record<string, any>, data: {
         payload.buttons = [[{ text: `🔍 مشاهده سفارش ${data.post_id}`, url: `${origin}/studio/commerce/orders/${data.post_id}` }]];
     }
     try {
-        const res = await fetch("https://bot.woocommerce.ir/api/v1/sendMessage", {
+        const res = await fetch(endpoint, {
             method: "POST",
             headers: { Accept: "application/json", "Content-Type": "application/json" },
             body: JSON.stringify(payload),
@@ -102,6 +106,8 @@ export async function sendBotMessage(settings: Record<string, any>, data: {
 
 // Bot messages are fire-and-forget; a failed call must never block SMS.
 export function sendBotAsync(settings: Record<string, any>, data: { message: string; post_id?: number; origin?: string }) {
+    if (!botEndpoint(settings))
+        return;
     void sendBotMessage(settings, data).catch(() => false);
 }
 
@@ -113,8 +119,8 @@ export interface OrderDispatchResult {
     product_admins: { mobile: string; sent: boolean; result: true | string }[];
 }
 
-// send_order_sms(): fan out one order event to customer, super admin and the
-// product's managers. `trigger` mirrors the Rayomand Core hook that fired:
+// Fan out an order event to the customer, super admin, and product managers.
+// `trigger` identifies the transition:
 //   "created" — checkout just finished
 //   "status"  — status changed (oldStatus -> newStatus)
 //   "manual"  — admin pressed the send button in the order screen
@@ -178,7 +184,7 @@ export async function dispatchOrderSms(input: {
                 ? `SMS delivered to the super admin at ${adminMobiles.join(", ")}.`
                 : `SMS to the super admin failed. Gateway response: ${result}`);
         }
-        if (botRecipients(settings).length) {
+        if (botEndpoint(settings) && botRecipients(settings).length) {
             const botBody = await replaceOrderShortCodes(String(settings[`super_admin_sms_body_${newStatus}`] ?? ""), newStatus, order, origin);
             sendBotAsync(settings, { message: botBody, post_id: order.id, origin });
         }
@@ -223,10 +229,8 @@ export interface ProductManager {
     vendor_name: string;
 }
 
-// product_admin_mobiles(): managers come from the per-product SMS tab, which
-// stores the same `[{mobile, statuses}]` list the plugin keeps in
-// `_pwoosms_product_admin_data`. An entry without statuses inherits every
-// status configured globally, matching prepare_admin_product_status().
+// Product managers come from per-product SMS settings. Entries without statuses
+// inherit every status configured globally for product managers.
 export async function productAdminMobiles(productIds: number[], status: string, settings: Record<string, any>): Promise<ProductManager[]> {
     const db = getDb();
     const seen = new Map<string, ProductManager>();
@@ -269,7 +273,7 @@ function safeParse(value: string): any {
     }
 }
 
-// get_product_lists(): items belonging to a vendor, with quantity and prices.
+// List a vendor's order items with quantities and line totals.
 export async function vendorItems(order: any, productIds: number[]) {
     const items: string[] = [];
     const itemsQty: string[] = [];
@@ -298,9 +302,8 @@ function stockManaged(product: any): boolean {
     return !!product.manage_stock && product.stock_quantity != null;
 }
 
-// Managers' out-of-stock / low-stock notifications (AdminEvents::low_stock and
-// out_of_stock). Returns true when nothing needed sending (i.e. the caller
-// should not treat it as a failure), false only on a genuine send problem.
+// Send manager notifications for low-stock and out-of-stock transitions. Return
+// true when no send is needed, and false only for a genuine send problem.
 export async function dispatchStockManagerEvent(productId: number, kind: "low" | "out"): Promise<boolean> {
     const product = await getProduct(productId);
     if (!product || product.status !== "publish" || product.type === "variable")
@@ -393,7 +396,7 @@ async function setProductMeta(productId: number, key: string, value: string) {
 
 /* ----------------------------- newsletter ----------------------------- */
 
-// The three automatic newsletter events (CustomerEvents).
+// Automatic newsletter events for sales, stock restoration, and low stock.
 export async function dispatchNewsletterEvent(productId: number, group: "_onsale" | "_in" | "_low"): Promise<boolean> {
     const product = await getProduct(productId);
     if (!product || product.type === "variable")
@@ -522,10 +525,9 @@ async function removeContactsGroup(mobiles: string[], group: string, productId: 
 
 /* ------------------------------ archive ------------------------------ */
 
-// Product saves fan out to three Rayomand Core hooks in the plugin: onsale on any
-// product meta save, in_stock on a stock-status transition, and low_stock on
-// the quantity hook. Compare the saved row with the previous one and fire the
-// matching events so a single PATCH behaves like the original.
+// Compare the saved product with its previous state and dispatch sale, stock,
+// and low-stock notifications only for changes, so one PATCH does not repeat an
+// event.
 export async function dispatchProductSaveSms(previous: any | null, saved: any): Promise<void> {
     if (!saved || saved.type === "variable")
         return;

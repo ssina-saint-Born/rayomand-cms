@@ -22,40 +22,43 @@ so build the app from this tree if no matching artifact is available yet.
 ## Server-install helper (in-app, version 1.2.0)
 
 The Install screen collects a server address, SSH user, install directory
-(default `/opt/rayomand`) and web port, then produces a command you paste into
-your own terminal. The app never opens the SSH connection.
+(default `/opt/rayomand`) and web port, then produces **one command** containing a
+quoted remote payload: `ssh` receives a fixed `bash -s` command and the script
+arrives through a quoted `REMOTE` heredoc. Paste the command into your local
+terminal. The app never opens the SSH connection or embeds a password/token.
 
-Both command forms are idempotent — when the target directory already is a git
-checkout they run `git pull --ff-only` instead of cloning again.
+The remote payload starts with `set -euo pipefail`, validates and shell-quotes
+operator inputs, uses `git clone --`, and refuses to overwrite a non-git
+directory. Existing git checkouts use `git pull --ff-only`. Database and setup
+secrets are generated remotely and never appear in the copied command.
 
 **Docker**
 
-```
-git clone https://github.com/ssina-saint-Born/rayomand-cms.git <dir>   # or git pull --ff-only
-cd <dir>
-sudo bash scripts/configure-docker.sh --web-port <port>
-sudo docker compose up -d --build
-```
+The server must have **Docker Engine installed and running** plus the
+**Docker Compose v2 plugin**. The payload checks `docker info` and
+`docker compose version` before changing the checkout. It uses passwordless
+`sudo` for Git, setup scripts, and Docker, then runs
+`scripts/configure-docker.sh --web-port <port>` and
+`docker compose up -d --build`.
 
 `configure-docker.sh` writes one `DATABASE_URL` and generates two independent
 secrets (`SETUP_TOKEN`, `MAIL_SESSION_SECRET`). The stack bundles PostgreSQL.
 
 **Bare metal**
 
-```
-git clone https://github.com/ssina-saint-Born/rayomand-cms.git <dir>   # or git pull --ff-only
-cd <dir>
-sudo bash scripts/provision-postgres.sh
-sudo env WEB_PORT=<port> bash ./install.sh --yes
-```
+The payload runs `scripts/provision-postgres.sh` before `install.sh --yes`.
+Provisioning authenticates an existing `DATABASE_URL` with `SELECT 1`, or probes
+local PostgreSQL readiness and administrative credentials, before deciding to
+install anything. A present but broken server fails safely instead of being
+replaced. When provisioning is needed, apt, dnf, yum or apk installs PostgreSQL
+14+, then the dedicated `rayomand` role/database and private `.env` are created.
+Node 24.15.0+ remains a prerequisite for the CMS itself.
 
-`provision-postgres.sh` installs PostgreSQL 14+ from apt, dnf, yum or apk when
-no server is present, starts it, creates a dedicated `rayomand` role and
-database, and writes `DATABASE_URL` plus the two secrets into `.env`. Node 18+
-remains a prerequisite for the CMS itself.
-
-Inputs are shell-quoted, so directory names and hosts with spaces or quotes are
-safe. An invalid web port is rejected and falls back to 3131.
+Invalid ports are rejected by the screen; the shared generator falls back to
+3131 for non-UI callers. SSH users and hosts reject option/control injection,
+and install directories must be absolute paths without control characters. The
+displayed setup-token lookup uses the same shell quoting, including paths that
+contain spaces or quote characters.
 
 The helper source is updated in this repository; the version is reported by
 `ProjectInfo.APP_VERSION`.
@@ -82,6 +85,16 @@ mobile/
   missing). Android Studio bundles one; or install Temurin 17.
 - Android SDK with platform 35 (already required by `compileSdk`).
 - For iOS: Xcode 15+ and macOS.
+
+Shared unit tests (from the repository root):
+
+```bash
+npm run test:mobile:shared
+```
+
+This runs `:shared:jvmTest` against the common installer and API code, so the
+shared logic can be verified with JDK 17 without installing the Android SDK.
+Building the Android app itself still requires the SDK.
 
 ## Android
 

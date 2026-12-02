@@ -37,6 +37,9 @@
     "lib/**/*.ts",
     "lib/**/*.tsx",
     "middleware.ts",
+    "scripts/serve.ts",
+    "scripts/maild.ts",
+    "scripts/mail-tls.ts",
     "tailwind.config.ts",
     ".next/types/**/*.ts"
   ],

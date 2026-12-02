@@ -5,8 +5,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type IdentifierType = "email" | "mobile" | "username";
 
-// Mirrors the access layer Objects\Identifier: normalizes input and detects whether it
-// is an email, a valid IR mobile, or a username.
+// Normalize an email, Iranian mobile, or username for lookup.
 export class Identifier {
     private value: string;
     private type: IdentifierType | "" = "";

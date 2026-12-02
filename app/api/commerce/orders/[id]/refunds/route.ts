@@ -11,8 +11,11 @@ export async function POST(req: Request, { params }: {
     if (res)
         return res;
     const body = await readBody(req);
+    const idempotencyKey = req.headers.get("Idempotency-Key")?.trim() || undefined;
+    if (idempotencyKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey))
+        return fail("Invalid idempotency key.", 400);
     try {
-        return ok((await refundOrder(Number(params.id), Number(body.amount), String(body.reason || ""))), 201);
+        return ok((await refundOrder(Number(params.id), Number(body.amount), String(body.reason || ""), idempotencyKey)), 201);
     }
     catch (e: any) {
         return fail(e.message);

@@ -12,16 +12,24 @@ export interface DcField {
   cardinality: number;
   required: number;
   settings: Record<string, unknown>;
+  access: unknown;
   position: number;
   created_at: string;
 }
 
 function hydrate(row: any): DcField {
+  const parsedSettings = parseJson<unknown>(row.settings, row.settings ?? {});
+  const settingsRecord = parsedSettings && typeof parsedSettings === "object" && !Array.isArray(parsedSettings)
+    ? parsedSettings as Record<string, unknown>
+    : null;
+  const settings = settingsRecord || {};
+  const settingsAccess = settingsRecord ? settingsRecord.access ?? {} : parsedSettings;
   return {
     ...row,
     cardinality: Number(row.cardinality),
     required: Number(row.required),
-    settings: parseJson(row.settings, {}),
+    settings,
+    access: row.access != null ? parseJson<unknown>(row.access, row.access) : settingsAccess,
   };
 }
 
@@ -56,7 +64,9 @@ export async function createField(input: Record<string, any>): Promise<DcField> 
     const ft = fieldTypeDef(String(input.field_type || "text"));
     const cardinality = Number(input.cardinality ?? 1);
     if (!isMultipleField(cardinality) && cardinality <= 0) throw new Error("Invalid cardinality.");
+    if (input.settings !== undefined && (!input.settings || typeof input.settings !== "object" || Array.isArray(input.settings))) throw new Error("Field settings must be an object.");
     const settings = { ...ft.defaultSettings, ...(input.settings || {}) };
+    if (input.access !== undefined) settings.access = input.access;
     const position = Number(input.position ?? 0);
     const r = await db.execute(
       "INSERT INTO model_fields (content_type_id,machine_name,label,description,field_type,cardinality,required,settings,position,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
@@ -76,9 +86,11 @@ export async function updateField(id: number, input: Record<string, any>): Promi
       const err = assertMachineName(String(input.machine_name));
       if (err) throw new Error(err);
     }
+    if (input.settings !== undefined && (!input.settings || typeof input.settings !== "object" || Array.isArray(input.settings))) throw new Error("Field settings must be an object.");
     const settings = input.settings !== undefined
-      ? { ...fieldTypeDef(existing.field_type).defaultSettings, ...(input.settings || {}) }
-      : existing.settings;
+      ? { ...fieldTypeDef(existing.field_type).defaultSettings, ...input.settings }
+      : input.access !== undefined ? { ...existing.settings } : existing.settings;
+    if (input.access !== undefined) settings.access = input.access;
     const sets: string[] = [];
     const vals: unknown[] = [];
     const push = (col: string, v: unknown) => { sets.push(`${col}=$${vals.length + 1}`); vals.push(v); };
@@ -88,7 +100,7 @@ export async function updateField(id: number, input: Record<string, any>): Promi
     if (input.cardinality !== undefined) push("cardinality", Number(input.cardinality));
     if (input.required !== undefined) push("required", input.required ? 1 : 0);
     if (input.position !== undefined) push("position", Number(input.position));
-    if (input.settings !== undefined) push("settings", JSON.stringify(settings));
+    if (input.settings !== undefined || input.access !== undefined) push("settings", JSON.stringify(settings));
     if (!sets.length) return existing;
     vals.push(id);
     await db.execute(`UPDATE model_fields SET ${sets.join(",")} WHERE id=$${vals.length}`, ...vals);

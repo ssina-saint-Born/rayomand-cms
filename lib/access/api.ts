@@ -14,14 +14,13 @@ export function accessOk(message: string | null = null, data: Record<string, any
 }
 
 export function accessFail(message: string, data: Record<string, any> = {}, status = 400): Response {
-    // message_key mirrors the core API error shape so the shared client helper
-    // surfaces the Persian message instead of a generic status text.
+    // message_key lets shared clients surface the Persian message instead of a
+    // generic status text.
     return Response.json({ success: false, message, message_key: message, data }, { status });
 }
 
-// Mirrors UserAPI::permission_callback(): requires a resolvable IP, rejects
-// already-logged-in callers, and rejects blocked IPs. Returns an error Response
-// when the request must be rejected, or null when allowed.
+// Require a resolvable client scope and reject signed-in callers or blocked IPs.
+// Return an error Response when the request must be rejected, or null when allowed.
 export async function guardAnonymous(req: Request): Promise<Response | null> {
     const ip = await getClientIp();
     if (ip === null)

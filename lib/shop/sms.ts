@@ -2,10 +2,9 @@ import { getDb, withTransaction } from "../db";
 import { getShopSettings, money } from "./core";
 import { getProvince } from "./geo";
 
-// Ported from the Persian Commerce SMS plugin. Order statuses gain virtual
-// entries: `created` fires right after checkout, tracking-code is an event
-// rather than a status, and `low`/`out` are stock pseudo-statuses used when
-// messaging managers.
+// Order statuses include virtual entries: `created` fires right after checkout,
+// tracking-code is an event rather than a status, and `low`/`out` are stock
+// pseudo-statuses used when messaging managers.
 export const BASE_STATUSES: Record<string, string> = {
     pending: "Pending payment",
     processing: "Processing",
@@ -75,6 +74,7 @@ export const SMS_DEFAULTS: Record<string, any> = {
 
     super_admin_phone: "",
     super_admin_bots: "",
+    super_admin_bot_url: "",
     super_admin_order_status: [],
 
     enable_metabox: 1,
@@ -167,7 +167,8 @@ export function toEnglishDigits(value: string): string {
     return out;
 }
 
-// Mirrors modify_mobile(): ۰۹۱۲… → 0912…, 0098… → +98…, 912… → 0912…
+// Normalize Persian/Arabic digits and mobile prefixes: ۰۹۱۲… → 0912…,
+// 0098… → +98…, 912… → 0912…
 export function modifyMobile(mobile: string): string {
     const raw = toEnglishDigits(String(mobile ?? "")).trim();
     if (!raw)
@@ -209,7 +210,6 @@ export function splitMobiles(input: string | string[]): string[] {
 
 /* -------------------------------- dates -------------------------------- */
 
-// Jalali conversion identical to the plugin's jalali_date() helper.
 export function jalaliDate(gy: number, gm: number, gd: number, sep = "/"): string {
     const d4 = gy % 4;
     const gA = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
@@ -254,7 +254,7 @@ const TEHRAN_PARTS = new Intl.DateTimeFormat("en-US", {
     hour: "numeric", minute: "numeric", hour12: false,
 });
 
-// maybe_jalali_date(): "YYYY/MM/DD - HH:mm", leaving non-ISO input untouched.
+// Format an ISO timestamp as a Jalali date and Tehran time, leaving invalid input unchanged.
 export function jalaliDateTime(iso: string | null | undefined): string {
     if (!iso)
         return "";
@@ -271,8 +271,8 @@ export function jalaliDateTime(iso: string | null | undefined): string {
 
 /* ------------------------------ shortcodes ------------------------------ */
 
-// apply_tags(): plain, longest-key-first replacement so {b_first_name} never
-// gets clobbered by a shorter {b_first}.
+// Replace longer keys first so {b_first_name} is not partially replaced by
+// {b_first}.
 export function applyTags(content: string, tags: Record<string, string>): string {
     let out = String(content ?? "");
     const keys = Object.keys(tags).sort((a, b) => b.length - a.length);
@@ -374,7 +374,7 @@ export async function saveProductSmsMeta(productId: number, patch: Record<string
     });
 }
 
-// get_sms_setting(): the product override wins, otherwise the global option.
+// A product-specific value overrides the global option when present.
 export async function productSmsSetting(settings: Record<string, any>, key: string, productId: number): Promise<string> {
     const own = await getProductSmsMeta(productId, key);
     if (own !== "")
@@ -398,7 +398,7 @@ export async function hasNotifCondition(settings: Record<string, any>, key: stri
     return maybeBool(await productSmsSetting(settings, key, productId));
 }
 
-// notif_options is "1:label\n2:label"; the plugin keys groups by numeric code.
+// Custom groups retain the numeric keys used by the stored "1:label" list.
 export function parseCustomGroups(raw: string): Record<string, string> {
     const out: Record<string, string> = {};
     const re = /(\d+)\s*:\s*([^\n\r]*)/g;

@@ -154,7 +154,7 @@ export function StoreProvider({ children }: {
         try {
             const c = await api<CartView>(`/api/storefront/cart${shippingMethod ? `?shipping_method=${shippingMethod}` : ""}`);
             setCart(c);
-            window.dispatchEvent(new Event("wc-cart"));
+            window.dispatchEvent(new Event("ry-cart"));
         }
         catch { }
     }, []);
@@ -174,7 +174,7 @@ export function StoreProvider({ children }: {
         try {
             const c = await api<CartView>("/api/storefront/cart", { method: "POST", body: JSON.stringify({ product_id: productId, quantity, variation_id: variationId }) });
             setCart(c);
-            window.dispatchEvent(new Event("wc-cart"));
+            window.dispatchEvent(new Event("ry-cart"));
             setNotice({ type: "success", text: "Added to your cart." });
             return true;
         }
@@ -187,7 +187,7 @@ export function StoreProvider({ children }: {
         try {
             const c = await api<CartView>("/api/storefront/cart", { method: "PATCH", body: JSON.stringify({ product_id: productId, variation_id: variationId, quantity }) });
             setCart(c);
-            window.dispatchEvent(new Event("wc-cart"));
+            window.dispatchEvent(new Event("ry-cart"));
         }
         catch (e: any) {
             setNotice({ type: "error", text: e.message });
@@ -196,13 +196,13 @@ export function StoreProvider({ children }: {
     const removeItem = useCallback(async (productId: number, variationId: number) => {
         const c = await api<CartView>(`/api/storefront/cart?product_id=${productId}&variation_id=${variationId}`, { method: "DELETE" });
         setCart(c);
-        window.dispatchEvent(new Event("wc-cart"));
+        window.dispatchEvent(new Event("ry-cart"));
     }, []);
     const applyCoupon = useCallback(async (code: string) => {
         try {
             const c = await api<CartView>("/api/storefront/cart/coupon", { method: "POST", body: JSON.stringify({ code }) });
             setCart(c);
-            window.dispatchEvent(new Event("wc-cart"));
+            window.dispatchEvent(new Event("ry-cart"));
             setNotice({ type: "success", text: `Coupon "${code}" applied.` });
             return true;
         }
@@ -214,11 +214,11 @@ export function StoreProvider({ children }: {
     const removeCoupon = useCallback(async () => {
         const c = await api<CartView>("/api/storefront/cart/coupon", { method: "DELETE" });
         setCart(c);
-        window.dispatchEvent(new Event("wc-cart"));
+        window.dispatchEvent(new Event("ry-cart"));
     }, []);
     return (<Ctx.Provider value={{ settings, cart, notice, money, toast, refreshCart, addToCart, updateQty, removeItem, applyCoupon, removeCoupon }}>
       {children}
-      {notice && (<div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[90] px-5 py-3 rounded-lg shadow-xl text-sm font-semibold text-white" role={notice.type === "success" ? "status" : "alert"} style={{ background: notice.type === "success" ? "#4c6c57" : "#975953", animation: "noma-reveal 200ms var(--noma-ease)" }}>
+      {notice && (<div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[90] px-5 py-3 rounded-lg shadow-xl text-sm font-semibold text-white" role={notice.type === "success" ? "status" : "alert"} style={{ background: notice.type === "success" ? "#4c6c57" : "#975953", animation: "ry-reveal 200ms var(--ry-ease)" }}>
           {tr(notice.text)}
         </div>)}
     </Ctx.Provider>);

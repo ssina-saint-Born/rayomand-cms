@@ -3,6 +3,8 @@ import { parseJson } from "../shop/core";
 import { DcField, listFields } from "./fields";
 import { isMultipleField, validateFieldValue, toValueObject } from "./fieldTypes";
 import { entityTypeForTable, entityExists } from "./entityTypes";
+import { assertEntityAccess, assertFieldAccess, canAccessField, getEntityAccessContext } from "./access";
+import type { User } from "../types";
 
 export interface FieldValueItem {
   delta: number;
@@ -25,16 +27,27 @@ async function assertReferenceTarget(field: DcField, obj: Record<string, unknown
 }
 
 // Field values for an entity, keyed by field machine name. Each entry is the
-// list of items (delta-ordered). Mirrors a field item list.
+// list of items ordered by delta.
 export type EntityFieldValues = Record<string, FieldValueItem[]>;
+
+function hasOwnField(raw: Record<string, any>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(raw, key);
+}
 
 export async function getEntityFieldValues(
   entityTable: string,
   entityId: number,
   contentTypeId: number,
+  actor?: User | null,
 ): Promise<EntityFieldValues> {
   const db = getDb();
-  const fields = await listFields(contentTypeId);
+  const allFields = await listFields(contentTypeId);
+  let fields = allFields;
+  if (actor !== undefined) {
+    const context = await getEntityAccessContext(entityTable, entityId, contentTypeId);
+    await assertEntityAccess(actor, "view", context);
+    fields = allFields.filter((field) => canAccessField(actor, "view", { access: field.access, entityOwnerUserId: context.ownerUserId, entityExists: true }));
+  }
   if (!fields.length) return {};
   const rows = await db.many(
     "SELECT v.field_id, v.delta, v.value FROM model_field_values v WHERE v.entity_table=$1 AND v.entity_id=$2 ORDER BY v.delta",
@@ -63,7 +76,7 @@ export function validateFieldValues(fields: DcField[], raw: Record<string, any>)
   const errors: Record<string, string[]> = {};
   for (const f of fields) {
     const key = f.machine_name;
-    if (!(key in raw)) {
+    if (!hasOwnField(raw, key)) {
       if (f.required) errors[key] = ["This field is required."];
       continue;
     }
@@ -95,17 +108,24 @@ export function validateFieldValues(fields: DcField[], raw: Record<string, any>)
   return { ok: Object.keys(errors).length === 0, errors };
 }
 
-// Persist field values for an entity. Replaces the field value list entirely
-// (native equivalent "set field item list"), in a transaction.
+// Persist field values for an entity, replacing the entire list in a transaction.
 export async function setEntityFieldValues(
   entityTable: string,
   entityId: number,
   contentTypeId: number,
   raw: Record<string, any>,
+  actor: User | null,
 ): Promise<EntityFieldValues> {
   return withTransaction(async () => {
     const db = getDb();
+    const context = await getEntityAccessContext(entityTable, entityId, contentTypeId);
+    await assertEntityAccess(actor, "edit", context);
     const fields = await listFields(contentTypeId);
+    const known = new Set(fields.map((field) => field.machine_name));
+    if (Object.keys(raw).some((key) => !known.has(key))) throw new Error("Unknown field.");
+    // This endpoint replaces the bundle's values, including omitted fields, so
+    // every field must be editable before any existing value is deleted.
+    for (const field of fields) await assertFieldAccess(actor, "edit", field.access, context);
     const check = validateFieldValues(fields, raw);
     if (!check.ok) {
       const first = Object.values(check.errors)[0];
@@ -119,7 +139,7 @@ export async function setEntityFieldValues(
       );
     }
     for (const f of fields) {
-      if (!(f.machine_name in raw)) continue;
+      if (!hasOwnField(raw, f.machine_name)) continue;
       const value = raw[f.machine_name];
       const items = isMultipleField(f.cardinality) ? (Array.isArray(value) ? value : [value]) : [value];
       let delta = 0;
@@ -133,7 +153,7 @@ export async function setEntityFieldValues(
         delta += 1;
       }
     }
-    return (await getEntityFieldValues(entityTable, entityId, contentTypeId));
+    return (await getEntityFieldValues(entityTable, entityId, contentTypeId, actor));
   });
 }
 

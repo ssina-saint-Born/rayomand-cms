@@ -13,13 +13,13 @@ export async function getUserByUsername(username: string): Promise<User | null> 
 }
 export async function getUserWithHash(username: string) {
     return (await getDb().one("SELECT * FROM users WHERE lower(username)=lower($1) OR lower(email)=lower($1)", username)) as (User & {
-        password_hash: string;
+        password_hash: string | null;
     }) | undefined;
 }
 export async function createUser(data: {
     username: string;
-    email: string;
-    password_hash: string;
+    email: string | null;
+    password_hash: string | null;
     display_name: string;
     role: string;
     bio?: string;

@@ -6,10 +6,8 @@ import { soapGateways } from "./sms-gateways-soap-registry";
 import { splitMobiles, getSmsSettings } from "./sms";
 import { insertSmsArchive } from "./sms-tags";
 
-// Every provider shipped with the plugin is registered here: SOAP and URL
-// gateways come from their declarative tables, the API clients reuse the
-// parameterised drivers so inherited ids (maxsms, panelsms20, …) behave
-// exactly like their parents.
+// SOAP and URL gateways come from declarative tables; API clients reuse the
+// parameterised drivers so inherited IDs behave like their parent drivers.
 export function buildGateways(): Gateway[] {
     const list: Gateway[] = [
         new LoggerGateway(),
@@ -31,7 +29,7 @@ export function buildGateways(): Gateway[] {
         new GhasedakGateway("ghasedak", "Ghasedak.me — قاصدک"),
         new FarazSmsGateway("farazsms", "FarazSMS.com — فراز اس ام اس"),
 
-        // PanelSMS20 inherits RKASMS in the plugin.
+        // PanelSMS20 shares the RKASMS SOAP endpoint and operation.
         new SoapGateway("panelsms20", "PanelSMSPayam.ir — اس ام اس پیام", {
             wsdl: "https://rkasms.ir/services/SMSServices.asmx?WSDL",
             operation: "Send",
@@ -76,8 +74,8 @@ export interface SendSmsInput {
     settings?: Record<string, any>;
 }
 
-// send_sms(): validate recipients, hand the payload to the configured gateway,
-// and archive the outcome. Returns true on success, an error string otherwise.
+// Validate recipients, send through the configured gateway, and archive the
+// outcome. Return true on success or an error string on failure.
 export async function sendSms(data: SendSmsInput): Promise<true | string> {
     const settings = data.settings || (await getSmsSettings());
     const message = String(data.message ?? "");

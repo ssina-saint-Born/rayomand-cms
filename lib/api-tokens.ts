@@ -61,13 +61,14 @@ export async function revokeApiToken(id: number, userId?: number): Promise<boole
     return result.changes > 0;
 }
 
-/** Resolve a raw bearer token to its user id, or null. Updates last_used_at. */
-export async function resolveApiToken(raw: string): Promise<number | null> {
+/** Resolve a raw bearer token to its full row, or null. Updates last_used_at. */
+export async function resolveApiTokenRecord(raw: string): Promise<ApiToken | null> {
     const token = raw.trim();
     if (!token.startsWith("rma_"))
         return null;
     const row = await getDb().one(
-        `SELECT id,user_id,expires_at,revoked_at FROM api_tokens WHERE token_hash=$1`,
+        `SELECT id,user_id,name,kind,scopes,expires_at,revoked_at,last_used_at,created_at
+         FROM api_tokens WHERE token_hash=$1`,
         hash(token),
     );
     if (!row)
@@ -77,5 +78,11 @@ export async function resolveApiToken(raw: string): Promise<number | null> {
     if (row.expires_at && new Date(String(row.expires_at)).getTime() < Date.now())
         return null;
     await getDb().execute("UPDATE api_tokens SET last_used_at=$1 WHERE id=$2", now(), row.id);
-    return Number(row.user_id);
+    return row as ApiToken;
+}
+
+/** Resolve a raw bearer token to its user id, or null. Updates last_used_at. */
+export async function resolveApiToken(raw: string): Promise<number | null> {
+    const row = await resolveApiTokenRecord(raw);
+    return row ? Number(row.user_id) : null;
 }

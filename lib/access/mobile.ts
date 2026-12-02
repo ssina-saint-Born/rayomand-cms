@@ -1,8 +1,7 @@
 import { toEnglishDigits } from "./number";
 
-// Mirrors the access layer Objects\Mobile using libphonenumber semantics. We implement
-// the IR mobile handling directly: an E.164 style canonical form and the
-// possible stored formats used to match users.
+// Iranian mobiles use an E.164-style canonical form, with alternate stored
+// formats retained for user lookups.
 const VALID_IR = /^(?:\+98|0098|98|0)?9\d{9}$/;
 
 function strip(value: string): string {

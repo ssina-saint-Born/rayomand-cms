@@ -71,16 +71,16 @@ export default function ShopBrowser() {
     return (<div className="space-y-8">
       <section className="shop-hero rounded-2xl px-8 sm:px-12 py-12 relative overflow-hidden">
         <div className="relative z-10 max-w-2xl">
-          <p className="noma-eyebrow mb-4">{tr("The Rayomand CMS collection")}</p>
+          <p className="ry-eyebrow mb-4">{tr("The Rayomand CMS collection")}</p>
           <h1 className="text-4xl sm:text-5xl leading-tight">{tr("Small finds. Big possibilities.")}</h1>
-          <p className="noma-hero-description mt-4 text-base max-w-xl leading-relaxed">
+          <p className="ry-hero-description mt-4 text-base max-w-xl leading-relaxed">
             {total} {tr("products available. Browse the current catalog and download eligible files directly.")}</p>
           <div className="mt-6 flex gap-3 flex-wrap">
             <button onClick={() => { setFreeOnly(true); setOnSale(false); setPage(1); }} className="shop-btn shop-btn-free">{tr("Browse free downloads")}</button>
             <button onClick={() => { setFreeOnly(false); setOnSale(false); setCategory(""); setPage(1); }} className="shop-btn shop-btn-outline">{tr("Everything")}</button>
           </div>
         </div>
-        <div className="noma-hero-art" aria-hidden="true"/>
+        <div className="ry-hero-art" aria-hidden="true"/>
       </section>
 
       <section className="shop-card p-4 flex flex-wrap items-center gap-3">

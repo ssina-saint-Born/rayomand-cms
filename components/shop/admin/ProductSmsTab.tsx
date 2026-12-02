@@ -20,7 +20,7 @@ const TEXT_KEYS = [
     ["enable_notif_low_stock", "notif_low_stock_text", "notif_low_stock_sms"],
 ] as const;
 
-// Product/Tab.php — the per-product SMS overrides and the manager list.
+// Per-product SMS overrides and manager notification settings.
 export default function ProductSmsTab({ productId }: {
     productId: number;
 }) {

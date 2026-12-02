@@ -1,8 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-// Mirrors the auth helpers\JWT: compact HMAC-SHA256 JWT with exp claim. The
-// secret is derived from an env AUTH_KEY (falling back to a hash of DB creds),
-// exactly as the plugin uses WP AUTH_KEY with a DB-credential fallback.
+// Compact HMAC-SHA256 JWT with an exp claim. The secret comes from the
+// configured access key, falling back to a hash of the database URL.
 const ALGORITHM = "sha256";
 export const DEFAULT_TTL = 180; // seconds
 
@@ -11,7 +10,7 @@ function getSecret(): string {
     if (auth && auth !== "put your unique phrase here")
         return auth;
     const url = process.env.DATABASE_URL || "";
-    return createHmac("sha256", "sentinel-jwt").update(url).digest("hex");
+    return createHmac("sha256", "rayomand-jwt").update(url).digest("hex");
 }
 
 function b64encode(input: string): string {

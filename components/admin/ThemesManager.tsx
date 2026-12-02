@@ -324,7 +324,7 @@ function InstallTab({ reload, flash }: {
       </div>
 
       <div className="rm-admin-card">
-        <div className="noma-card-heading text-rm-dark">{tr("Recent installs")}</div>
+        <div className="ry-card-heading text-rm-dark">{tr("Recent installs")}</div>
         {installs.length === 0 ? <div className="p-5 text-sm text-rm-muted">{tr("No frontends installed from a vendor yet.")}</div> : (
           <table className="rm-table">
             <thead><tr><th>{tr("Theme")}</th><th>{tr("Type")}</th><th>{tr("Status")}</th><th>{tr("Host")}</th><th>{tr("When")}</th></tr></thead>
@@ -373,7 +373,7 @@ function HeadlessTab({ engine, setEngine, flash }: {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {options.map((o) => (<button key={o.id} onClick={() => choose(o.id)} disabled={busy}
             className={`rm-admin-card p-5 text-start ${engine === o.id ? "ring-2" : ""}`}
-            style={engine === o.id ? { borderColor: "var(--noma-primary)" } : undefined}>
+            style={engine === o.id ? { borderColor: "var(--ry-primary)" } : undefined}>
             <div className="flex items-center justify-between mb-2">
               <h3 className="font-semibold text-sm text-rm-dark">{tr(o.title)}</h3>
               {engine === o.id && <span className="rm-badge bg-green-100 text-green-700">{tr("In use")}</span>}

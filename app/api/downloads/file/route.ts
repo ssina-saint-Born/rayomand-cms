@@ -31,10 +31,10 @@ export async function GET(req: Request) {
         return fail("Downloads are disabled.", 403);
     if (!token)
         return fail("Start your download from the product page.", 403);
-    const som = (await getDownloadsSettings());
+    const downloads = (await getDownloadsSettings());
     const check = (await peekToken(token));
     if (!check.ok) {
-        const msg = check.reason === "used" ? som.email_used_message : check.reason === "expired" ? som.email_expire_message : "This download link is invalid.";
+        const msg = check.reason === "used" ? downloads.email_used_message : check.reason === "expired" ? downloads.email_expire_message : "This download link is invalid.";
         return fail(String(msg), 410);
     }
     const product = (await getProduct(check.row.variation_id || check.row.product_id));

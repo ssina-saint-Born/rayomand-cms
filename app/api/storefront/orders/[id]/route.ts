@@ -9,7 +9,7 @@ export async function GET(req: Request, { params }: {
         id: string;
     };
 }) {
-    const order = (await getOrder(Number(params.id) || params.id));
+    const order = (await getOrder(Number(params.id) || params.id, { customerNotesOnly: true }));
     if (!order)
         return fail("Order not found.", 404);
     const user = (await currentUser());

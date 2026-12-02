@@ -18,7 +18,7 @@ function base(patch: Partial<DeclarativeTheme> & Pick<DeclarativeTheme, "slug" |
 
 export const BUILTIN_SPECS: DeclarativeTheme[] = [
     base({
-        slug: "twentytwentyfive",
+        slug: "meadow",
         name: "Meadow",
         description: "Soft sage surfaces and a calm, contemporary editorial rhythm.",
         tokens: {
@@ -34,7 +34,7 @@ export const BUILTIN_SPECS: DeclarativeTheme[] = [
         ],
     }),
     base({
-        slug: "twentytwentyfour",
+        slug: "sandstone",
         name: "Sandstone",
         description: "Warm ivory, muted clay and considered serif typography.",
         tokens: {
@@ -50,7 +50,7 @@ export const BUILTIN_SPECS: DeclarativeTheme[] = [
         ],
     }),
     base({
-        slug: "twentytwentythree",
+        slug: "evening",
         name: "Evening",
         description: "Mist-toned pages, a deep ink header and subtle lavender accents.",
         tokens: {
@@ -124,6 +124,17 @@ export const BUILTIN_SPECS: DeclarativeTheme[] = [
     }),
 ];
 
+// Keep legacy slugs resolving permanently, while exposing only native names.
+const THEME_SLUG_ALIASES = new Map([
+    ["twentytwentyfive", "meadow"],
+    ["twentytwentyfour", "sandstone"],
+    ["twentytwentythree", "evening"],
+]);
+
+export function canonicalThemeSlug(slug: string): string {
+    return THEME_SLUG_ALIASES.get(slug) ?? slug;
+}
+
 export function builtinSpec(slug: string): DeclarativeTheme | undefined {
-    return BUILTIN_SPECS.find((t) => t.slug === slug);
+    return BUILTIN_SPECS.find((t) => t.slug === canonicalThemeSlug(slug));
 }

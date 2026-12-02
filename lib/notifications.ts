@@ -77,6 +77,12 @@ export async function emitNotification(input: EmitInput): Promise<number | null>
     return id;
 }
 
+export async function emitStaffNotification(input: Omit<EmitInput, "userId">): Promise<number[]> {
+    const staff = await getDb().many("SELECT id FROM users WHERE role IN ('administrator','editor') ORDER BY id");
+    const ids = await Promise.all(staff.map((row: any) => emitNotification({ ...input, userId: Number(row.id) })));
+    return ids.filter((id): id is number => id !== null);
+}
+
 export async function listNotifications(opts: { userId?: number; since?: number; limit?: number }): Promise<NotificationRow[]> {
     const limit = Math.min(Math.max(opts.limit || 50, 1), 200);
     const where: string[] = [];

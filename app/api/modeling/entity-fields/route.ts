@@ -7,34 +7,46 @@ export const dynamic = "force-dynamic";
 
 const ALLOWED_TABLES = new Set(["posts", "products", "media"]);
 
-export async function GET(req: Request) {
-  const { res } = await auth("editor");
-  if (res) return res;
-  const url = new URL(req.url);
-  const table = url.searchParams.get("table") || "";
-  const entityId = Number(url.searchParams.get("id"));
-  const contentTypeId = Number(url.searchParams.get("content_type_id"));
-  if (!ALLOWED_TABLES.has(table) || !Number.isInteger(entityId)) return fail("Invalid entity reference.");
-  const ct = await getContentType(contentTypeId);
-  if (!ct) return fail("Content type not found.", 404);
-  return ok(flattenFieldValues(await getEntityFieldValues(table, entityId, contentTypeId)));
+function failureStatus(message: string): number {
+  if (message === "Forbidden") return 403;
+  if (message === "Not found") return 404;
+  return 400;
 }
 
-export async function PUT(req: Request) {
-  const { res } = await auth("editor");
+export async function GET(req: Request) {
+  const { user, res } = await auth("contributor");
   if (res) return res;
   const url = new URL(req.url);
   const table = url.searchParams.get("table") || "";
   const entityId = Number(url.searchParams.get("id"));
   const contentTypeId = Number(url.searchParams.get("content_type_id"));
-  if (!ALLOWED_TABLES.has(table) || !Number.isInteger(entityId)) return fail("Invalid entity reference.");
+  if (!ALLOWED_TABLES.has(table) || !Number.isInteger(entityId) || entityId <= 0 || !Number.isInteger(contentTypeId) || contentTypeId <= 0) return fail("Invalid entity reference.");
   const ct = await getContentType(contentTypeId);
   if (!ct) return fail("Content type not found.", 404);
   try {
-    const values = await setEntityFieldValues(table, entityId, contentTypeId, await readBody(req));
+    return ok(flattenFieldValues(await getEntityFieldValues(table, entityId, contentTypeId, user!)));
+  } catch (error: any) {
+    const message = error?.message || "Invalid entity reference.";
+    return fail(message, failureStatus(message));
+  }
+}
+
+export async function PUT(req: Request) {
+  const { user, res } = await auth("contributor");
+  if (res) return res;
+  const url = new URL(req.url);
+  const table = url.searchParams.get("table") || "";
+  const entityId = Number(url.searchParams.get("id"));
+  const contentTypeId = Number(url.searchParams.get("content_type_id"));
+  if (!ALLOWED_TABLES.has(table) || !Number.isInteger(entityId) || entityId <= 0 || !Number.isInteger(contentTypeId) || contentTypeId <= 0) return fail("Invalid entity reference.");
+  const ct = await getContentType(contentTypeId);
+  if (!ct) return fail("Content type not found.", 404);
+  try {
+    const values = await setEntityFieldValues(table, entityId, contentTypeId, await readBody(req), user!);
     return ok(flattenFieldValues(values));
   }
   catch (e: any) {
-    return fail(e.message);
+    const message = e?.message || "Invalid field values.";
+    return fail(message, failureStatus(message));
   }
 }

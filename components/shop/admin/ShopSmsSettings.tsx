@@ -38,7 +38,7 @@ export function MultiCheck({ options, value, onChange }: {
     </div>);
 }
 
-// The plugin stores multicheck values either as an array or a keyed object.
+// Multicheck values may be stored as arrays or keyed objects.
 export function statusList(v: unknown): string[] {
     if (Array.isArray(v))
         return v.map(String);
@@ -120,8 +120,8 @@ export default function ShopSmsSettings() {
       <OkNote msg={msg}/>
 
       <div className="rm-admin-card">
-        <div className="noma-tab-strip" aria-label={tr("SMS settings sections")}>
-          {SECTION_TABS.map((t) => (<button key={t.id} className="noma-tab" aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{tr(t.label)}</button>))}
+        <div className="ry-tab-strip" aria-label={tr("SMS settings sections")}>
+          {SECTION_TABS.map((t) => (<button key={t.id} className="ry-tab" aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{tr(t.label)}</button>))}
         </div>
         <div className="p-5 max-w-3xl space-y-4">
           {tab === "gateway" && (<>
@@ -159,6 +159,9 @@ export default function ShopSmsSettings() {
               </L>
               <L label={tr("Bot recipients")} hint={tr("Up to five bot UUIDs, one per line (Telegram / Bale).")}>
                 <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" value={String(s.super_admin_bots ?? "")} onChange={(e) => set("super_admin_bots", e.target.value)}/>
+              </L>
+              <L label={tr("Super admin bot URL")} hint={tr("Operator-configured bot send endpoint. Leave empty to disable bot messages.")}>
+                <input className="rm-input mt-1" type="url" dir="ltr" value={String(s.super_admin_bot_url ?? "")} onChange={(e) => set("super_admin_bot_url", e.target.value)}/>
               </L>
               <L label={tr("Notify super admin on these statuses")}>
                 <div className="mt-1"><MultiCheck options={admin} value={statusList(s.super_admin_order_status)} onChange={(v) => set("super_admin_order_status", v)}/></div>

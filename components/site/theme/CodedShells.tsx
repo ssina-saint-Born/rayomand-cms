@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import type { ActiveTheme } from "@/lib/theme/spec";
 import type { SiteSettings } from "@/lib/options";
 import type { Menu } from "@/lib/types";
+import type { LanguageLink } from "@/lib/languages";
 import BrandMark from "@/components/BrandMark";
+import LanguageSwitcher from "@/components/site/LanguageSwitcher";
 import { getTranslator } from "@/lib/i18n-server";
 
 // Route 2 — coded themes. A developer registers a React shell keyed by slug in
@@ -11,10 +13,11 @@ import { getTranslator } from "@/lib/i18n-server";
 // packs these are trusted in-repo code, so they can use any component, but the
 // palette still comes from the theme's tokens for consistency.
 
-export function MagazineShell({ theme, settings, menu, children }: {
+export function MagazineShell({ theme, settings, menu, langLinks = [], children }: {
     theme: ActiveTheme;
     settings: SiteSettings;
     menu: Menu | null;
+    langLinks?: LanguageLink[];
     children: ReactNode;
 }) {
     const tr = getTranslator();
@@ -27,7 +30,8 @@ export function MagazineShell({ theme, settings, menu, children }: {
                         <BrandMark />
                         <strong style={{ fontSize: 20, letterSpacing: "-0.04em" }}>{settings.site_title}</strong>
                     </Link>
-                    <nav style={{ marginInlineStart: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <nav style={{ marginInlineStart: "auto", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                        <LanguageSwitcher links={langLinks} compact />
                         {items.map((it) => (
                             <Link key={it.id} href={it.url} style={{ padding: "8px 12px", fontSize: 13, color: "inherit" }}>{it.label}</Link>
                         ))}

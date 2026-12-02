@@ -3,6 +3,7 @@ import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useState } from "react";
 import type { Media } from "@/lib/types";
+import { ROLES } from "@/lib/types";
 import { api, uploadFile } from "@/lib/client";
 export default function MediaPicker({ open, onClose, onSelect, }: {
     open: boolean;
@@ -14,6 +15,8 @@ export default function MediaPicker({ open, onClose, onSelect, }: {
     const [loading, setLoading] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [error, setError] = useState("");
+    const [visibility, setVisibility] = useState<"public" | "private">("public");
+    const [accessRole, setAccessRole] = useState("subscriber");
     async function load() {
         setLoading(true);
         try {
@@ -35,7 +38,7 @@ export default function MediaPicker({ open, onClose, onSelect, }: {
         setUploading(true);
         setError("");
         try {
-            const m = await uploadFile(file);
+            const m = await uploadFile(file, { visibility, access_role: accessRole });
             setItems((prev) => [m, ...prev]);
             onSelect(m);
             onClose();
@@ -48,13 +51,20 @@ export default function MediaPicker({ open, onClose, onSelect, }: {
     }
     if (!open)
         return null;
-    return (<div className="noma-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4">
+    return (<div className="ry-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-md w-full max-w-3xl max-h-[80vh] flex flex-col">
         <div className="flex items-center justify-between px-5 py-3 border-b border-rm-border">
           <h2 className="font-semibold text-rm-dark">{tr("Media Library")}</h2>
           <button onClick={onClose} className="text-rm-muted hover:text-rm-dark text-xl leading-none">×</button>
         </div>
-        <div className="px-5 py-3 border-b border-rm-border flex items-center gap-3">
+        <div className="px-5 py-3 border-b border-rm-border flex flex-wrap items-center gap-3">
+          <select className="rm-input w-32" aria-label={tr("Visibility")} value={visibility} onChange={(e) => setVisibility(e.target.value as "public" | "private")}>
+            <option value="public">{tr("Public")}</option>
+            <option value="private">{tr("Private")}</option>
+          </select>
+          {visibility === "private" && <select className="rm-input w-40" aria-label={tr("Required role")} value={accessRole} onChange={(e) => setAccessRole(e.target.value)}>
+            {ROLES.map((role) => <option key={role.value} value={role.value}>{tr(role.label)}</option>)}
+          </select>}
           <label className="rm-btn rm-btn-primary cursor-pointer">
             {uploading ? tr("Uploading…") : tr("Upload file")}
             <input type="file" className="hidden" onChange={handleUpload} disabled={uploading}/>
@@ -73,6 +83,7 @@ export default function MediaPicker({ open, onClose, onSelect, }: {
                       {m.mime.split("/")[1]}
                     </div>)}
                   <div className="px-2 py-1 text-xs truncate">{m.filename}</div>
+                  {m.visibility === "private" && <div className="px-2 pb-1 text-[10px] text-rm-muted">{tr("Private")}</div>}
                 </button>))}
             </div>)}
         </div>

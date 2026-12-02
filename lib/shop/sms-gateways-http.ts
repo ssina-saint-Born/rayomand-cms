@@ -89,8 +89,8 @@ export function normalizedForPattern(mobile: string): string {
     return mobile.replace(/^\+98/, "0");
 }
 
-// One driver describes every URL/HTTP gateway in the plugin: credentials go to
-// the query string or the body, and each provider differs only by its spec.
+// One driver describes every URL/HTTP gateway: credentials go to the query
+// string or body, and each provider differs only by its spec.
 export class HttpGateway extends Gateway {
     id: string;
     name: string;

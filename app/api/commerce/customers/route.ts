@@ -16,9 +16,8 @@ export async function GET(req: Request) {
     return ok({ items: (await listCustomers({ search })) });
 }
 
-// Admin-side customer creation: creates an account from a mobile (and optional
-// name/email), seeding the billing profile. Mirrors the plugin's admin
-// "create customer" action.
+// Admin-side customer creation: create a mobile-based account with optional name
+// and email, then seed its billing profile.
 export async function POST(req: Request) {
     const { res } = (await auth("editor"));
     if (res)

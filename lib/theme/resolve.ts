@@ -1,5 +1,5 @@
 import { getTheme, type ThemeDef } from "@/lib/themes";
-import { BUILTIN_SPECS, builtinSpec } from "./builtin";
+import { BUILTIN_SPECS, builtinSpec, canonicalThemeSlug } from "./builtin";
 import { CODED_THEMES as CODED_REGISTRY, type CodedTheme } from "./coded";
 import {
     toActiveTheme,
@@ -122,9 +122,9 @@ export interface ResolvedTheme {
 }
 
 export async function resolveActiveTheme(slugOverride?: string): Promise<ResolvedTheme> {
-    const slug = slugOverride || (await getActiveSlug());
+    const slug = canonicalThemeSlug(slugOverride || (await getActiveSlug()));
     const found = await findSpec(slug);
-    const fallbackSpec = builtinSpec("twentytwentyfive")!;
+    const fallbackSpec = builtinSpec("meadow")!;
     const fallback = toActiveTheme(fallbackSpec, "builtin");
 
     if (!found) {
@@ -157,7 +157,8 @@ export async function resolveActiveTheme(slugOverride?: string): Promise<Resolve
 }
 
 export async function activateTheme(slug: string): Promise<{ ok: true } | { ok: false; message: string }> {
-    const found = await findSpec(slug);
+    const canonicalSlug = canonicalThemeSlug(slug);
+    const found = await findSpec(canonicalSlug);
     if (!found)
         return { ok: false, message: "Unknown theme." };
     const premium = (found.spec.license || "free") === "premium";
@@ -167,7 +168,7 @@ export async function activateTheme(slug: string): Promise<{ ok: true } | { ok: 
             return { ok: false, message: "This theme needs an active license. Enter its serial first." };
     }
     const { setActiveSlug } = await import("./store");
-    await setActiveSlug(slug);
+    await setActiveSlug(canonicalSlug);
     return { ok: true };
 }
 

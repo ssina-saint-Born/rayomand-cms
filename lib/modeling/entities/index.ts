@@ -1,7 +1,10 @@
-import { getDb, now } from "../../db";
+import { getDb, now, withTransaction } from "../../db";
 import { entityTypeDef, EntityTypeDef, entityTypeForTable } from "../entityTypes";
-import { getPost } from "../../posts";
+import { getPost, updatePost } from "../../posts";
+import { setMetaBatch } from "../../postmeta";
 import { getContentType } from "../contentTypes";
+import { replaceKeyphrases, upsertProfile } from "../../discovery/store";
+import { validateProfilePatch } from "../../discovery/service";
 
 // Adapter interface: the generic field/moderation/views engine talks to this,
 // so it stays entity-type-agnostic across posts/products/media.
@@ -13,7 +16,7 @@ export interface EntityAdapter {
   isPublished(row: Record<string, any>): boolean;
   setPublished(id: number, published: boolean): Promise<void>;
   // Posts only: snapshot a working revision; returns null for non-revisionable.
-  snapshotWorkingRevision(id: number, opts: { title?: string; content?: unknown; excerpt?: string; moderationState: string; authorId: number }): Promise<number | null>;
+  snapshotWorkingRevision(id: number, opts: { title?: string; content?: unknown; excerpt?: string; moderationState: string; authorId: number; snapshot?: Record<string, unknown> }): Promise<number | null>;
   // Posts only: promote a working revision into the live row. No-op for others.
   promoteRevision(id: number, revisionId: number, toState: string): Promise<void>;
 }
@@ -58,27 +61,65 @@ function postAdapter(et: EntityTypeDef): EntityAdapter {
       await getDb().execute("UPDATE posts SET status=$1, updated_at=$2 WHERE id=$3", published ? "publish" : "pending", now(), id);
     },
     async snapshotWorkingRevision(id, opts) {
-      const existing = await getDb().one("SELECT title, content, excerpt, author_id FROM posts WHERE id=$1", id);
-      const r = await getDb().execute(
-        "INSERT INTO revisions (post_id,title,content,author_id,created_at,moderation_state) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-        id,
-        opts.title !== undefined ? opts.title : existing.title,
-        opts.content !== undefined ? JSON.stringify(opts.content) : existing.content,
-        opts.authorId || existing.author_id,
-        now(),
-        opts.moderationState,
-      );
-      return Number(r.id);
+      return withTransaction(async () => {
+        const existing = await getDb().one("SELECT title, content, excerpt, author_id FROM posts WHERE id=$1 FOR UPDATE", id);
+        if (!existing) throw new Error("Post not found.");
+        await getDb().execute("UPDATE revisions SET is_working=0 WHERE post_id=$1 AND is_working=1", id);
+        const r = await getDb().execute(
+          "INSERT INTO revisions (post_id,title,content,excerpt,author_id,created_at,moderation_state,is_working,snapshot) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+          id,
+          opts.title !== undefined ? opts.title : existing.title,
+          opts.content !== undefined ? JSON.stringify(opts.content) : existing.content,
+          opts.excerpt !== undefined ? opts.excerpt : existing.excerpt || "",
+          opts.authorId || existing.author_id,
+          now(),
+          opts.moderationState,
+          1,
+          JSON.stringify(opts.snapshot || {}),
+        );
+        return Number(r.id);
+      });
     },
     async promoteRevision(id, revisionId, toState) {
-      const revision = await getDb().one("SELECT * FROM revisions WHERE id=$1", revisionId);
-      if (!revision) return;
-      const t = now();
-      await getDb().execute(
-        "UPDATE posts SET title=$1, content=$2, excerpt=$3, status='publish', updated_at=$4, published_at=COALESCE(published_at,$4) WHERE id=$5",
-        String(revision.title ?? ""), revision.content ?? "[]", String(revision.excerpt ?? ""), t, id,
-      );
-      await getDb().execute("UPDATE revisions SET moderation_state=$1 WHERE id=$2", toState, Number(revision.id));
+      return withTransaction(async () => {
+        const revision = await getDb().one("SELECT * FROM revisions WHERE id=$1 AND post_id=$2 AND is_working=1 FOR UPDATE", revisionId, id);
+        if (!revision) throw new Error("Working revision not found.");
+        let snapshot: Record<string, any> = {};
+        try { snapshot = JSON.parse(revision.snapshot || "{}"); } catch { snapshot = {}; }
+        await updatePost(id, {
+          title: String(revision.title ?? ""),
+          content: Array.isArray(snapshot.content) ? snapshot.content : JSON.parse(revision.content || "[]"),
+          excerpt: String(revision.excerpt ?? ""),
+          status: "publish",
+          slug: snapshot.slug,
+          parent_id: snapshot.parent_id,
+          featured_media_id: snapshot.featured_media_id,
+          comment_status: snapshot.comment_status,
+          sticky: snapshot.sticky,
+          format: snapshot.format,
+          menu_order: snapshot.menu_order,
+          category_ids: snapshot.category_ids,
+          tag_ids: snapshot.tag_ids,
+          scheduled_at: snapshot.scheduled_at,
+          lang: snapshot.lang,
+        });
+        if (snapshot.seo && typeof snapshot.seo === "object")
+          await setMetaBatch(id, snapshot.seo as Record<string, string>);
+        const postType = String(snapshot.post_type || "post") as "post" | "page";
+        if (snapshot.discovery && typeof snapshot.discovery === "object") {
+          const discovery = snapshot.discovery as Record<string, any>;
+          if (discovery.profile && typeof discovery.profile === "object") await upsertProfile(postType, id, validateProfilePatch(discovery.profile));
+          if (Array.isArray(discovery.keyphrases)) await replaceKeyphrases(postType, id, discovery.keyphrases);
+        } else if (snapshot.seo && typeof snapshot.seo === "object") {
+          const legacy = snapshot.seo as Record<string, string>;
+          await upsertProfile(postType, id, validateProfilePatch({
+            seo_title: legacy.seo_title, meta_description: legacy.seo_description,
+            canonical_url: legacy.seo_canonical, social_image: legacy.seo_image,
+            robots_index: legacy.seo_noindex === "1" ? "noindex" : "inherit",
+          }));
+        }
+        await getDb().execute("UPDATE revisions SET moderation_state=$1, is_working=0 WHERE id=$2", toState, revisionId);
+      });
     },
   };
 }

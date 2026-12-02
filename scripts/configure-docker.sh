@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env-file.sh
+env_file_reject_nul .env || exit 1
 
 web_port="${WEB_PORT:-}"
 while [ "$#" -gt 0 ]; do
@@ -46,6 +47,8 @@ else
     password=$(random_secret)
     database_url="postgresql://rayomand:$password@postgres:5432/rayomand"
 fi
+database_url_validate "$database_url"
+database_url="$CANONICAL_DATABASE_URL"
 
 setup_token=$(env_get SETUP_TOKEN .env)
 mail_secret=$(env_get MAIL_SESSION_SECRET .env)

@@ -35,7 +35,7 @@ export function TrendChart({ points, height = 220, money, }: {
             setHover(Math.max(0, Math.min(points.length - 1, i)));
         }}>
         <defs>
-          <linearGradient id="wooSalesFill" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="rySalesFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#817b9b" stopOpacity="0.35"/>
             <stop offset="100%" stopColor="#817b9b" stopOpacity="0.03"/>
           </linearGradient>
@@ -44,7 +44,7 @@ export function TrendChart({ points, height = 220, money, }: {
             <line x1={padL} x2={W - padR} y1={padT + ih * t} y2={padT + ih * t} stroke="#e4dcee" strokeWidth="1"/>
             <text x={padL - 6} y={padT + ih * t + 4} textAnchor="end" fontSize="10" fill="#6f6480">{fmt(maxSales * (1 - t))}</text>
           </g>))}
-        <path d={area} fill="url(#wooSalesFill)"/>
+        <path d={area} fill="url(#rySalesFill)"/>
         <path d={line((p) => p.sales, yS)} fill="none" stroke="#817b9b" strokeWidth="2.5" strokeLinejoin="round"/>
         <path d={line((p) => p.downloads, yC)} fill="none" stroke="#849e83" strokeWidth="2" strokeDasharray="1 0" strokeLinejoin="round"/>
         <path d={line((p) => p.orders, yC)} fill="none" stroke="#aa8694" strokeWidth="2" strokeLinejoin="round"/>

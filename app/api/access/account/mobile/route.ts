@@ -15,9 +15,8 @@ export async function GET() {
     return accessOk(null, { mobile: (await getMobile(user.id)) || "" });
 }
 
-// Mirrors the access layer Integrations\Commerce\Account::validate_mobile_field() +
-// save_mobile(): a valid, unblocked, unique mobile is required; changing it
-// also renames the username (users are keyed by their mobile).
+// Require a valid, unblocked, unique mobile. Changing it also renames the
+// username because mobile-based accounts are keyed by their mobile.
 export async function POST(req: Request) {
     const user = await currentUser();
     if (!user)

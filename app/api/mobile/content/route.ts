@@ -29,15 +29,11 @@ export async function GET(req: Request) {
         search: url.searchParams.get("q") || undefined,
         page: num(url.searchParams.get("page")) || 1,
         perPage: Math.min(num(url.searchParams.get("per_page")) || 20, 50),
+        viewer: user!,
     });
 
-    // Strip other authors' drafts for non-editors even if the query let them in.
-    const items = canSeeAll
-        ? result.items
-        : result.items.filter((p) => p.author_id === user!.id || p.status === "publish");
-
     return ok({
-        items: items.map((p) => ({
+        items: result.items.map((p) => ({
             id: p.id, type: p.type, title: p.title, slug: p.slug, status: p.status,
             excerpt: p.excerpt, author_id: p.author_id, updated_at: p.updated_at,
             published_at: p.published_at,

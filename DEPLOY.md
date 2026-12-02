@@ -7,6 +7,15 @@ model: a Next.js server plus the built-in mail engine, under one parent
 There is no external SMTP relay to configure. The CMS sends application email
 from a mailbox that lives inside it.
 
+**PostgreSQL 14+ is the only runtime database.** Any SQLite files left under
+`data/_legacy/` are a stale archive from an earlier storage engine. The
+application never reads them and does not migrate from them at startup. Do not
+treat that folder as a live database or as a recovery source for current data.
+
+For a new manual checkout, use the recommended folder name **`rayomand-cms`**.
+Keep an existing checkout's directory and configured paths even if it still has
+an older folder name; this deployment guide does not rename it.
+
 **There is exactly one user-facing database setting:** `DATABASE_URL`, in the
 form `postgresql://USER:PASSWORD@HOST:PORT/DATABASE`. Set it in uppercase,
 exactly as written. Split `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` /
@@ -26,7 +35,7 @@ do not add them by hand. Inside the bundled Docker stack, the official postgres
 
 ## Option A — bare metal / VPS with systemd
 
-Requirements: Linux, Node 18+, and root (or sudo). PostgreSQL 14+ is installed by
+Requirements: Linux, Node 24.15.0+, and root (or sudo). PostgreSQL 14+ is installed by
 the provisioning script when it is missing.
 
 ```bash
@@ -40,6 +49,9 @@ sudo env WEB_PORT=3131 bash ./install.sh --yes
 `scripts/provision-postgres.sh`:
 
 - exits quietly if `DATABASE_URL` is already present in `.env`;
+- authenticates any existing `DATABASE_URL` with `SELECT 1` before returning;
+- probes local PostgreSQL readiness and administrative credentials before
+  installing packages, and fails without replacing a present but broken server;
 - installs PostgreSQL 14+ from apt, dnf, yum or apk when no server is available,
   starts it, and refuses to continue if the installed version is older than 14;
 - creates a dedicated `rayomand` role and database (idempotently, and it resets
@@ -64,8 +76,9 @@ The installer walks through:
    fields into that URL, preserves existing secrets, generates `SETUP_TOKEN` and
    `MAIL_SESSION_SECRET` when missing, and writes `.env` with mode `600`.
 3. **Dependencies + build** — `npm ci` and `npm run build`.
-4. **Database** — verifies reachability. Schema migrations run on the first HTTP
-   request, so an operator who starts PostgreSQL afterwards is fine.
+4. **Database** — authenticates and runs `SELECT 1` through `db-preflight.mjs`
+   without logging the URL. An unavailable database is a warning at this stage;
+   schema migrations run on the first HTTP request after PostgreSQL is started.
 5. **Service** — installs `/etc/systemd/system/rayomand.service` running
    `scripts/serve.ts` as the invoking user, with `AmbientCapabilities=CAP_NET_BIND_SERVICE`
    so the mail daemon can bind 25/143/110 without running as root.
@@ -91,11 +104,17 @@ sudo journalctl -u rayomand -f
 ```
 
 Bare-metal data persists under the install directory: `data/` (mail and logs),
-`public/uploads/`, `public/downloads/` and `public/frontends/`.
+`public/uploads/`, `public/downloads/` and `public/frontends/`. The stale
+`data/_legacy/` SQLite archive is not runtime data and is excluded from backup
+and restore planning for the current CMS.
 
 ---
 
 ## Option B — Docker Compose
+
+Prerequisite: **Docker Engine** must be installed and running, with the
+**Docker Compose v2 plugin** available (`docker compose version`). The deploying
+user must be able to run Docker directly or through `sudo`.
 
 `compose.yaml` is the normal standalone stack: the app plus a bundled
 PostgreSQL container, with host mappings for the web port and the mail ports.
@@ -108,8 +127,11 @@ docker compose up -d --build
 
 `scripts/configure-docker.sh`:
 
-- writes the single `DATABASE_URL` (replacing the example placeholder with a
-  freshly generated password the first time);
+- writes the single `DATABASE_URL`, replacing the example placeholder with a
+  fresh password on first run, and validates/canonicalizes the PostgreSQL URL
+  with percent-encoded credentials;
+- writes mode-600 dotenv values with Compose-safe quoting, so literal `$`, `#`,
+  quotes, and backslashes are not interpolated or split into extra entries;
 - converts any legacy `POSTGRES_*` entries and removes them;
 - generates `SETUP_TOKEN` and `MAIL_SESSION_SECRET` independently if absent;
 - optionally sets `WEB_PORT` via `--web-port PORT` (default 3131, validated as
@@ -132,14 +154,21 @@ Notes:
   bind privileged ports. It runs as an unprivileged user, with `NoNewPrivileges`
   and a read-only system in the bare-metal unit; the container relies on the
   non-root user instead.
-- `compose.yaml` and `compose.external-db.yaml` publish host ports
-  25/587/465/143/993/110/995 and the web port. Inbound mail from the internet
-  needs port 25 reachable; if another mail server on the host already owns it,
-  the stack still runs, but external inbound SMTP to Rayomand is unreachable
-  until you decide which server owns that port (see Option C).
+- `compose.yaml` and `compose.external-db.yaml` publish the web port and mail
+  host ports 25/587/465/143/993/110/995 by default. Override an occupied host
+  port with its independent `MAIL_*_HOST_PORT` variable; for example,
+  `MAIL_SMTP_HOST_PORT=2525` maps host 2525 to container 25. A conflicting fixed
+  mapping prevents the app container from starting rather than being silently
+  skipped. Internet inbound SMTP normally still requires public port 25 and MX.
+- Internal `MAIL_*_PORT` values plus `MAIL_SECRET_KEY`,
+  `RAYOMAND_INTERNAL_ORIGIN`, and `RAYOMAND_TRUSTED_PROXIES` are forwarded by all
+  Compose variants. `compose.coolify.yaml` still publishes no host mail ports.
 - Named volumes keep PostgreSQL data (`pgdata`), `frontends`, `uploads`,
   `downloads` and app data (`appdata`, which holds mail and logs) across
-  rebuilds.
+  rebuilds. On an initialized `pgdata` volume, bootstrap compares the requested
+  username, password, and database name with its private metadata. A change is
+  refused before any bootstrap file is overwritten; keep the current URL, or
+  back up and deliberately recreate the volume (which erases the database).
 
 ---
 
@@ -174,6 +203,10 @@ Compose, because Coolify must add the Traefik labels for HTTPS.
    `compose.external-db.yaml` to target an external database on purpose.
 6. Deploy. Open the generated HTTPS domain and paste `SETUP_TOKEN` to create the
    owner.
+
+Optional `MAIL_SECRET_KEY`, `RAYOMAND_INTERNAL_ORIGIN`,
+`RAYOMAND_TRUSTED_PROXIES`, and internal `MAIL_*_PORT` values are forwarded when
+set. They are not additional required deployment variables.
 
 `compose.coolify.yaml` bundles PostgreSQL and publishes **no** host web or mail
 ports; Traefik reaches `app:3131` over the internal network, so HTTPS is handled
@@ -273,6 +306,38 @@ Do not reuse these values for each other.
 
 ---
 
+## Operator-configured commerce and identity services
+
+These are Studio-managed settings, not additional deployment URLs or secrets
+that a frontend should invent.
+
+- **Zarinpal:** in **Studio → Commerce → Settings**, set
+  `payment_zarinpal_enabled` and `payment_zarinpal_merchant_id`.
+  `payment_zarinpal_sandbox` defaults enabled; disable it only for the live
+  merchant account. `payment_zarinpal_callback_base` defaults empty, so payment
+  start uses the configured public site origin when available, then the
+  proxy-aware public request origin. Configure an explicit callback base when
+  the deployment cannot expose a trustworthy origin, and keep the public
+  origin/callback path reachable through the existing proxy.
+- **Amount and currency:** Zarinpal amounts are normally **IRR**. Configure the
+  shop/order currency consistently, normally IRR, and make the gateway amount
+  match the order currency and total exactly. The provider rounds the amount to
+  a whole unit and sends no currency field; there is no client conversion or
+  client-supplied total. Server-side callback verification and amount matching
+  are required before an order is treated as paid.
+- **Mock provider:** `payment_mock_enabled` defaults off. The provider is
+  rejected in production even if enabled, makes no real charge, and exists only
+  to exercise the verified callback flow in development.
+- **Order bot notifications:** `super_admin_bot_url` is the operator's complete
+  bot send endpoint and defaults to an empty string. No hostname is assumed.
+  Sending is skipped until both the endpoint and recipients are configured.
+- **Telegram:** configure `telegram_bot_token` and `telegram_login_enabled` in
+  the access messenger settings. Sign-in validates Telegram init data; account
+  linking requires an existing session and rejects replayed init data or an
+  identity already linked to another account.
+
+---
+
 ## Mail engine: what runs, and what it needs
 
 `scripts/serve.ts` starts:
@@ -286,8 +351,11 @@ Do not reuse these values for each other.
 | IMAP / IMAPS | 143 / 993 | Webmail and any IMAP client |
 | POP3 / POP3S | 110 / 995 | POP3 clients |
 
-Ports are overridable with the `MAIL_*_PORT` variables in `.env`; change the
-internal port and any Compose host mapping together.
+Ports are overridable with the internal `MAIL_*_PORT` variables in `.env`.
+Standalone and external-database Compose files separately expose
+`MAIL_*_HOST_PORT` for the host side of each mapping, so an occupied host port
+can move without changing the port the app listens on. Coolify does not publish
+host mail ports.
 
 **DNS you must publish** (shown in Studio → Mail):
 
@@ -322,7 +390,36 @@ git pull
 
 Migrations are forward-only and run on first request; there is no separate
 migrate step. `npm run db:setup` (`setup-database.mjs`) also reads only
-`DATABASE_URL`, migrates legacy split fields, and verifies reachability.
+`DATABASE_URL`, migrates legacy split fields, and verifies reachability. The
+current migration ledger runs through **v30**.
+
+For bundled Docker, do not change the username, password, or database name in
+`DATABASE_URL` while retaining an initialized `pgdata` volume. PostgreSQL applies
+its bootstrap credentials only on first initialization; Rayomand detects the
+mismatch and stops instead of silently breaking the app/database connection.
+Restore the previous URL, deliberately recreate the volume after a verified
+backup, or migrate to `compose.external-db.yaml`.
+
+| Version | Added or normalized |
+| --- | --- |
+| v18 | Support tickets, ticket messages and public contact inbox |
+| v19 | Referral codes and one-time signup attribution |
+| v20 | Online-payment attempt audit records |
+| v21 | Linked identities, Telegram login timestamp, and nullable email/password for Telegram-native accounts |
+| v22 | Telegram init-data replay hash |
+| v23 | Canonical theme values and modeling index-name cleanup |
+| v24 | Durable Telegram replay records |
+| v25 | Scoped OTP attempt metadata |
+| v26 | Payment/refund idempotency and coupon usage reservations |
+| v27 | Removal of unsafe legacy customer-visible staff notifications |
+| v28 | Per-user ticket read state |
+| v29 | Contact rate-limit lookup index |
+| v30 | Durable order payment-confirmation email/SMS/notification delivery records |
+
+Before upgrading, take and verify a PostgreSQL backup and a backup of persistent
+uploads, protected downloads, frontends and mail data. Migration 23 rewrites
+stored theme references; do not restore an old database over a newer one or use
+`data/_legacy/` as a migration source.
 
 ---
 
@@ -331,6 +428,8 @@ migrate step. `npm run db:setup` (`setup-database.mjs`) also reads only
 | Symptom | Likely cause |
 | --- | --- |
 | Site loads, mail never arrives | Inbound 25 is not routed to Rayomand (another mail server owns it, or `compose.coolify.yaml` publishes no mail ports), or a missing MX record |
+| Compose reports a mail port is already allocated | Set that service's `MAIL_*_HOST_PORT` to a free host port; a fixed conflicting mapping stops the app container |
+| `postgres-init` says DATABASE_URL does not match the existing cluster | An initialized `pgdata` volume has different credentials/database metadata; restore the previous URL or back up and deliberately recreate the volume |
 | Mail to Gmail only fails | Missing/incorrect PTR, SPF, or DKIM |
 | "Outbound 25 blocked" in installer | Ask your provider to enable port 25 |
 | Service exits immediately | `journalctl -u rayomand` shows the error; often a bad `DATABASE_URL` |

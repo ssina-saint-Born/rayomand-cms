@@ -1,5 +1,5 @@
-// Store-only (uncompressed) ZIP writer — enough for bundling multiple free
-// download files into one archive, mirroring the addon's "force ZIP" option.
+// Store-only (uncompressed) ZIP writer for bundling multiple free download files
+// into one archive.
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);

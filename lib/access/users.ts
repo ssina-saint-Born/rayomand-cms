@@ -10,7 +10,7 @@ import { defaultNewRole, getAccessOption } from "./settings";
 export interface AccessUser {
     id: number;
     username: string;
-    email: string;
+    email: string | null;
     mobile: string | null;
     display_name: string;
     role: string;
@@ -44,8 +44,8 @@ async function mobileMetaKeys(): Promise<string[]> {
     return raw.split(/\r?\n/).map((k) => k.trim()).filter(Boolean);
 }
 
-// Mirrors UserService::get_by_mobile(): match the canonical mobile column, a
-// phone stored in the per-user meta keys, or the customer billing profile.
+// Match the canonical mobile column, a configured per-user meta key, or the
+// customer billing profile.
 export async function getByMobile(mobile: string): Promise<AccessUser | null> {
     const m = new Mobile(mobile);
     if (!m.isValid())
@@ -104,9 +104,9 @@ export async function matchIdentifier(identifier: Identifier): Promise<AccessUse
     return null;
 }
 
-// Mirrors UserService::create(): create a user keyed by the mobile username,
-// with the NO_PASSWORD_ marker and the configured default role. Email uses a
-// unique derived address when none is provided so the unique constraint holds.
+// Create a user keyed by the mobile username, with the NO_PASSWORD_ marker and
+// the configured default role. A unique derived email keeps the email constraint
+// satisfied when none is provided.
 export async function createByMobile(mobile: string, email = ""): Promise<number> {
     const m = new Mobile(mobile);
     if (!m.isValid())
@@ -126,7 +126,7 @@ export async function createByMobile(mobile: string, email = ""): Promise<number
     // configurable meta-key lookup both find it.
     await setUserMeta(id, "billing_phone", m.getFormatted());
     // Seed a billing profile so account/order pages show the phone before the
-    // first checkout, matching the plugin's billing_phone usermeta behaviour.
+    // first checkout.
     try {
         const { saveCustomerProfile } = await import("../shop/people");
         await saveCustomerProfile(id, { phone: m.getFormatted(), email: safeEmail, country: "IR" }, {});
@@ -155,8 +155,8 @@ export async function setUserMobile(userId: number, mobile: string): Promise<voi
     await getDb().execute("UPDATE users SET mobile=$1 WHERE id=$2", new Mobile(mobile).getFormatted(), userId);
 }
 
-// Mirrors UserService::get_mobile(): canonical column, then configured meta
-// keys, then the billing profile phone.
+// Resolve the canonical mobile column first, then configured meta keys, then the
+// billing profile phone.
 export async function getMobile(userId: number): Promise<string | null> {
     const u = await getUser(userId);
     if (!u)
@@ -184,7 +184,7 @@ export async function getMobile(userId: number): Promise<string | null> {
     return null;
 }
 
-// Mirrors UserService::login(): create a session and remember the method.
+// Create a session and persist the login method when one is supplied.
 export async function loginUser(userId: number, loginMethod?: string): Promise<string> {
     const token = await createSession(userId);
     if (loginMethod)
@@ -215,7 +215,7 @@ export async function getWithHashById(userId: number) {
     return getDb().one("SELECT * FROM users WHERE id=$1", userId);
 }
 
-// Mirrors WP get_password_reset_key(): issue a single-use key with an expiry.
+// Issue a single-use password-reset key with an expiry.
 // We store only a scrypt hash of the key, never the key itself.
 export async function issuePasswordResetKey(userId: number): Promise<string> {
     const key = randomToken(48);
@@ -228,7 +228,7 @@ export async function issuePasswordResetKey(userId: number): Promise<string> {
     return key;
 }
 
-// Mirrors check_password_reset_key(): valid only when unexpired and matching.
+// A reset key is valid only while unexpired and matching the stored hash.
 export async function checkPasswordResetKey(userId: number, key: string): Promise<boolean> {
     const row = await getDb().one("SELECT key_hash,expires_at FROM access_password_resets WHERE user_id=$1", userId);
     if (!row)

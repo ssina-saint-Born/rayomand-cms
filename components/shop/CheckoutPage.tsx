@@ -83,7 +83,7 @@ export default function CheckoutPage() {
             profile: any;
         }>("/api/storefront/account").then((a) => {
             setLoggedIn(true);
-            setBilling((b) => ({ ...b, ...a.profile.billing, email: a.profile.billing?.email || a.user.email, first_name: a.profile.billing?.first_name || a.user.display_name }));
+            setBilling((b) => ({ ...b, ...a.profile.billing, email: a.profile.billing?.email || a.user.email || "", first_name: a.profile.billing?.first_name || a.user.display_name }));
             if (a.profile.shipping?.address_1)
                 setShipping((s) => ({ ...s, ...a.profile.shipping }));
         })
@@ -154,7 +154,17 @@ export default function CheckoutPage() {
                 }),
             });
             await refreshCart();
-            router.push(`/purchase/receipt/${r.order.id}?key=${encodeURIComponent(r.order.access_token)}${r.email_warning ? "&email_not_sent=1" : ""}`);
+            const receiptUrl = `/purchase/receipt/${r.order.id}?key=${encodeURIComponent(r.order.access_token)}${r.email_warning ? "&email_not_sent=1" : ""}`;
+            if (payment === "zarinpal" || payment === "mock") {
+                const started = await api<{ redirectUrl: string }>("/api/storefront/payments/start", {
+                    method: "POST",
+                    headers: { "Idempotency-Key": crypto.randomUUID() },
+                    body: JSON.stringify({ order_id: r.order.id, access_token: r.order.access_token, provider: payment }),
+                });
+                window.location.assign(started.redirectUrl);
+                return;
+            }
+            router.push(receiptUrl);
         }
         catch (err: any) {
             setError(err.message);

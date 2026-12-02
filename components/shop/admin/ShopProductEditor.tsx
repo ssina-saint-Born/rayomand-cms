@@ -10,8 +10,10 @@ import MediaPicker from "@/components/admin/MediaPicker";
 import type { Media } from "@/lib/types";
 import { ErrorNote, L, OkNote, Toggle, ShopHeader } from "./shared";
 import ProductSmsTab from "./ProductSmsTab";
+import DiscoveryPanel, { discoveryValueFrom, emptyDiscoveryValue, type DiscoveryPanelValue } from "@/components/discovery/DiscoveryPanel";
 const TABS = [
     { id: "general", label: "General" },
+    { id: "discovery", label: "Search Intelligence" },
     { id: "inventory", label: "Inventory" },
     { id: "shipping", label: "Shipping" },
     { id: "files", label: "Download files" },
@@ -30,7 +32,7 @@ const EMPTY_FORM = {
     images: [] as any[], attributes: [] as any[], children: [] as number[], files: [] as any[],
     download_limit: -1, download_expiry: -1,
 };
-const EMPTY_INDY = {
+const EMPTY_DOWNLOAD_OVERRIDE = {
     exclude: false, exclude_email_capture: false, force_zip: false, download_type: -1,
     limit_enable: false, limit_amount: 5, limit_freq: "month", limit_error: "",
 };
@@ -41,9 +43,10 @@ export default function ShopProductEditor({ id }: {
     const router = useRouter();
     const isNew = !id;
     const [form, setForm] = useState<any>({ ...EMPTY_FORM });
+    const [discovery, setDiscovery] = useState<DiscoveryPanelValue>(emptyDiscoveryValue);
     const [variations, setVariations] = useState<any[]>([]);
-    const [indy, setIndy] = useState<any>({ ...EMPTY_INDY });
-    const [som, setSom] = useState<any>(null);
+    const [downloadOverride, setDownloadOverride] = useState<any>({ ...EMPTY_DOWNLOAD_OVERRIDE });
+    const [downloads, setDownloads] = useState<any>(null);
     const [cats, setCats] = useState<any[]>([]);
     const [tags, setTags] = useState<any[]>([]);
     const [catIds, setCatIds] = useState<number[]>([]);
@@ -75,7 +78,7 @@ export default function ShopProductEditor({ id }: {
         api<any>("/api/commerce/shipping?kind=classes").then((r) => setShipClasses(r.classes || [])).catch(() => { });
         api<any>("/api/commerce/tax?kind=classes").then((r) => setTaxClasses(r.classes || [])).catch(() => { });
         api<any>("/api/commerce/products?per_page=100&status=any").then((r) => setAllProducts(r.items)).catch(() => { });
-        api<any>("/api/downloads/settings").then(setSom).catch(() => { });
+        api<any>("/api/downloads/settings").then(setDownloads).catch(() => { });
         if (id) {
             api<any>(`/api/commerce/products/${id}`).then((p) => {
                 setForm({
@@ -91,6 +94,7 @@ export default function ShopProductEditor({ id }: {
                     children: p.children || [], files: p.files || [], download_limit: p.download_limit, download_expiry: p.download_expiry,
                 });
                 setSlug(p.slug);
+                setDiscovery(discoveryValueFrom(p.discovery));
                 setVariations((p.variations || []).map((v: any) => ({
                     id: v.id, name: v.name, sku: v.sku, regular_price: v.regular_price ?? "", sale_price: v.sale_price ?? "",
                     manage_stock: !!v.manage_stock, stock_quantity: v.stock_quantity ?? "", downloadable: !!v.downloadable,
@@ -105,13 +109,13 @@ export default function ShopProductEditor({ id }: {
         }
     }, [id]);
     useEffect(() => {
-        if (som && id) {
-            const saved = (som.indy_items || {})[String(id)] || {};
-            setIndy({ ...EMPTY_INDY, ...saved, download_type: saved.download_type ?? -1 });
+        if (downloads && id) {
+            const saved = (downloads.indy_items || {})[String(id)] || {};
+            setDownloadOverride({ ...EMPTY_DOWNLOAD_OVERRIDE, ...saved, download_type: saved.download_type ?? -1 });
         }
-    }, [som, id]);
+    }, [downloads, id]);
     const set = (k: string, v: any) => setForm((f: any) => ({ ...f, [k]: v }));
-    const setI = (k: string, v: any) => setIndy((f: any) => ({ ...f, [k]: v }));
+    const setI = (k: string, v: any) => setDownloadOverride((f: any) => ({ ...f, [k]: v }));
     const setV = (i: number, k: string, v: any) => setVariations((vs) => vs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
     function onPick(m: Media) {
         if (!picker)
@@ -132,6 +136,7 @@ export default function ShopProductEditor({ id }: {
         try {
             const payload: any = {
                 ...form,
+                discovery,
                 regular_price: form.regular_price === "" ? null : Number(form.regular_price),
                 sale_price: form.sale_price === "" ? null : Number(form.sale_price),
                 stock_quantity: form.stock_quantity === "" ? null : Number(form.stock_quantity),
@@ -167,27 +172,27 @@ export default function ShopProductEditor({ id }: {
                 }
                 setVariations(savedVariations);
             }
-            if (som) {
-                const items = { ...(som.indy_items || {}) };
+            if (downloads) {
+                const items = { ...(downloads.indy_items || {}) };
                 const clean: any = {};
-                if (indy.exclude)
+                if (downloadOverride.exclude)
                     clean.exclude = true;
-                if (indy.exclude_email_capture)
+                if (downloadOverride.exclude_email_capture)
                     clean.exclude_email_capture = true;
-                if (indy.force_zip)
+                if (downloadOverride.force_zip)
                     clean.force_zip = true;
-                if (Number(indy.download_type) >= 0)
-                    clean.download_type = Number(indy.download_type);
-                if (indy.limit_enable) {
+                if (Number(downloadOverride.download_type) >= 0)
+                    clean.download_type = Number(downloadOverride.download_type);
+                if (downloadOverride.limit_enable) {
                     clean.limit_enable = true;
-                    clean.limit_amount = Number(indy.limit_amount || 0);
-                    clean.limit_freq = indy.limit_freq;
-                    if (indy.limit_error)
-                        clean.limit_error = indy.limit_error;
+                    clean.limit_amount = Number(downloadOverride.limit_amount || 0);
+                    clean.limit_freq = downloadOverride.limit_freq;
+                    if (downloadOverride.limit_error)
+                        clean.limit_error = downloadOverride.limit_error;
                 }
                 items[String(pid)] = clean;
-                const nextSom = await api<any>("/api/downloads/settings", { method: "POST", body: JSON.stringify({ indy_items: items }) });
-                setSom(nextSom);
+                const nextDownloads = await api<any>("/api/downloads/settings", { method: "POST", body: JSON.stringify({ indy_items: items }) });
+                setDownloads(nextDownloads);
             }
             setMsg("Product saved.");
             setDownloadCount(saved.download_count || 0);
@@ -243,8 +248,8 @@ export default function ShopProductEditor({ id }: {
           <div className="rm-admin-card">
             <div className="px-4 py-3 border-b border-rm-border font-semibold text-sm text-rm-dark">{tr("Product data")}</div>
             <div className="flex flex-col">
-              <div className="noma-tab-strip" aria-label={tr("Product settings sections")}>
-                {visibleTabs.map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className="noma-tab" aria-pressed={tab === t.id}>
+              <div className="ry-tab-strip" aria-label={tr("Product settings sections")}>
+                {visibleTabs.map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className="ry-tab" aria-pressed={tab === t.id}>
                     {tr(t.label)}{t.id === "free" && isFree ? " ●" : ""}
                   </button>))}
               </div>
@@ -282,6 +287,12 @@ export default function ShopProductEditor({ id }: {
                     {isFree && form.status === "publish" && (<p className="text-xs rounded px-3 py-2" style={{ background: "#e2f5e7", color: "#405b49" }}>
                         {tr("This product is offered as a free download by the Free Downloads add-on. Configure per-product overrides in the “Free Download” tab.")}</p>)}
                   </>)}
+
+                {tab === "discovery" && (
+                  <DiscoveryPanel kind="product" id={id} value={discovery} onChange={setDiscovery}
+                    title={form.name} content={[form.short_description, form.description].filter(Boolean).join("\n\n")}
+                    description={form.short_description} slug={slug} productSku={form.sku}/>
+                )}
 
                 {tab === "inventory" && (<>
                     <L label={tr("SKU")}><input className="rm-input mt-1" value={form.sku} onChange={(e) => set("sku", e.target.value)}/></L>
@@ -400,12 +411,12 @@ export default function ShopProductEditor({ id }: {
                     <p className="text-sm text-rm-muted">
                       {tr("Individual download and delivery preferences for this product.")}{downloadCount > 0 && <span className="font-semibold" style={{ color: "#4c6c57" }}> {downloadCount} {" "}{tr("downloads recorded.")}</span>}
                     </p>
-                    {!isFree && <p className="noma-notice bg-yellow-50 text-rm-yellow">{tr("Overrides apply once this product qualifies as a free download (downloadable, published, price 0).")}</p>}
-                    <Toggle checked={indy.exclude} onChange={(v) => setI("exclude", v)} label={tr("Exclude this product from free downloads")}/>
-                    <Toggle checked={indy.exclude_email_capture} onChange={(v) => setI("exclude_email_capture", v)} label={tr("Skip email capture for this product")}/>
-                    <Toggle checked={indy.force_zip} onChange={(v) => setI("force_zip", v)} label={tr("Force ZIP when multiple files are attached")}/>
+                    {!isFree && <p className="ry-notice bg-yellow-50 text-rm-yellow">{tr("Overrides apply once this product qualifies as a free download (downloadable, published, price 0).")}</p>}
+                    <Toggle checked={downloadOverride.exclude} onChange={(v) => setI("exclude", v)} label={tr("Exclude this product from free downloads")}/>
+                    <Toggle checked={downloadOverride.exclude_email_capture} onChange={(v) => setI("exclude_email_capture", v)} label={tr("Skip email capture for this product")}/>
+                    <Toggle checked={downloadOverride.force_zip} onChange={(v) => setI("force_zip", v)} label={tr("Force ZIP when multiple files are attached")}/>
                     <L label={tr("Download method override")}>
-                      <select className="rm-input mt-1" value={indy.download_type} onChange={(e) => setI("download_type", Number(e.target.value))}>
+                      <select className="rm-input mt-1" value={downloadOverride.download_type} onChange={(e) => setI("download_type", Number(e.target.value))}>
                         <option value={-1}>{tr("Use global setting")}</option>
                         <option value={0}>{tr("Direct download")}</option>
                         <option value={1}>{tr("Email a secure link")}</option>
@@ -413,18 +424,18 @@ export default function ShopProductEditor({ id }: {
                       </select>
                     </L>
                     <div className="border-t border-rm-border pt-3 space-y-3">
-                      <Toggle checked={indy.limit_enable} onChange={(v) => setI("limit_enable", v)} label={tr("Override download limits for this product")}/>
-                      {indy.limit_enable && (<>
+                      <Toggle checked={downloadOverride.limit_enable} onChange={(v) => setI("limit_enable", v)} label={tr("Override download limits for this product")}/>
+                      {downloadOverride.limit_enable && (<>
                           <div className="grid grid-cols-2 gap-3">
-                            <L label={tr("Allowed downloads")}><input className="rm-input mt-1" type="number" min="1" value={indy.limit_amount} onChange={(e) => setI("limit_amount", e.target.value)}/></L>
+                            <L label={tr("Allowed downloads")}><input className="rm-input mt-1" type="number" min="1" value={downloadOverride.limit_amount} onChange={(e) => setI("limit_amount", e.target.value)}/></L>
                             <L label={tr("Per period")}>
-                              <select className="rm-input mt-1" value={indy.limit_freq} onChange={(e) => setI("limit_freq", e.target.value)}>
+                              <select className="rm-input mt-1" value={downloadOverride.limit_freq} onChange={(e) => setI("limit_freq", e.target.value)}>
                                 <option value="day">{tr("Day")}</option><option value="week">{tr("Week")}</option><option value="month">{tr("Month")}</option><option value="year">{tr("Year")}</option><option value="all">{tr("Lifetime")}</option>
                               </select>
                             </L>
                           </div>
                           <L label={tr("Limit reached message")} hint={tr("Blank uses the global message.")}>
-                            <input className="rm-input mt-1" value={indy.limit_error} onChange={(e) => setI("limit_error", e.target.value)}/>
+                            <input className="rm-input mt-1" value={downloadOverride.limit_error} onChange={(e) => setI("limit_error", e.target.value)}/>
                           </L>
                         </>)}
                     </div>

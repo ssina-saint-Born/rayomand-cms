@@ -16,7 +16,7 @@ export default async function ShopLayout({ children }: {
       <ThemeStyles />
       <ThemeHeader settings={settings} theme={theme} menu={menu}/>
       <StoreProvider>
-        <main className="noma-store-content flex-1 w-full max-w-6xl mx-auto px-5 py-10">{children}</main>
+        <main className="ry-store-content flex-1 w-full max-w-6xl mx-auto px-5 py-10">{children}</main>
       </StoreProvider>
       <ThemeFooter settings={settings} theme={theme}/>
     </div>);

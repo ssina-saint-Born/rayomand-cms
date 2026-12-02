@@ -25,6 +25,9 @@ export default function PostsList({ type }: {
     const [selected, setSelected] = useState<number[]>([]);
     const [page, setPage] = useState(1);
     const [error, setError] = useState("");
+    const [notice, setNotice] = useState("");
+    const [languages, setLanguages] = useState<{ name: string; slug: string }[]>([]);
+    const [langFilter, setLangFilter] = useState("");
     const perPage = 15;
     const base = type === "page" ? "pages" : "posts";
     async function load() {
@@ -41,6 +44,10 @@ export default function PostsList({ type }: {
         setLoading(false);
     }
     useEffect(() => { load(); }, [type]);
+    useEffect(() => {
+        api<{ name: string; slug: string }[]>("/api/content/languages").then(setLanguages).catch(() => { });
+    }, []);
+    const langName = (slug?: string) => languages.find((l) => l.slug === slug)?.name || slug || "—";
     const counts = useMemo(() => {
         const c: Record<string, number> = { all: items.length };
         for (const t of TABS)
@@ -58,8 +65,10 @@ export default function PostsList({ type }: {
             const s = search.toLowerCase();
             list = list.filter((p) => p.title.toLowerCase().includes(s));
         }
+        if (langFilter)
+            list = list.filter((p) => (p.lang || "") === langFilter);
         return list;
-    }, [items, tab, search]);
+    }, [items, tab, search, langFilter]);
     const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
     const pageItems = filtered.slice((page - 1) * perPage, page * perPage);
     async function act(id: number, action: "trash" | "restore" | "delete") {
@@ -83,20 +92,40 @@ export default function PostsList({ type }: {
             await act(id, action);
         setSelected([]);
     }
+    // Bulk translate: create a translation of each selected item in the chosen
+    // language. Items already translated into that language are skipped.
+    async function bulkTranslate(targetLang: string) {
+        if (!targetLang || !selected.length)
+            return;
+        setNotice("");
+        try {
+            const res = await api<{ created: number[]; skipped: { id: number; reason: string }[] }>("/api/content/translations", {
+                method: "POST",
+                body: JSON.stringify({ action: "bulk", source_ids: selected, lang: targetLang, copy_content: true, copy_meta: true }),
+            });
+            setNotice(tr("Created {0} translation(s); {1} skipped.", { "0": res.created.length, "1": res.skipped.length }));
+            setSelected([]);
+            await load();
+        }
+        catch (e: any) {
+            setError(e.message);
+        }
+    }
     const toggle = (id: number) => setSelected((s) => s.includes(id) ? s.filter((x) => x !== id) : [...s, id]);
     const allChecked = pageItems.length > 0 && pageItems.every((p) => selected.includes(p.id));
     return (<div>
       <PageHeader title={type === "page" ? tr("Pages") : tr("Posts")} action={<Link href={`/studio/editor/new?type=${type}`} className="rm-btn rm-btn-primary">{tr("Add New")}</Link>}/>
       {error && <div className="text-sm text-rm-red mb-3">{tr(error)}</div>}
+      {notice && <div className="text-sm text-rm-blue mb-3">{notice}</div>}
 
-      <div className="noma-tab-strip mb-3" aria-label={tr("Content status")}>
-        {TABS.map((t) => (<button key={t.key} onClick={() => { setTab(t.key); setPage(1); }} className="noma-tab" aria-pressed={tab === t.key}>
+      <div className="ry-tab-strip mb-3" aria-label={tr("Content status")}>
+        {TABS.map((t) => (<button key={t.key} onClick={() => { setTab(t.key); setPage(1); }} className="ry-tab" aria-pressed={tab === t.key}>
             {tr(t.label)} <span className="text-rm-muted">({counts[t.key] || 0})</span>
           </button>))}
       </div>
 
       <div className="flex flex-wrap items-center justify-between mb-3 gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select className="rm-input w-40" defaultValue="" onChange={(e) => {
             if (e.target.value)
                 bulk(e.target.value as any);
@@ -107,6 +136,18 @@ export default function PostsList({ type }: {
             <option value="restore">{tr("Restore")}</option>
             <option value="delete">{tr("Delete Permanently")}</option>
           </select>
+          {languages.length > 1 && (<select className="rm-input w-44" defaultValue="" onChange={(e) => {
+            if (e.target.value)
+                bulkTranslate(e.target.value);
+            e.target.value = "";
+        }}>
+              <option value="">{tr("Bulk translate to…")}</option>
+              {languages.map((l) => <option key={l.slug} value={l.slug}>{l.name}</option>)}
+            </select>)}
+          {languages.length > 1 && (<select className="rm-input w-36" value={langFilter} onChange={(e) => { setLangFilter(e.target.value); setPage(1); }}>
+              <option value="">{tr("All languages")}</option>
+              {languages.map((l) => <option key={l.slug} value={l.slug}>{l.name}</option>)}
+            </select>)}
           <span className="text-xs text-rm-muted">{selected.length} {" "}{tr("selected")}</span>
         </div>
         <input className="rm-input w-full sm:w-64" placeholder={tr("Search {0}…", {"0": tr(type === "page" ? "pages" : "posts")})} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}/>
@@ -118,6 +159,7 @@ export default function PostsList({ type }: {
               <tr>
                 <th className="w-8"><input type="checkbox" checked={allChecked} onChange={() => setSelected(allChecked ? [] : pageItems.map((p) => p.id))}/></th>
                 <th>{tr("Title")}</th>
+                {languages.length > 1 && <th className="w-24">{tr("Language")}</th>}
                 <th>{tr("Author")}</th>
                 {type === "post" && <th>{tr("Categories")}</th>}
                 {type === "post" && <th>{tr("Tags")}</th>}
@@ -144,6 +186,7 @@ export default function PostsList({ type }: {
                         </>)}
                     </div>
                   </td>
+                  {languages.length > 1 && <td className="text-xs"><span className="rm-badge bg-rm-gray text-rm-muted">{langName(p.lang)}</span></td>}
                   <td className="text-rm-muted">{p.author?.display_name || "—"}</td>
                   {type === "post" && <td className="text-rm-muted text-xs">{(p.categories || []).map((c) => c.name).join(", ") || "—"}</td>}
                   {type === "post" && <td className="text-rm-muted text-xs">{(p.tags || []).map((t) => t.name).join(", ") || "—"}</td>}

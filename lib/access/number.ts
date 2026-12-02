@@ -1,4 +1,3 @@
-// Mirrors the auth helpers\Number: convert Persian/Arabic digits to English.
 const FA = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
 const AR = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 

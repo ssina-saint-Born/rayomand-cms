@@ -61,6 +61,14 @@ export interface SiteSettings {
     search_verification_google: string;
     search_verification_bing: string;
     seo_title_separator: string;
+    // Language routing: 0 = content language, 1 = directory (/fa/…).
+    // Values 2/3 are retained for stored-setting compatibility.
+    default_language: string;
+    force_lang: number;
+    hide_default: boolean;
+    browser_detect: boolean;
+    media_support: boolean;
+    sync_post_meta: boolean;
 }
 export async function getSettings(): Promise<SiteSettings> {
     const o = (await getAllOptions());
@@ -68,7 +76,7 @@ export async function getSettings(): Promise<SiteSettings> {
         site_title: o.site_title || "Rayomand CMS",
         tagline: o.tagline || "",
         admin_email: o.admin_email || "",
-        theme: o.theme || "twentytwentyfive",
+        theme: o.theme || "meadow",
         permalink_structure: "/read/{slug}",
         posts_per_page: parseInt(o.posts_per_page || "10", 10),
         default_comment_status: o.default_comment_status || "open",
@@ -95,5 +103,11 @@ export async function getSettings(): Promise<SiteSettings> {
         search_verification_google: o.search_verification_google || "",
         search_verification_bing: o.search_verification_bing || "",
         seo_title_separator: o.seo_title_separator || "·",
+        default_language: o.default_language || "en",
+        force_lang: parseInt(o.force_lang || "1", 10),
+        hide_default: o.hide_default !== "0",
+        browser_detect: o.browser_detect === "1",
+        media_support: o.media_support === "1",
+        sync_post_meta: o.sync_post_meta !== "0",
     };
 }

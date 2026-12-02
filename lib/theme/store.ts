@@ -1,5 +1,6 @@
 import { getDb, now } from "@/lib/db";
 import { getOption, setOption } from "@/lib/options";
+import { canonicalThemeSlug } from "./builtin";
 
 // Theme state lives in `options` so it travels with the existing settings
 // store: `theme` (active slug), `theme_packs` (uploaded declarative JSON),
@@ -33,11 +34,11 @@ export interface StoredLicense {
 export type EngineMode = "declarative" | "coded" | "headless";
 
 export async function getActiveSlug(): Promise<string> {
-    return (await getOption("theme", "twentytwentyfive")) || "twentytwentyfive";
+    return canonicalThemeSlug((await getOption("theme", "meadow")) || "meadow");
 }
 
 export async function setActiveSlug(slug: string): Promise<void> {
-    await setOption("theme", slug);
+    await setOption("theme", canonicalThemeSlug(slug));
 }
 
 export async function getEngineMode(): Promise<EngineMode> {
@@ -62,34 +63,43 @@ function parseJson<T>(raw: string, fallback: T): T {
 export async function listPacks(): Promise<StoredPack[]> {
     const raw = await getOption("theme_packs", "[]");
     const list = parseJson<any[]>(raw, []);
-    return Array.isArray(list) ? list : [];
+    return Array.isArray(list)
+        ? list.map((pack) => ({ ...pack, slug: canonicalThemeSlug(pack.slug) }))
+        : [];
 }
 
 export async function savePacks(packs: StoredPack[]): Promise<void> {
-    await setOption("theme_packs", JSON.stringify(packs));
+    await setOption("theme_packs", JSON.stringify(
+        packs.map((pack) => ({ ...pack, slug: canonicalThemeSlug(pack.slug) })),
+    ));
 }
 
 export async function getPack(slug: string): Promise<StoredPack | null> {
-    return (await listPacks()).find((p) => p.slug === slug) || null;
+    return (await listPacks()).find((p) => p.slug === canonicalThemeSlug(slug)) || null;
 }
 
 export async function listLicenses(): Promise<StoredLicense[]> {
     const raw = await getOption("theme_licenses", "[]");
     const list = parseJson<any[]>(raw, []);
-    return Array.isArray(list) ? list : [];
+    return Array.isArray(list)
+        ? list.map((license) => ({ ...license, theme: canonicalThemeSlug(license.theme) }))
+        : [];
 }
 
 export async function saveLicenses(list: StoredLicense[]): Promise<void> {
-    await setOption("theme_licenses", JSON.stringify(list));
+    await setOption("theme_licenses", JSON.stringify(
+        list.map((license) => ({ ...license, theme: canonicalThemeSlug(license.theme) })),
+    ));
 }
 
 export async function licenseFor(product: string, theme?: string): Promise<StoredLicense | null> {
     const nowIso = now();
+    const canonicalTheme = theme === undefined ? undefined : canonicalThemeSlug(theme);
     const list = await listLicenses();
     return list.find((l) => {
         if (l.product !== product && l.product !== "*")
             return false;
-        if (theme && l.theme && l.theme !== theme)
+        if (canonicalTheme && l.theme && l.theme !== canonicalTheme)
             return false;
         if (l.expires_at && l.expires_at < nowIso)
             return false;

@@ -10,7 +10,7 @@ export default function PostCard({ post, accent }: { post: Post; accent: string 
     const tr = getTranslator();
   const excerpt = post.excerpt || excerptFrom(blocksToPlainText(post.content), 220);
   return (
-    <article className="noma-journal">
+    <article className="ry-journal">
       {post.featured_media && (
         <Link href={`/read/${post.slug}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -203,7 +203,7 @@ export async function setAccountUser(id: number, userId: number | null): Promise
     await logMailEvent("account", `Mailbox #${id} linked to user ${userId ?? "none"}`, { id, userId });
 }
 
-export async function accountForUser(user: { id: number; email: string }): Promise<MailAccount | null> {
+export async function accountForUser(user: { id: number; email: string | null }): Promise<MailAccount | null> {
     let row = await getDb().one("SELECT * FROM mail_accounts WHERE linked_user_id=$1 AND enabled=1 ORDER BY id LIMIT 1", user.id);
     if (!row && user.email)
         row = await getDb().one("SELECT * FROM mail_accounts WHERE lower(address)=lower($1) AND enabled=1 LIMIT 1", user.email);

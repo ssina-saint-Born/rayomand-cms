@@ -4,29 +4,26 @@ import { getDownloadsSettings, getShopSettings, parseJson } from "./core";
 import { getProduct, isFreeDownloadable, ShopProduct } from "./products";
 import { userOwnsProduct } from "./orders";
 import { sendEmail, subscribe } from "./people";
-export interface SomUser {
-    id: number;
-    username: string;
-    email: string;
-    role: string;
-}
-export function indyFor(productId: number, som: Record<string, any>): Record<string, any> {
-    const items = som.indy_items || {};
+import { canViewEntity, getEntityAccessContext } from "../modeling/access";
+import type { User } from "../types";
+export type DownloadUser = User;
+export function downloadOverridesFor(productId: number, downloads: Record<string, any>): Record<string, any> {
+    const items = downloads.indy_items || {};
     return items[String(productId)] || {};
 }
 function inList(list: any[], value: number | string): boolean {
     return (list || []).some((v) => String(v) === String(value));
 }
 // Global + individual include/exclude rules (downloads settings "Include/Exclude").
-export function productIncluded(p: ShopProduct, som: Record<string, any>): boolean {
-    if (inList(som.indy_exclude_items || [], p.id))
+export function productIncluded(p: ShopProduct, downloads: Record<string, any>): boolean {
+    if (inList(downloads.indy_exclude_items || [], p.id))
         return false;
-    const indy = indyFor(p.id, som);
-    if (indy.exclude)
+    const override = downloadOverridesFor(p.id, downloads);
+    if (override.exclude)
         return false;
-    const cats = som.included_categories || [];
-    const tags = som.included_tags || [];
-    const prods = som.included_products || [];
+    const cats = downloads.included_categories || [];
+    const tags = downloads.included_tags || [];
+    const prods = downloads.included_products || [];
     if (!cats.length && !tags.length && !prods.length)
         return true;
     if (inList(prods, p.id))
@@ -37,22 +34,22 @@ export function productIncluded(p: ShopProduct, som: Record<string, any>): boole
         return true;
     return false;
 }
-export function isFreeDownloadOffer(p: ShopProduct, som: Record<string, any>): boolean {
+export function isFreeDownloadOffer(p: ShopProduct, downloads: Record<string, any>): boolean {
     if (!isFreeDownloadable(p))
         return false;
-    if (p.on_sale && !som.include_sale_items)
+    if (p.on_sale && !downloads.include_sale_items)
         return false;
-    return productIncluded(p, som);
+    return productIncluded(p, downloads);
 }
-export function captureRequired(p: ShopProduct, user: SomUser | null, som: Record<string, any>): boolean {
-    if (!som.capture_email_enable)
+export function captureRequired(p: ShopProduct, user: DownloadUser | null, downloads: Record<string, any>): boolean {
+    if (!downloads.capture_email_enable)
         return false;
-    if (som.exclude_email_capture)
+    if (downloads.exclude_email_capture)
         return false;
-    const indy = indyFor(p.id, som);
-    if (indy.exclude_email_capture)
+    const override = downloadOverridesFor(p.id, downloads);
+    if (override.exclude_email_capture)
         return false;
-    if (user && !som.capture_email_users_enable)
+    if (user && !downloads.capture_email_users_enable)
         return false;
     return true;
 }
@@ -80,7 +77,7 @@ function periodStart(freq: string): string | null {
         default: return null; // "all" / lifetime
     }
 }
-async function countDownloads(productId: number | null, user: SomUser | null, email: string, since: string | null): Promise<number> {
+async function countDownloads(productId: number | null, user: DownloadUser | null, email: string, since: string | null): Promise<number> {
     const db = getDb();
     const where: string[] = [];
     const params: unknown[] = [];
@@ -114,30 +111,30 @@ export interface LimitResult {
     scope: string;
     error: string;
 }
-export async function checkLimit(p: ShopProduct, user: SomUser | null, email: string, som: Record<string, any>): Promise<LimitResult> {
+export async function checkLimit(p: ShopProduct, user: DownloadUser | null, email: string, downloads: Record<string, any>): Promise<LimitResult> {
     const inactive: LimitResult = { active: false, allowed: true, remaining: null, amount: 0, freq: "", scope: "", error: "" };
-    if (!som.download_limits_active)
+    if (!downloads.download_limits_active)
         return inactive;
-    const indy = indyFor(p.id, som);
+    const override = downloadOverridesFor(p.id, downloads);
     let amount = 0, freq = "month", scope = "", error = "";
-    if (indy.limit_enable) {
-        amount = Number(indy.limit_amount || 0);
-        freq = indy.limit_freq || "month";
+    if (override.limit_enable) {
+        amount = Number(override.limit_amount || 0);
+        freq = override.limit_freq || "month";
         scope = "product";
-        error = indy.limit_error || som.basic_limit_error || "You have reached the download limit for this product.";
+        error = override.limit_error || downloads.basic_limit_error || "You have reached the download limit for this product.";
     }
-    else if (user && som.role_limits?.[user.role]?.enable) {
-        const rl = som.role_limits[user.role];
+    else if (user && downloads.role_limits?.[user.role]?.enable) {
+        const rl = downloads.role_limits[user.role];
         amount = Number(rl.amount || 0);
         freq = rl.freq || "month";
         scope = "role";
-        error = rl.error || som.basic_limit_error || "You have reached your download limit.";
+        error = rl.error || downloads.basic_limit_error || "You have reached your download limit.";
     }
-    else if (som.basic_limit_enable) {
-        amount = Number(som.basic_limit_amount || 0);
-        freq = som.basic_limit_freq || "month";
+    else if (downloads.basic_limit_enable) {
+        amount = Number(downloads.basic_limit_amount || 0);
+        freq = downloads.basic_limit_freq || "month";
         scope = "global";
-        error = som.basic_limit_error || "You have reached the download limit.";
+        error = downloads.basic_limit_error || "You have reached the download limit.";
     }
     else
         return inactive;
@@ -148,10 +145,10 @@ export async function checkLimit(p: ShopProduct, user: SomUser | null, email: st
     const remaining = Math.max(0, amount - used);
     return { active: true, allowed: remaining > 0, remaining, amount, freq, scope, error };
 }
-export function limitText(limit: LimitResult, som: Record<string, any>): string {
+export function limitText(limit: LimitResult, downloads: Record<string, any>): string {
     if (!limit.active || limit.remaining == null)
         return "";
-    return String(som.available_downloads_text || "{remaining} downloads remaining this {freq}")
+    return String(downloads.available_downloads_text || "{remaining} downloads remaining this {freq}")
         .replace(/\{remaining\}/g, String(limit.remaining))
         .replace(/\{freq\}/g, limit.freq)
         .replace(/\{amount\}/g, String(limit.amount));
@@ -168,8 +165,8 @@ export interface OfferState {
     count: number;
     countText: string;
 }
-export async function offerState(p: ShopProduct, user: SomUser | null, som?: Record<string, any>, email = ""): Promise<OfferState> {
-    const s = som ?? (await getDownloadsSettings());
+export async function offerState(p: ShopProduct, user: DownloadUser | null, downloads?: Record<string, any>, email = ""): Promise<OfferState> {
+    const s = downloads ?? (await getDownloadsSettings());
     const owned = !!user && (await userOwnsProduct(user.id, p.id));
     const offered = !!(await getShopSettings()).enable_downloads && (isFreeDownloadOffer(p, s) || (!!s.include_purchased && owned && !!p.downloadable && p.status === "publish"));
     const limit = offered ? (await checkLimit(p, user, email || user?.email || "", s)) : { active: false, allowed: true, remaining: null, amount: 0, freq: "", scope: "", error: "" };
@@ -190,22 +187,22 @@ export async function productDownloadCount(productId: number): Promise<number> {
     return ((await getDb().one("SELECT COUNT(*) c FROM downloads WHERE product_id=$1", productId)) as any).c;
 }
 // ---- Tracking + admin notification ----
-export async function trackDownload(p: ShopProduct, user: SomUser | null, email: string, ip: string, method: string, variationId = 0) {
+export async function trackDownload(p: ShopProduct, user: DownloadUser | null, email: string, ip: string, method: string, variationId = 0) {
     const db = getDb();
     (await db.execute("INSERT INTO downloads (product_id,variation_id,user_id,email,ip,method,files,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id", p.id, variationId, user?.id || 0, (email || user?.email || "").toLowerCase(), ip, method, JSON.stringify(p.files.map((f) => f.name)), now()));
-    const som = (await getDownloadsSettings());
-    if (som.email_new_download_enable && som.email_new_download_sendto) {
+    const downloads = (await getDownloadsSettings());
+    if (downloads.email_new_download_enable && downloads.email_new_download_sendto) {
         const who = user ? user.username : email || "a guest";
-        const body = String(som.email_new_download_message || "{product} was downloaded by {user}.")
+        const body = String(downloads.email_new_download_message || "{product} was downloaded by {user}.")
             .replace(/\{product\}/g, p.name).replace(/\{user\}/g, who).replace(/\{email\}/g, email || user?.email || "");
         try {
-            await sendEmail(som.email_new_download_sendto, som.email_new_download_subject || "New free download", som.email_new_download_heading || "New download", body, "new-download");
+            await sendEmail(downloads.email_new_download_sendto, downloads.email_new_download_subject || "New free download", downloads.email_new_download_heading || "New download", body, "new-download");
         }
         catch { }
     }
 }
 // ---- Email-link + redirect tokens ----
-export async function createToken(p: ShopProduct, user: SomUser | null, email: string, hours: number, variationId = 0, fileIndices = p.files.map((_, i) => i)): Promise<string> {
+export async function createToken(p: ShopProduct, user: DownloadUser | null, email: string, hours: number, variationId = 0, fileIndices = p.files.map((_, i) => i)): Promise<string> {
     return withTransaction(async () => {
         const token = crypto.randomBytes(24).toString("hex");
         const expires = new Date(Date.now() + Math.max(1, hours) * 3600 * 1000).toISOString();
@@ -243,39 +240,49 @@ export async function consumeTokenFiles(token: string, indices: number[]): Promi
         return true;
     });
 }
-export async function sendDownloadLinkEmail(p: ShopProduct, email: string, token: string, som: Record<string, any>, origin: string) {
+export async function sendDownloadLinkEmail(p: ShopProduct, email: string, token: string, downloads: Record<string, any>, origin: string) {
     const link = `${origin}/files/access?token=${token}`;
-    const body = String(som.email_message || "Hi there, your download of {product} is ready. Click the link below to download your files. This link expires in {expire} hours.")
-        .replace(/\{product\}/g, p.name).replace(/\{link\}/g, link).replace(/\{expire\}/g, String(som.email_expire_time || 24));
-    (await sendEmail(email, som.email_subject || "Your free download is ready", som.email_heading || "Your download", `${body}\n\n${link}`, "download-link"));
+    const body = String(downloads.email_message || "Hi there, your download of {product} is ready. Click the link below to download your files. This link expires in {expire} hours.")
+        .replace(/\{product\}/g, p.name).replace(/\{link\}/g, link).replace(/\{expire\}/g, String(downloads.email_expire_time || 24));
+    (await sendEmail(email, downloads.email_subject || "Your free download is ready", downloads.email_heading || "Your download", `${body}\n\n${link}`, "download-link"));
     return link;
 }
 // ---- Email capture ----
-export async function captureEmail(p: ShopProduct, email: string, name: string, som: Record<string, any>): Promise<{
+export async function captureEmail(p: ShopProduct, email: string, name: string, downloads: Record<string, any>): Promise<{
     ok: boolean;
     error?: string;
 }> {
     const clean = String(email || "").trim();
     if (!clean)
-        return { ok: false, error: String(som.capture_email_error_none || "Please enter your email address to download.") };
+        return { ok: false, error: String(downloads.capture_email_error_none || "Please enter your email address to download.") };
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean))
-        return { ok: false, error: String(som.capture_email_error_invalid || "Please enter a valid email address.") };
-    if (som.capture_email_subscribe)
+        return { ok: false, error: String(downloads.capture_email_error_invalid || "Please enter a valid email address.") };
+    if (downloads.capture_email_subscribe)
         (await subscribe(clean, name, `download:${p.slug}`));
     return { ok: true };
 }
 // ---- My account ----
-export async function freeDownloadsForUser(user: SomUser | null) {
-    const som = (await getDownloadsSettings());
+export async function freeDownloadsForUser(user: DownloadUser | null) {
+    const downloads = (await getDownloadsSettings());
     const db = getDb();
     const rows = (await db.many("SELECT * FROM products WHERE downloadable=1 AND status='publish' AND type!='variation' AND type!='grouped'"));
-    const products = await Promise.all(rows.map((r: any) => getProduct(r.id)));
-    const offers = await Promise.all(products.filter((p): p is ShopProduct => !!p).map(async (p) => ({ product: p, state: await offerState(p, user, som) })));
-    return offers.filter(offer => offer.state.offered);
+    const products = await Promise.all(rows.map((r: any) => getProduct(r.id, user)));
+    const offers = await Promise.all(products.filter((p): p is ShopProduct => !!p).map(async (p) => {
+        const context = await getEntityAccessContext("products", p.id);
+        if (!context.row || !canViewEntity(user, context)) return null;
+        return { product: p, state: await offerState(p, user, downloads) };
+    }));
+    return offers.filter((offer): offer is { product: ShopProduct; state: OfferState } => !!offer?.state.offered);
 }
-export async function downloadHistory(userId: number) {
+export async function downloadHistory(user: DownloadUser) {
     const hidePurchased = (await getDownloadsSettings()).download_history_hide_purchase;
-    return (await getDb().many(`SELECT d.*, p.name AS product_name, p.slug AS product_slug FROM downloads d LEFT JOIN products p ON p.id=d.product_id WHERE d.user_id=$1 ${hidePurchased ? "AND COALESCE(p.price,0)<=0" : ""} ORDER BY d.id DESC LIMIT 200`, userId));
+    const rows = (await getDb().many(`SELECT d.*, p.name AS product_name, p.slug AS product_slug FROM downloads d LEFT JOIN products p ON p.id=d.product_id WHERE d.user_id=$1 ${hidePurchased ? "AND COALESCE(p.price,0)<=0" : ""} ORDER BY d.id DESC LIMIT 200`, user.id));
+    const visible = await Promise.all(rows.map(async (row: any) => {
+        if (!row.product_id) return null;
+        const context = await getEntityAccessContext("products", Number(row.product_id));
+        return context.row && canViewEntity(user, context) ? row : null;
+    }));
+    return visible.filter((row): row is any => !!row);
 }
 export async function allDownloads(q: {
     productId?: number;

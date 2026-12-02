@@ -1,6 +1,7 @@
 import { listPosts } from "@/lib/posts";
 import { getSettings } from "@/lib/options";
 import { blocksToPlainText } from "@/lib/blocks";
+import { currentUser } from "@/lib/auth";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 function esc(s: string): string {
@@ -13,7 +14,8 @@ function esc(s: string): string {
 }
 export async function GET(req: Request) {
     const settings = (await getSettings());
-    const { items } = (await listPosts({ type: "post", status: "publish", perPage: 20 }));
+    const viewer = await currentUser();
+    const { items } = (await listPosts({ type: "post", status: "publish", perPage: 20, viewer }));
     const base = esc(new URL(req.url).origin);
     const entries = items
         .map((p) => `    <item>

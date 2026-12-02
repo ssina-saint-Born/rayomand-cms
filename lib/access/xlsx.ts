@@ -1,8 +1,8 @@
 import { buildZip } from "../shop/zip";
 
-// Minimal OOXML (.xlsx) writer mirroring Sentinel's PhpSpreadsheet export:
-// right-to-left sheet, Vazirmatn 11, bold/centered header with light-blue
-// fill, thin borders, frozen header row and auto-sized columns.
+// Minimal OOXML (.xlsx) writer with a right-to-left sheet, Vazirmatn 11,
+// bold/centered header with light-blue fill, thin borders, frozen header row
+// and auto-sized columns.
 
 export interface XlsxColumn {
     label: string;

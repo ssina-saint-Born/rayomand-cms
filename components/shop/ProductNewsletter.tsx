@@ -16,10 +16,9 @@ interface GroupsPayload {
     mobile: string;
 }
 
-// Subscription/Widget.php::display_form() — the product-page newsletter box.
-// The plugin hooks the form to the thumbnails or the summary depending on the
-// "enable_notif_sms" mode ("thumbnail" / "on"), so callers mount it in both
-// slots and the component shows itself only in the matching slot.
+// The newsletter renders in the thumbnail or summary slot selected by the
+// "enable_notif_sms" mode. Callers mount both slots; the component shows itself
+// only in the matching slot.
 export default function ProductNewsletter({ productId, slot }: {
     productId: number;
     slot: "thumbnail" | "on";

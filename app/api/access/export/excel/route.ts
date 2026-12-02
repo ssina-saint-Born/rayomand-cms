@@ -45,7 +45,7 @@ export async function GET(req: Request) {
     });
 
     const meta: [string, string][] = [
-        ["افزونه:", "پینوا"],
+        ["سامانه:", "رایومند"],
         ["زمان:", nowStamp()],
         ["توسط:", user?.display_name || "-"],
     ];
@@ -76,14 +76,14 @@ export async function GET(req: Request) {
             u.id,
             u.username,
             u.mobile || "",
-            u.email.endsWith("@access.local") ? "" : u.email,
+            u.email && !u.email.endsWith("@access.local") ? u.email : "",
             u.display_name,
             ROLE_LABELS[u.role] || u.role,
             fmtDate(u.created_at),
         ]),
     });
 
-    const filename = `sentinel-exported-users-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const filename = `rayomand-exported-users-${new Date().toISOString().slice(0, 10)}.xlsx`;
     return new Response(buffer, {
         headers: {
             "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

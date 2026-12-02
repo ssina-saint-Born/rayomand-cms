@@ -17,15 +17,16 @@ export default function ShopHome() {
             api<any>("/api/commerce/reports?days=30"),
             api<any>("/api/commerce/orders?per_page=6"),
             api<any>("/api/commerce/products?per_page=100&status=any"),
+            api<any>("/api/commerce/tickets?status=any&per_page=1"),
         ])
-            .then(([reports, orders, products]) => setData({ reports, orders, products, dl: { summary: reports.downloads } }))
+            .then(([reports, orders, products, tickets]) => setData({ reports, orders, products, tickets, dl: { summary: reports.downloads } }))
             .catch((e) => setError(e.message));
     }, []);
     if (error)
         return <ErrorNote error={error}/>;
     if (!data)
         return <Spinner label={tr("Loading store overview…")}/>;
-    const { reports, orders, products, dl } = data;
+    const { reports, orders, products, tickets, dl } = data;
     const s = reports.summary;
     const lowStock = products.items.filter((p: any) => p.manage_stock && p.stock_quantity != null && p.stock_quantity <= 5 && p.type !== "variation");
     const statusItems = Object.entries(reports.statuses as Record<string, number>)
@@ -87,6 +88,14 @@ export default function ShopHome() {
                     <span className={`font-bold whitespace-nowrap ${p.stock_quantity === 0 ? "text-rm-red" : "text-rm-yellow"}`}>{p.stock_quantity} {" "}{tr("left")}</span>
                   </li>))}
               </ul>) : <p className="text-sm text-rm-muted">{tr("Stock levels look healthy.")}</p>}
+          </div>
+          <div className="rm-admin-card p-4">
+            <h2 className="font-semibold text-sm text-rm-dark mb-2">{tr("Customer support")}</h2>
+            <p className="text-sm text-rm-muted mb-3"><strong className="text-rm-dark">{tickets.open_count}</strong>{" "}{tr("open tickets")} · {tr("Review customer conversations and keep requests moving.")}</p>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/studio/support" className="rm-btn rm-btn-secondary">{tr("Open support inbox")}</Link>
+              <Link href="/studio/contact" className="rm-btn rm-btn-secondary">{tr("Contact messages")}</Link>
+            </div>
           </div>
           <div className="rm-admin-card p-4">
             <h2 className="font-semibold text-sm text-rm-dark mb-2">{tr("Free Downloads add-on")}</h2>

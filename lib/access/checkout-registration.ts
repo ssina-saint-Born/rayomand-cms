@@ -4,8 +4,6 @@ import { getByMobile, getByEmail, createByMobile, getOrCreateByMobile, loginUser
 import { saveCustomerProfile } from "@/lib/shop/people";
 import { setSessionCookie } from "@/lib/auth";
 
-// Mirrors the access layer Integrations\Commerce\Load::registration_required() and the
-// checkout_customer_id() auto-registration path.
 export type RegistrationMode = "no" | "yes_redirect" | "yes_automatic";
 
 export async function registrationMode(): Promise<RegistrationMode> {
@@ -22,7 +20,6 @@ export interface CheckoutPhoneError {
     message: string;
 }
 
-// Mirrors Checkout::validate_checkout_phone().
 export function validateCheckoutPhone(phone: unknown): CheckoutPhoneError | null {
     const raw = String(phone ?? "").trim();
     if (!raw)
@@ -37,10 +34,9 @@ export interface AutoRegisterResult {
     created: boolean;
 }
 
-// Mirrors Load::checkout_customer_id() for the "yes_automatic" mode: when the
-// billing phone/email already belongs to an account, checkout must be blocked
-// so the shopper signs in instead of creating a duplicate; otherwise a new
-// account is created from the billing mobile and the shopper is signed in.
+// In automatic mode, an existing billing phone or email blocks checkout so the
+// shopper signs in instead of creating a duplicate account. Otherwise, create an
+// account from the billing mobile and sign the shopper in.
 export async function checkoutAutoRegister(billing: Record<string, any>): Promise<
     { ok: true; result: AutoRegisterResult } | { ok: false; message: string }
 > {

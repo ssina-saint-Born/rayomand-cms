@@ -1,7 +1,7 @@
 import { Identifier } from "./identifier";
 
-// Mirrors the auth services\ChannelService::get_message() but returns plain text
-// (no HTML) so the client can render it without an injection surface.
+// Return plain text rather than HTML so clients can render the message without
+// an injection surface.
 const CHANNEL_LABELS: Record<string, string> = {
     bale: "پیام‌رسان بله",
     call: "تماس",

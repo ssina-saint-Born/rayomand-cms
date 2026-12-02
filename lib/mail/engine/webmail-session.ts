@@ -31,7 +31,7 @@ export interface WebmailSession {
 
 // The mailbox that belongs to a CMS user: linked by id, or by matching the
 // user's email address. Returns null when the user has no mailbox.
-async function mailboxForUser(userId: number, email: string): Promise<MailboxAccount | null> {
+async function mailboxForUser(userId: number, email: string | null): Promise<MailboxAccount | null> {
     let row = await getDb().one(
         `SELECT a.*, d.name AS domain_name, d.dkim_selector, d.dkim_private_key
          FROM mail_accounts a JOIN mail_domains d ON d.id=a.domain_id

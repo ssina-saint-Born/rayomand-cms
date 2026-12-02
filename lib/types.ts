@@ -19,7 +19,7 @@ export type PostType = "post" | "page";
 export interface User {
   id: number;
   username: string;
-  email: string;
+  email: string | null;
   display_name: string;
   role: Role;
   bio: string;
@@ -30,6 +30,36 @@ export interface Block {
   id: string;
   type: string;
   attrs: Record<string, any>;
+}
+
+export interface FaqItem {
+  question: string;
+  answer: string;
+}
+
+export interface HowToStep {
+  title: string;
+  text: string;
+  image: string;
+}
+
+export interface RelatedContentItem {
+  kind?: "entity" | "link";
+  entity_type?: "post" | "page";
+  entity_id?: number | null;
+  title?: string;
+  url?: string;
+}
+
+export interface LocationBlockAttrs {
+  name: string;
+  address: string;
+  locality: string;
+  region: string;
+  postal_code: string;
+  country: string;
+  latitude: string;
+  longitude: string;
 }
 
 export interface PostSeoMeta {
@@ -58,11 +88,17 @@ export interface Post {
   created_at: string;
   updated_at: string;
   published_at: string | null;
+  // Multilingual. `lang` is the content-language slug; `translation_id` is the
+  // group shared by every translation of this logical post.
+  lang?: string;
+  translation_id?: number;
   // joined helpers
   author?: User;
   categories?: Term[];
   tags?: Term[];
   featured_media?: Media | null;
+  content_type_id?: number | null;
+  moderation?: { workflow_id: number; state: string; working_revision_id: number | null };
   comment_count?: number;
   seo?: PostSeoMeta;
 }
@@ -75,6 +111,8 @@ export interface Term {
   description: string;
   parent_id: number;
   count?: number;
+  lang?: string;
+  translation_id?: number;
 }
 
 export interface Comment {
@@ -103,8 +141,12 @@ export interface Media {
   caption: string;
   title: string;
   uploaded_by: number | null;
+  visibility: "public" | "private";
+  access_role: Role;
   created_at: string;
   url?: string;
+  lang?: string;
+  translation_id?: number;
 }
 
 export interface Menu {

@@ -2,8 +2,8 @@ import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { splitMobiles, modifyMobile } from "./sms";
 
-// Mirrors the plugin's Gateway base class: credentials come from settings,
-// messages beginning with pattern:/pcode:/patterncode: are template calls.
+// Gateway credentials come from settings; messages beginning with pattern:,
+// pcode:, or patterncode: are template calls.
 export interface GatewaySendResult {
     ok: boolean;
     error?: string;
@@ -61,7 +61,7 @@ export abstract class Gateway {
 
     abstract send(): Promise<GatewaySendResult>;
 
-    // format_failed_numbers(): collapse per-recipient failures into one message.
+    // Collapse per-recipient failures into one message.
     formattedFailure(): GatewaySendResult {
         const groups: Record<string, string> = {};
         for (const [number, message] of Object.entries(this.failedNumbers)) {
@@ -90,13 +90,13 @@ async function postJson(url: string, body: any, headers: Record<string, string> 
     }
 }
 
-const logPath = () => path.join(process.cwd(), "data", "logs", "pwsms.log");
+const logPath = () => path.join(process.cwd(), "data", "logs", "rayomand-sms.log");
 
-// The plugin's default gateway: never touches the network, masks numbers and
-// appends the payload to wc-logs/pwsms.log. This is the "test gateway".
+// The default gateway never touches the network: it masks mobile numbers and
+// appends the payload to a local log.
 export class LoggerGateway extends Gateway {
     id = "logger";
-    name = "pwsms.log — مخصوص وبمستران و توسعه دهندگان";
+    name = "rayomand-sms.log — Rayomand SMS development log";
     async send(): Promise<GatewaySendResult> {
         const masked = this.ctx.mobiles.map((m) => `${m.slice(0, 4)}***${m.slice(-4)}`);
         const lines = ["", `######## ${new Date().toISOString()}`, `mobile: ${masked.join(", ")}`, `message: ${this.ctx.message}`, ""];

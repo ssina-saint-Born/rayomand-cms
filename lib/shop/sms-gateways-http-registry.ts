@@ -1,8 +1,8 @@
 import { Gateway } from "./sms-gateways";
 import { HttpGateway, HttpSpec, Ctx, ok, localNumber, bareNumber } from "./sms-gateways-http";
 
-// Providers answer a receipt id, an error code or a plain word; each entry
-// mirrors the exact predicate the plugin used.
+// Providers answer with a receipt ID, error code, or plain word; each success
+// predicate recognizes the corresponding response shape.
 function codeAtLeast(min: number) {
     return (body: string) => {
         const value = Number(String(body).trim());

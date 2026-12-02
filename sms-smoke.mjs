@@ -11,7 +11,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 process.loadEnvFile(path.join(root, '.env'));
 const source = new URL(process.env.DATABASE_URL);
 assert(['127.0.0.1', 'localhost'].includes(source.hostname), 'Tests require local PostgreSQL.');
-const dbName = `noma_sms_${randomBytes(8).toString('hex')}`;
+const dbName = `rayomand_sms_${randomBytes(8).toString('hex')}`;
 const control = new pg.Pool({ connectionString: source.href });
 await control.query(`CREATE DATABASE "${dbName}"`);
 source.pathname = '/' + dbName;
@@ -170,15 +170,15 @@ try {
   console.log('\nAll SMS smoke checks passed.');
   await stop();
   await testDb.end().catch(() => { });
-  await control.end().catch(() => { });
   await control.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`).catch(() => { });
+  await control.end().catch(() => { });
   process.exit(0);
 }
 catch (e) {
   console.error(e && e.stack || e);
   await stop().catch(() => { });
   await testDb.end().catch(() => { });
-  await control.end().catch(() => { });
   await control.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`).catch(() => { });
+  await control.end().catch(() => { });
   process.exit(1);
 }

@@ -54,7 +54,7 @@ const GATEWAY_META: Record<string, { label: string; fields: { key: string; label
             { key: "source_number", label: "Source number", placeholder: "10001" },
         ],
     },
-    pwsms: { label: "Persian Commerce SMS", fields: [] },
+    pwsms: { label: "Rayomand SMS", fields: [] },
 };
 
 export default function AccessSettings() {
@@ -131,7 +131,7 @@ export default function AccessSettings() {
     );
 
     return (<div>
-      <PageHeader title={tr("Sentinel authentication")} action={<button className="rm-btn rm-btn-primary" onClick={save} disabled={busy}>{busy ? tr("Saving…") : tr("Save changes")}</button>}/>
+      <PageHeader title={tr("Rayomand authentication")} action={<button className="rm-btn rm-btn-primary" onClick={save} disabled={busy}>{busy ? tr("Saving…") : tr("Save changes")}</button>}/>
       {msg && <Notice type={msg.type}>{msg.text}</Notice>}
 
       <div className="flex flex-wrap gap-2 mb-5">
@@ -206,6 +206,16 @@ export default function AccessSettings() {
           <Field label="Bot id">
             <input className="rm-input" dir="ltr" value={g("messengers", "bale_bot_id", "")} onChange={(e) => setS("messengers", "bale_bot_id", e.target.value)}/>
           </Field>
+        </div>
+        <div className="rm-admin-card p-5">
+          <h3 className="font-semibold text-sm mb-2">{tr("Telegram login")}</h3>
+          <Field label={tr("Bot token")} desc={tr("Used to verify Telegram WebApp initData. Never sent by the browser.")}>
+            <input className="rm-input" dir="ltr" type="password" value={g("messengers", "telegram_bot_token", "")} onChange={(e) => setS("messengers", "telegram_bot_token", e.target.value)}/>
+          </Field>
+          <label className="flex items-center gap-2 text-sm mt-3">
+            <input type="checkbox" checked={!!g("messengers", "telegram_login_enabled", 0)} onChange={(e) => setS("messengers", "telegram_login_enabled", e.target.checked ? 1 : 0)}/>
+            {tr("Enable Telegram login")}
+          </label>
         </div>
       </div>}
 

@@ -3,6 +3,8 @@ import { getShopSettings, parseJson, round2 } from "./core";
 import { getProduct, ShopProduct } from "./products";
 import { availableShippingRates, Destination, PackageLine, ShippingRate } from "./shipping";
 import { computeTaxFor, listTaxRates, matchingTaxRates, TaxLine } from "./tax";
+import { canViewEntity, getEntityAccessContext } from "../modeling/access";
+import type { User } from "../types";
 export interface CartLine {
     cart_key: string;
     product_id: number;
@@ -56,37 +58,69 @@ export async function setAppliedCoupon(key: string, code: string | null) {
             (await db.execute("DELETE FROM options WHERE name=$1", `shop_cart_coupon_${key}`));
     });
 }
-export async function cartLines(key: string): Promise<CartLine[]> {
+export class CartProductError extends Error {
+    constructor(message: string, readonly status: 400 | 403 | 404) {
+        super(message);
+        this.name = "CartProductError";
+    }
+}
+type CartProductLookup = { product: ShopProduct | null; forbidden: boolean };
+type CartSelection = { ok: true; product: ShopProduct; parent: ShopProduct | null } | { ok: false; forbidden: boolean; invalidVariation: boolean };
+
+async function readableCartProduct(id: number, viewer: User | null): Promise<CartProductLookup> {
+    if (!Number.isInteger(id) || id <= 0) return { product: null, forbidden: false };
+    const product = await getProduct(id, viewer);
+    if (!product || product.status !== "publish") return { product: null, forbidden: false };
+    const context = await getEntityAccessContext("products", product.id);
+    if (!context.row) return { product: null, forbidden: false };
+    const forbidden = !canViewEntity(viewer, context);
+    return { product: forbidden ? null : product, forbidden };
+}
+
+async function readableCartSelection(productId: number, variationId: number, viewer: User | null): Promise<CartSelection> {
+    if (!Number.isInteger(variationId) || variationId < 0) return { ok: false, forbidden: false, invalidVariation: true };
+    const root = await readableCartProduct(productId, viewer);
+    const target = variationId ? await readableCartProduct(variationId, viewer) : root;
+    if (root.forbidden || target.forbidden) return { ok: false, forbidden: true, invalidVariation: false };
+    if (!root.product || !target.product) return { ok: false, forbidden: false, invalidVariation: false };
+    if (!variationId && target.product.type === "variation") return { ok: false, forbidden: false, invalidVariation: true };
+    if (variationId && (target.product.type !== "variation" || Number(target.product.parent_id) !== productId || root.product.type !== "variable")) {
+        return { ok: false, forbidden: false, invalidVariation: true };
+    }
+    return { ok: true, product: target.product, parent: variationId ? root.product : null };
+}
+
+function requireCartSelection(selection: CartSelection): { product: ShopProduct; parent: ShopProduct | null } {
+    if (selection.ok) return selection;
+    if (selection.forbidden) throw new CartProductError("Forbidden", 403);
+    if (selection.invalidVariation) throw new CartProductError("Invalid product variation.", 400);
+    throw new CartProductError("Product not found.", 404);
+}
+
+export async function cartLines(key: string, viewer: User | null = null): Promise<CartLine[]> {
     const rows = (await getDb().many("SELECT * FROM cart_items WHERE cart_key=$1 ORDER BY created_at, product_id, variation_id", key));
     const lines: CartLine[] = [];
     for (const r of rows) {
-        const product = (await getProduct(r.variation_id || r.product_id));
-        if (!product)
-            continue;
-        const parent = r.variation_id ? (await getProduct(r.product_id)) : null;
+        const productId = Number(r.product_id);
+        const variationId = Number(r.variation_id || 0);
+        const selection = await readableCartSelection(productId, variationId, viewer);
+        if (!selection.ok) continue;
+        const { product, parent } = selection;
         const shown = parent ? { ...product, name: `${parent.name} — ${product.attributes?.map((a: any) => a.option).join(", ") || product.name}` } : product;
         const unit = Number(product.price ?? 0);
         lines.push({
-            cart_key: r.cart_key, product_id: r.product_id, variation_id: r.variation_id,
+            cart_key: r.cart_key, product_id: productId, variation_id: variationId,
             quantity: Number(r.quantity), product: shown, unit_price: unit,
             line_subtotal: round2(unit * Number(r.quantity)), line_total: round2(unit * Number(r.quantity)),
         });
     }
     return lines;
 }
-export async function addToCart(key: string, productId: number, quantity: number, variationId = 0) {
+export async function addToCart(key: string, productId: number, quantity: number, variationId = 0, viewer: User | null = null) {
     return withTransaction(async () => {
         await getDb().one("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "cart:" + key);
         const db = getDb();
-        const product = (await getProduct(variationId || productId));
-        if (!product)
-            throw new Error("Product not found.");
-        if (variationId) {
-            const parent = await getProduct(productId);
-            if (product.type !== "variation" || product.parent_id !== productId || parent?.status !== "publish") throw new Error("Invalid product variation.");
-        }
-        if (product.status !== "publish")
-            throw new Error("This product is not available.");
+        const { product } = requireCartSelection(await readableCartSelection(productId, variationId, viewer));
         if (product.stock_status === "outofstock")
             throw new Error("This product is out of stock.");
         if (product.type === "variable" && !variationId)
@@ -103,7 +137,7 @@ export async function addToCart(key: string, productId: number, quantity: number
         (await db.execute("INSERT INTO cart_items (cart_key,product_id,variation_id,quantity,created_at) VALUES ($1,$2,$3,$4,$5)\n     ON CONFLICT(cart_key,product_id,variation_id) DO UPDATE SET quantity=cart_items.quantity+excluded.quantity", key, productId, variationId, qty, now()));
     });
 }
-export async function setCartQuantity(key: string, productId: number, variationId: number, quantity: number) {
+export async function setCartQuantity(key: string, productId: number, variationId: number, quantity: number, viewer: User | null = null) {
     return withTransaction(async () => {
         await getDb().one("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "cart:" + key);
         const db = getDb();
@@ -112,8 +146,8 @@ export async function setCartQuantity(key: string, productId: number, variationI
             (await db.execute("DELETE FROM cart_items WHERE cart_key=$1 AND product_id=$2 AND variation_id=$3", key, productId, variationId));
             return;
         }
-        const product = (await getProduct(variationId || productId));
-        if (product?.manage_stock && product.stock_quantity != null && qty > product.stock_quantity) {
+        const { product } = requireCartSelection(await readableCartSelection(productId, variationId, viewer));
+        if (product.manage_stock && product.stock_quantity != null && qty > product.stock_quantity) {
             throw new Error(`Only ${product.stock_quantity} left in stock.`);
         }
         (await db.execute("UPDATE cart_items SET quantity=$1 WHERE cart_key=$2 AND product_id=$3 AND variation_id=$4", qty, key, productId, variationId));
@@ -152,12 +186,14 @@ export async function validateCoupon(code: string, lines: CartLine[], subtotal: 
     const coupon = (await getCouponByCode(code));
     if (!coupon)
         return { ok: false, error: `Coupon "${code}" does not exist.` };
-    if (!coupon.enabled)
-        return { ok: false, error: "This coupon is disabled." };
-    if (coupon.expiry_date && new Date(coupon.expiry_date) < new Date())
-        return { ok: false, error: "This coupon has expired." };
-    if (coupon.usage_limit && coupon.usage_count >= coupon.usage_limit)
+    // Shared validity gate so the storefront coupon list and checkout agree.
+    if (!couponIsActive(coupon, s)) {
+        if (!coupon.enabled)
+            return { ok: false, error: "This coupon is disabled." };
+        if (coupon.expiry_date && new Date(coupon.expiry_date) < new Date())
+            return { ok: false, error: "This coupon has expired." };
         return { ok: false, error: "This coupon has reached its usage limit." };
+    }
     if (coupon.minimum_amount && subtotal < Number(coupon.minimum_amount))
         return { ok: false, error: `Minimum order amount for this coupon is ${coupon.minimum_amount}.` };
     if (coupon.maximum_amount && subtotal > Number(coupon.maximum_amount))
@@ -173,6 +209,38 @@ export async function validateCoupon(code: string, lines: CartLine[], subtotal: 
             return { ok: false, error: "This coupon does not apply to the products in your cart." };
     }
     return { ok: true, coupon };
+}
+export function couponIsActive(coupon: any, settings: Record<string, any>): boolean {
+    if (!settings.enable_coupons)
+        return false;
+    if (!coupon || !coupon.enabled)
+        return false;
+    if (coupon.expiry_date && new Date(coupon.expiry_date) < new Date())
+        return false;
+    if (coupon.usage_limit && coupon.usage_count >= coupon.usage_limit)
+        return false;
+    return true;
+}
+export function couponIsPubliclyVisible(coupon: any, settings: Record<string, any>): boolean {
+    return couponIsActive(coupon, settings)
+        && !coupon.product_ids?.length
+        && !coupon.category_ids?.length;
+}
+export async function listVisibleCoupons(): Promise<any[]> {
+    const s = (await getShopSettings());
+    const rows = (await getDb().many("SELECT * FROM coupons ORDER BY id DESC"));
+    return rows
+        .map((r: any) => ({ ...r, amount: Number(r.amount), product_ids: parseJson(r.product_ids, []), category_ids: parseJson(r.category_ids, []) }))
+        .filter((c: any) => couponIsPubliclyVisible(c, s))
+        .map((c: any) => ({
+            code: c.code,
+            description: c.description,
+            discount_type: c.discount_type,
+            amount: c.amount,
+            minimum_amount: Number(c.minimum_amount || 0),
+            expiry_date: c.expiry_date || null,
+            valid: true,
+        }));
 }
 export function couponDiscount(coupon: any, lines: CartLine[], subtotal: number): number {
     if (!coupon)
@@ -321,8 +389,8 @@ export async function computeTotals(key: string, lines: CartLine[], ctx?: Totals
         available_shipping: available,
     };
 }
-export async function getCart(key: string, ctx?: TotalsContext): Promise<CartView> {
-    const items = (await cartLines(key));
+export async function getCart(key: string, ctx?: TotalsContext, viewer: User | null = null): Promise<CartView> {
+    const items = (await cartLines(key, viewer));
     return { key, items, totals: (await computeTotals(key, items, ctx)), count: items.reduce((a, l) => a + l.quantity, 0) };
 }
 // ---- Coupon admin CRUD ----

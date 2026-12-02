@@ -15,7 +15,7 @@ export default function ShopSmsSend() {
     const [error, setError] = useState("");
     const [msg, setMsg] = useState("");
 
-    // Bulk::handle_bulk_actions() prefills the recipients from selected orders.
+    // Prefill recipients from the selected order IDs in the URL.
     useEffect(() => {
         const p = new URLSearchParams(window.location.search);
         const orders = p.get("orders");

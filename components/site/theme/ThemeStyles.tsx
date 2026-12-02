@@ -22,6 +22,12 @@ export const THEME_CSS = `
 .rm-theme-scope .rm-theme-nav a { padding: 8px 12px; border-radius: 10px; font-size: 13px; color: var(--rm-theme-header-text); }
 .rm-theme-scope .rm-theme-nav a:hover { background: rgba(127,127,127,0.12); text-decoration: none; }
 .rm-theme-scope .rm-theme-search { display: flex; align-items: center; }
+.rm-theme-scope .rm-lang-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(127,127,127,0.10); }
+.rm-theme-scope .rm-lang-switch a { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; font-size: 12px; line-height: 1; color: var(--rm-theme-header-text); opacity: 0.75; }
+.rm-theme-scope .rm-lang-switch a:hover { opacity: 1; background: rgba(127,127,127,0.16); text-decoration: none; }
+.rm-theme-scope .rm-lang-switch a[data-active="true"] { opacity: 1; background: var(--rm-theme-accent); color: var(--rm-theme-accent-text); font-weight: 600; }
+.rm-theme-scope .rm-lang-switch a[data-missing="true"]:not([data-active="true"]) { opacity: 0.5; }
+.rm-theme-scope .rm-lang-flag { font-size: 13px; line-height: 1; }
 .rm-theme-scope .rm-theme-search input { min-height: 38px; border: 1px solid var(--rm-theme-border); border-radius: 999px; background: transparent; color: inherit; font-size: 12px; padding: 8px 16px; width: 160px; }
 .rm-theme-scope .rm-theme-main { max-width: var(--rm-theme-max); margin: 0 auto; padding: 44px 28px 64px; width: 100%; }
 .rm-theme-scope .rm-theme-main-wide { max-width: calc(var(--rm-theme-max) + 240px); }

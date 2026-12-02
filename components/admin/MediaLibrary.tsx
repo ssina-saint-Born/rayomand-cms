@@ -3,6 +3,7 @@ import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useState } from "react";
 import type { Media } from "@/lib/types";
+import { ROLES } from "@/lib/types";
 import { api, uploadFile } from "@/lib/client";
 import { PageHeader, Spinner, EmptyState, Notice } from "./ui";
 import { formatDate } from "@/lib/format";
@@ -14,6 +15,12 @@ export default function MediaLibrary() {
     const [error, setError] = useState("");
     const [active, setActive] = useState<Media | null>(null);
     const [form, setForm] = useState({ alt: "", caption: "", title: "" });
+    const [uploadVisibility, setUploadVisibility] = useState<"public" | "private">("public");
+    const [uploadRole, setUploadRole] = useState("subscriber");
+    // Media translations: siblings in other languages that share the same
+    // file but carry localized metadata.
+    const [mediaLangs, setMediaLangs] = useState<{ id: number; name: string; slug: string }[]>([]);
+    const [siblings, setSiblings] = useState<Media[]>([]);
     async function load() {
         setLoading(true);
         try {
@@ -33,7 +40,7 @@ export default function MediaLibrary() {
         setError("");
         for (const f of files) {
             try {
-                await uploadFile(f);
+                await uploadFile(f, { visibility: uploadVisibility, access_role: uploadRole });
             }
             catch (err: any) {
                 setError(err.message);
@@ -46,6 +53,28 @@ export default function MediaLibrary() {
     function open(m: Media) {
         setActive(m);
         setForm({ alt: m.alt, caption: m.caption, title: m.title });
+        loadSiblings(m.id);
+    }
+    async function loadSiblings(id: number) {
+        try {
+            const d = await api<{ siblings: Media[]; languages: { id: number; name: string; slug: string }[] }>(`/api/content/media/${id}/translations`);
+            setSiblings(d.siblings || []);
+            setMediaLangs(d.languages || []);
+        }
+        catch {
+            setSiblings([]);
+        }
+    }
+    async function addMediaTranslation(lang: string) {
+        if (!active)
+            return;
+        try {
+            await api(`/api/content/media/${active.id}/translations`, { method: "POST", body: JSON.stringify({ lang }) });
+            await loadSiblings(active.id);
+        }
+        catch (e: any) {
+            setError(e.message);
+        }
     }
     async function saveDetail() {
         if (!active)
@@ -74,10 +103,19 @@ export default function MediaLibrary() {
         }
     }
     return (<div>
-      <PageHeader title={tr("Media Library")} action={<label className="rm-btn rm-btn-primary cursor-pointer">
+      <PageHeader title={tr("Media Library")} action={<div className="flex flex-wrap items-center gap-2">
+          <select className="rm-input w-32" aria-label={tr("Visibility")} value={uploadVisibility} onChange={(e) => setUploadVisibility(e.target.value as "public" | "private")}>
+            <option value="public">{tr("Public")}</option>
+            <option value="private">{tr("Private")}</option>
+          </select>
+          {uploadVisibility === "private" && <select className="rm-input w-40" aria-label={tr("Required role")} value={uploadRole} onChange={(e) => setUploadRole(e.target.value)}>
+            {ROLES.map((role) => <option key={role.value} value={role.value}>{tr(role.label)}</option>)}
+          </select>}
+          <label className="rm-btn rm-btn-primary cursor-pointer">
             {uploading ? tr("Uploading…") : tr("Add New")}
             <input type="file" multiple className="hidden" onChange={handleUpload} disabled={uploading}/>
-          </label>}/>
+          </label>
+        </div>}/>
       {error && <Notice type="error">{tr(error)}</Notice>}
       <div className="rm-admin-card p-4">
         {loading ? (<Spinner />) : items.length === 0 ? (<EmptyState>{tr("No media files yet. Click “Add New” to upload images, PDFs, audio or video.")}</EmptyState>) : (<div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
@@ -90,7 +128,7 @@ export default function MediaLibrary() {
           </div>)}
       </div>
 
-      {active && (<div className="noma-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4">
+      {active && (<div className="ry-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-md w-full max-w-2xl max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between px-5 py-3 border-b border-rm-border">
               <h2 className="font-semibold">{tr("Attachment details")}</h2>
@@ -109,6 +147,23 @@ export default function MediaLibrary() {
                 <label className="block text-xs text-rm-muted">{tr("Alt text")}<input className="rm-input mt-1" value={form.alt} onChange={(e) => setForm({ ...form, alt: e.target.value })}/></label>
                 <label className="block text-xs text-rm-muted">{tr("Caption")}<textarea className="rm-input mt-1" value={form.caption} onChange={(e) => setForm({ ...form, caption: e.target.value })}/></label>
                 <label className="block text-xs text-rm-muted">{tr("File URL")}<input className="rm-input mt-1 bg-rm-gray" readOnly value={active.url || ""}/></label>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="ry-badge">{active.visibility === "private" ? tr("Private") : tr("Public")}</span>
+                  {active.visibility === "private" && <span className="text-rm-muted">{tr("Required role")}: {tr(ROLES.find((role) => role.value === active.access_role)?.label || active.access_role)}</span>}
+                </div>
+                {mediaLangs.length > 1 && (<div className="border-t border-rm-border pt-2 space-y-1">
+                    <div className="text-xs font-semibold text-rm-dark">{tr("Translations")}</div>
+                    <div className="flex flex-wrap gap-1">
+                      {siblings.map((s) => {
+                        const name = mediaLangs.find((l) => l.slug === s.lang)?.name || s.lang;
+                        const isCurrent = s.id === active.id;
+                        return <button key={s.id} type="button" onClick={() => open(s)} className={`ry-badge text-[11px] ${isCurrent ? "ring-2 ring-rm-blue" : ""}`} title={s.title}>{name}</button>;
+                    })}
+                      {mediaLangs.filter((l) => !siblings.some((s) => s.lang === l.slug)).map((l) => (
+                        <button key={l.slug} className="rm-btn rm-btn-ghost text-[11px] py-0.5" onClick={() => addMediaTranslation(l.slug)}>+ {l.name}</button>
+                    ))}
+                    </div>
+                  </div>)}
                 <div className="flex gap-2 pt-2">
                   <button className="rm-btn rm-btn-primary" onClick={saveDetail}>{tr("Save")}</button>
                   <button className="rm-btn rm-btn-danger" onClick={remove}>{tr("Delete permanently")}</button>

@@ -5,7 +5,7 @@ import { getDb, withTransaction } from "@/lib/db";
 import { countUsers, createUser } from "@/lib/users";
 import { hashPassword } from "@/lib/password";
 import { createSession, setSessionCookie } from "@/lib/auth";
-import { setOption } from "@/lib/options";
+import { getSettings, setOption } from "@/lib/options";
 import { ok, fail, readBody } from "@/lib/api";
 
 export const runtime = "nodejs";
@@ -21,7 +21,10 @@ function buildId(): string {
   }
 }
 
-export async function GET() { return ok({ required: await countUsers() === 0, build: buildId(), guard: GUARD_VERSION }); }
+export async function GET() {
+    const settings = await getSettings();
+    return ok({ required: await countUsers() === 0, can_register: !!settings.users_can_register, build: buildId(), guard: GUARD_VERSION });
+}
 
 // CSRF guard for the bootstrap call.
 //

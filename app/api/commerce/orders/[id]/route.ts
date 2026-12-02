@@ -16,8 +16,8 @@ export async function GET(_req: Request, { params }: {
         return fail("Order not found.", 404);
     return ok(order);
 }
-// PATCH updates the status, and mirrors the plugin's order metabox: when
-// `sms_send` is set the message (or the status template) also goes out.
+// PATCH updates the status; when `sms_send` is set, also send the supplied
+// message or the template for that status.
 export async function PATCH(req: Request, { params }: {
     params: {
         id: string;

@@ -144,7 +144,7 @@ function Chips({ items, selected, onToggle }: {
 }
 export default function DownloadsSettings() {
     const { t: tr } = useI18n();
-    const [som, setSom] = useState<any>(null);
+    const [downloads, setDownloads] = useState<any>(null);
     const [tab, setTab] = useState("general");
     const [error, setError] = useState("");
     const [msg, setMsg] = useState("");
@@ -153,23 +153,23 @@ export default function DownloadsSettings() {
     const [tags, setTags] = useState<any[]>([]);
     const [products, setProducts] = useState<any[]>([]);
     useEffect(() => {
-        api<any>("/api/downloads/settings").then(setSom).catch((e) => setError(e.message));
+        api<any>("/api/downloads/settings").then(setDownloads).catch((e) => setError(e.message));
         api<any>("/api/storefront/settings").then((s) => { setCats(s.categories || []); setTags(s.tags || []); }).catch(() => { });
         api<any>("/api/commerce/products?per_page=100&status=any").then((r) => setProducts(r.items.filter((p: any) => p.type !== "variation"))).catch(() => { });
     }, []);
-    const set = (k: string, v: any) => setSom((s: any) => ({ ...s, [k]: v }));
+    const set = (k: string, v: any) => setDownloads((s: any) => ({ ...s, [k]: v }));
     const toggleIn = (key: string, id: number) => {
-        const list = som[key] || [];
+        const list = downloads[key] || [];
         set(key, list.some((x: any) => String(x) === String(id)) ? list.filter((x: any) => String(x) !== String(id)) : [...list, id]);
     };
-    const setRole = (role: string, k: string, v: any) => setSom((s: any) => ({ ...s, role_limits: { ...s.role_limits, [role]: { ...(s.role_limits?.[role] || {}), [k]: v } } }));
+    const setRole = (role: string, k: string, v: any) => setDownloads((s: any) => ({ ...s, role_limits: { ...s.role_limits, [role]: { ...(s.role_limits?.[role] || {}), [k]: v } } }));
     async function save() {
         setBusy(true);
         setError("");
         setMsg("");
         try {
-            const next = await api<any>("/api/downloads/settings", { method: "POST", body: JSON.stringify(som) });
-            setSom(next);
+            const next = await api<any>("/api/downloads/settings", { method: "POST", body: JSON.stringify(downloads) });
+            setDownloads(next);
             setMsg("Free Downloads settings saved.");
         }
         catch (e: any) {
@@ -177,7 +177,7 @@ export default function DownloadsSettings() {
         }
         setBusy(false);
     }
-    if (!som)
+    if (!downloads)
         return error ? <ErrorNote error={error}/> : <Spinner label={tr("Loading add-on settings…")}/>;
     const active = TABS.find((t) => t.id === tab)!;
     return (<div>
@@ -185,8 +185,8 @@ export default function DownloadsSettings() {
       <ErrorNote error={error}/>
       <OkNote msg={msg}/>
       <div className="rm-admin-card">
-        <div className="noma-tab-strip" aria-label={tr("Download settings sections")}>
-          {[...TABS, { id: "include", label: "Include / Exclude", fields: [] }].map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className="noma-tab" aria-pressed={tab === t.id}>
+        <div className="ry-tab-strip" aria-label={tr("Download settings sections")}>
+          {[...TABS, { id: "include", label: "Include / Exclude", fields: [] }].map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className="ry-tab" aria-pressed={tab === t.id}>
               {tr(t.label)}
             </button>))}
         </div>
@@ -195,32 +195,32 @@ export default function DownloadsSettings() {
           {tab !== "include" && active.fields.map((f) => {
             if (f.type === "toggle") {
                 return (<div key={f.key}>
-                  <Toggle checked={!!som[f.key]} onChange={(v) => set(f.key, v ? 1 : 0)} label={f.label}/>
+                  <Toggle checked={!!downloads[f.key]} onChange={(v) => set(f.key, v ? 1 : 0)} label={f.label}/>
                   {f.hint && <p className="text-xs text-rm-muted ms-6 mt-0.5">{tr(f.hint)}</p>}
                 </div>);
             }
             if (f.type === "select") {
                 return (<L key={f.key} label={f.label} hint={f.hint}>
-                  <select className="rm-input mt-1" value={som[f.key]} onChange={(e) => set(f.key, f.options?.some(([v]) => typeof v === "number") ? Number(e.target.value) : e.target.value)}>
+                  <select className="rm-input mt-1" value={downloads[f.key]} onChange={(e) => set(f.key, f.options?.some(([v]) => typeof v === "number") ? Number(e.target.value) : e.target.value)}>
                     {f.options!.map(([v, l]) => <option key={String(v)} value={String(v)}>{tr(l)}</option>)}
                   </select>
                 </L>);
             }
             if (f.type === "textarea") {
                 return (<L key={f.key} label={f.label} hint={f.hint}>
-                  <textarea className="rm-input mt-1" rows={3} value={som[f.key]} onChange={(e) => set(f.key, e.target.value)}/>
+                  <textarea className="rm-input mt-1" rows={3} value={downloads[f.key]} onChange={(e) => set(f.key, e.target.value)}/>
                 </L>);
             }
             if (f.type === "color") {
                 return (<L key={f.key} label={f.label} hint={f.hint}>
                   <span className="flex items-center gap-2 mt-1">
-                    <input type="color" className="w-10 h-9 rounded border border-rm-border cursor-pointer" value={som[f.key]} onChange={(e) => set(f.key, e.target.value)}/>
-                    <input className="rm-input !w-32 font-mono" value={som[f.key]} onChange={(e) => set(f.key, e.target.value)}/>
+                    <input type="color" className="w-10 h-9 rounded border border-rm-border cursor-pointer" value={downloads[f.key]} onChange={(e) => set(f.key, e.target.value)}/>
+                    <input className="rm-input !w-32 font-mono" value={downloads[f.key]} onChange={(e) => set(f.key, e.target.value)}/>
                   </span>
                 </L>);
             }
             return (<L key={f.key} label={f.label} hint={f.hint}>
-                <input className="rm-input mt-1" type={f.type} value={som[f.key]} onChange={(e) => set(f.key, f.type === "number" ? Number(e.target.value) : e.target.value)}/>
+                <input className="rm-input mt-1" type={f.type} value={downloads[f.key]} onChange={(e) => set(f.key, f.type === "number" ? Number(e.target.value) : e.target.value)}/>
               </L>);
         })}
 
@@ -228,7 +228,7 @@ export default function DownloadsSettings() {
               <h3 className="font-semibold text-sm text-rm-dark">{tr("Role limits")}</h3>
               <p className="text-xs text-rm-muted">{tr("Applied to logged-in users when no per-product override exists. Beats the global basic limit.")}</p>
               {["customer", "subscriber"].map((role) => {
-                const rl = som.role_limits?.[role] || {};
+                const rl = downloads.role_limits?.[role] || {};
                 return (<div key={role} className="border border-rm-border rounded p-3 bg-rm-gray/40 space-y-2">
                     <Toggle checked={!!rl.enable} onChange={(v) => setRole(role, "enable", v)} label={tr("Limit {0}s", {"0": tr(role)})}/>
                     {rl.enable && (<div className="grid sm:grid-cols-3 gap-2">
@@ -247,23 +247,23 @@ export default function DownloadsSettings() {
                 {tr("Leave all three “include” lists empty to offer every qualifying free product. Adding any entry restricts offers to matches only. Exclusions always win. Per-product overrides are on each product's")}<span className="font-semibold">{tr("Free Download")}</span> {tr("tab.")}</p>
               <div>
                 <h3 className="font-semibold text-sm text-rm-dark mb-2">{tr("Include categories")}</h3>
-                <Chips items={cats} selected={som.included_categories || []} onToggle={(id) => toggleIn("included_categories", id)}/>
+                <Chips items={cats} selected={downloads.included_categories || []} onToggle={(id) => toggleIn("included_categories", id)}/>
               </div>
               <div>
                 <h3 className="font-semibold text-sm text-rm-dark mb-2">{tr("Include tags")}</h3>
-                <Chips items={tags} selected={som.included_tags || []} onToggle={(id) => toggleIn("included_tags", id)}/>
+                <Chips items={tags} selected={downloads.included_tags || []} onToggle={(id) => toggleIn("included_tags", id)}/>
               </div>
               <div>
                 <h3 className="font-semibold text-sm text-rm-dark mb-2">{tr("Include specific products")}</h3>
-                <Chips items={products} selected={som.included_products || []} onToggle={(id) => toggleIn("included_products", id)}/>
+                <Chips items={products} selected={downloads.included_products || []} onToggle={(id) => toggleIn("included_products", id)}/>
               </div>
               <div className="border-t border-rm-border pt-4">
                 <h3 className="font-semibold text-sm text-rm-dark mb-2">{tr("Exclude products entirely")}</h3>
-                <Chips items={products} selected={som.indy_exclude_items || []} onToggle={(id) => toggleIn("indy_exclude_items", id)}/>
+                <Chips items={products} selected={downloads.indy_exclude_items || []} onToggle={(id) => toggleIn("indy_exclude_items", id)}/>
               </div>
             </>)}
 
-          {tab === "emails" && (<p className="noma-notice bg-blue-50 text-rm-blue">
+          {tab === "emails" && (<p className="ry-notice bg-blue-50 text-rm-blue">
               {tr("Email requires actual SMTP configuration in the private environment file. Accepted, failed and unconfigured attempts are recorded under")}<Link href="/studio/downloads/emails" className="text-rm-blue font-semibold hover:underline">{tr("Free Downloads → Email Log")}</Link>.
             </p>)}
           {tab === "newsletter" && (<p className="text-sm text-rm-muted">{tr("Manage the list under")}{" "}<Link href="/studio/downloads/subscribers" className="text-rm-blue font-semibold hover:underline">{tr("Subscribers")}</Link>.</p>)}

@@ -10,7 +10,7 @@ const COOKIE = "rm_session";
 const SESSION_DAYS = 14;
 export async function authenticate(username: string, password: string): Promise<User | null> {
     const u = (await getUserWithHash(username));
-    if (!u)
+    if (!u || !u.password_hash)
         return null;
     if (!verifyPassword(password, u.password_hash))
         return null;

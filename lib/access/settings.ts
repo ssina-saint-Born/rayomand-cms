@@ -28,6 +28,8 @@ const DEFAULTS: Record<string, Record<string, any>> = {
     messengers: {
         bale_api_token: "",
         bale_bot_id: "",
+        telegram_bot_token: "",
+        telegram_login_enabled: 0,
     },
     zohal: {
         api_key: "",
@@ -54,7 +56,7 @@ export async function getAccessSection(section: string): Promise<Record<string, 
     return { ...(DEFAULTS[section] || {}), ...stored };
 }
 
-// Mirrors Access::get_option("section.key", default).
+// Read a section.key option, returning the fallback when either part is missing.
 export async function getAccessOption(option: string, fallback: any = null): Promise<any> {
     const [section, key] = option.split(".");
     if (!section || !key)
@@ -72,7 +74,7 @@ export async function setAccessSection(section: string, patch: Record<string, an
     });
 }
 
-// Mirror of Access::users_can_register() with core fallback.
+// Use the access registration setting when present, otherwise the site option.
 export async function accessUsersCanRegister(): Promise<boolean> {
     const v = await getAccessOption("general.core_users_can_register", null);
     if (v === null) {

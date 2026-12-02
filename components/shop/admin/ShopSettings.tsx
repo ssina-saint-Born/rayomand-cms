@@ -33,7 +33,7 @@ const TABS: {
 }[] = [
     {
         id: "general", label: "General", fields: [
-            { key: "currency", label: "Currency", type: "select", options: [["USD", "US dollars ($)"], ["EUR", "Euro (€)"], ["GBP", "Pound sterling (£)"], ["JPY", "Japanese yen (¥)"], ["AUD", "Australian dollars (A$)"], ["CAD", "Canadian dollars (C$)"], ["INR", "Indian rupee (₹)"]] },
+            { key: "currency", label: "Currency", type: "select", options: [["IRR", "Iranian rial (IRR)"], ["USD", "US dollars ($)"], ["EUR", "Euro (€)"], ["GBP", "Pound sterling (£)"], ["JPY", "Japanese yen (¥)"], ["AUD", "Australian dollars (A$)"], ["CAD", "Canadian dollars (C$)"], ["INR", "Indian rupee (₹)"]] },
             { key: "currency_pos", label: "Currency position", type: "select", options: [["left", "Left ($99)"], ["right", "Right (99$)"], ["left_space", "Left with space ($ 99)"], ["right_space", "Right with space (99 $)"]] },
             { key: "thousand_sep", label: "Thousand separator", type: "text" },
             { key: "decimal_sep", label: "Decimal separator", type: "text" },
@@ -70,6 +70,11 @@ const TABS: {
             { key: "payment_bacs_instructions", label: "Actual bank transfer instructions", type: "text", hint: "Required before this method appears at checkout." },
             { key: "payment_cheque_enabled", label: "Accept checks", type: "toggle" },
             { key: "payment_cheque_instructions", label: "Actual check payment instructions", type: "text" },
+            { key: "payment_zarinpal_enabled", label: "Enable Zarinpal online payment", type: "toggle", hint: "Requires IRR store currency. Zarinpal receives amounts as Iranian rials." },
+            { key: "payment_zarinpal_merchant_id", label: "Zarinpal merchant ID", type: "text", hint: "Stored in the operator settings, never in environment variables." },
+            { key: "payment_zarinpal_sandbox", label: "Use Zarinpal sandbox", type: "toggle", hint: "Disable for live payments." },
+            { key: "payment_zarinpal_callback_base", label: "Payment callback base URL", type: "text", hint: "Public site origin, for example https://shop.example.com. Leave blank to use the current request origin." },
+            { key: "payment_mock_enabled", label: "Enable local test payment (development only)", type: "toggle" },
             { key: "enable_guest_checkout", label: "Allow guest checkout", type: "toggle" },
             { key: "enable_coupons", label: "Enable coupon codes", type: "toggle" },
             { key: "enable_downloads", label: "Enable free downloads (add-on master switch)", type: "toggle", hint: "Turns the Free Downloads add-on on or off store-wide." },
@@ -83,6 +88,7 @@ export default function ShopSettings() {
     const [error, setError] = useState("");
     const [msg, setMsg] = useState("");
     const [busy, setBusy] = useState(false);
+    const [testing, setTesting] = useState(false);
     useEffect(() => {
         api<any>("/api/commerce/settings").then(setSettings).catch((e) => setError(e.message));
     }, []);
@@ -101,6 +107,14 @@ export default function ShopSettings() {
         }
         setBusy(false);
     }
+    async function testConnection() {
+        setTesting(true); setError(""); setMsg("");
+        try {
+            await api("/api/commerce/payments/test", { method: "POST", body: JSON.stringify({ provider: "zarinpal" }) });
+            setMsg("Gateway connection succeeded.");
+        } catch (e: any) { setError(e.message); }
+        setTesting(false);
+    }
     if (!settings)
         return error ? <ErrorNote error={error}/> : <Spinner label={tr("Loading settings…")}/>;
     const active = TABS.find((t) => t.id === tab)!;
@@ -109,8 +123,8 @@ export default function ShopSettings() {
       <ErrorNote error={error}/>
       <OkNote msg={msg}/>
       <div className="rm-admin-card">
-        <div className="noma-tab-strip" aria-label={tr("Commerce settings sections")}>
-          {TABS.map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className="noma-tab" aria-pressed={tab === t.id}>
+        <div className="ry-tab-strip" aria-label={tr("Commerce settings sections")}>
+          {TABS.map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className="ry-tab" aria-pressed={tab === t.id}>
               {tr(t.label)}
             </button>))}
         </div>
@@ -133,10 +147,13 @@ export default function ShopSettings() {
                 <input className="rm-input mt-1" type={f.type} step={f.type === "number" ? f.step || "1" : undefined} value={settings[f.key]} onChange={(e) => set(f.key, f.type === "number" ? Number(e.target.value) : e.target.value)}/>
               </L>);
         })}
-          <div className="pt-3 border-t border-rm-border">
+          <div className="pt-3 border-t border-rm-border flex flex-wrap gap-2">
             <button className="rm-btn rm-btn-primary" style={{ background: "#656080", borderColor: "#656080" }} disabled={busy} onClick={save}>
               {busy ? tr("Saving…") : tr("Save changes")}
             </button>
+            {tab === "checkout" && <button type="button" className="rm-btn rm-btn-secondary" disabled={testing} onClick={testConnection}>
+              {testing ? tr("Testing…") : tr("Test Zarinpal connection")}
+            </button>}
           </div>
         </div>
       </div>

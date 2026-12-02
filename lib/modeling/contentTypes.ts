@@ -10,6 +10,7 @@ export interface DcContentType {
   base_type: "post" | "page" | "custom";
   entity_type: string;
   workflow_id: number | null;
+  access: unknown;
   position: number;
   created_at: string;
 }
@@ -18,6 +19,7 @@ function hydrate(row: any): DcContentType {
   return {
     ...row,
     workflow_id: row.workflow_id == null ? null : Number(row.workflow_id),
+    access: parseJson<unknown>(row.access, row.access ?? {}),
     position: Number(row.position),
     entity_type: row.entity_type || "custom",
   };
@@ -56,10 +58,14 @@ export async function createContentType(input: Record<string, any>): Promise<DcC
     const base = BASE_TYPES.has(input.base_type) ? input.base_type : "custom";
     const entityType = isKnownEntityType(input.entity_type) ? String(input.entity_type) : "custom";
     const position = Number(input.position ?? 0);
+    const workflowId = input.workflow_id ? Number(input.workflow_id) : null;
+    if (workflowId != null && (!Number.isSafeInteger(workflowId) || workflowId <= 0)) throw new Error("Invalid workflow.");
+    if (workflowId != null && !(await db.one("SELECT id FROM model_workflows WHERE id=$1", workflowId)))
+      throw new Error("Workflow not found.");
     const r = await db.execute(
-      "INSERT INTO model_content_types (machine_name,label,description,base_type,entity_type,workflow_id,position,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+      "INSERT INTO model_content_types (machine_name,label,description,base_type,entity_type,workflow_id,access,position,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
       machine, String(input.label).trim(), String(input.description || ""), base, entityType,
-      input.workflow_id ? Number(input.workflow_id) : null, position, now(),
+      workflowId, JSON.stringify(input.access ?? {}), position, now(),
     );
     return (await getContentType(Number(r.id)))!;
   });
@@ -75,7 +81,9 @@ export async function updateContentType(id: number, input: Record<string, any>):
       if (err) throw new Error(err);
     }
     if (input.workflow_id !== undefined && input.workflow_id != null && Number(input.workflow_id) !== 0) {
-      const wf = await getDb().one("SELECT id FROM model_workflows WHERE id=$1", Number(input.workflow_id));
+      const workflowId = Number(input.workflow_id);
+      if (!Number.isSafeInteger(workflowId) || workflowId <= 0) throw new Error("Invalid workflow.");
+      const wf = await getDb().one("SELECT id FROM model_workflows WHERE id=$1", workflowId);
       if (!wf) throw new Error("Workflow not found.");
     }
     const sets: string[] = [];
@@ -90,6 +98,7 @@ export async function updateContentType(id: number, input: Record<string, any>):
       const wid = input.workflow_id == null || Number(input.workflow_id) === 0 ? null : Number(input.workflow_id);
       push("workflow_id", wid);
     }
+    if (input.access !== undefined) push("access", JSON.stringify(input.access ?? {}));
     if (input.position !== undefined) push("position", Number(input.position));
     if (!sets.length) return existing;
     vals.push(id);
@@ -106,6 +115,7 @@ export async function deleteContentType(id: number): Promise<void> {
       await db.execute("DELETE FROM model_field_values WHERE field_id=$1", Number(f.id));
     }
     await db.execute("DELETE FROM model_fields WHERE content_type_id=$1", id);
+    await db.execute("DELETE FROM model_entity_bundles WHERE content_type_id=$1", id);
     await db.execute("DELETE FROM model_content_types WHERE id=$1", id);
   });
 }

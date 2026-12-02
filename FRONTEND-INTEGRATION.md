@@ -1,12 +1,12 @@
 # Rayomand CMS — Frontend and Theme Integration Specification
 
-**Document revision:** 1.0 · **Source snapshot reviewed:** 2026-11-17
+**Document revision:** 2.1 · **Source snapshot reviewed:** 2026-11-27
 
 **Audience:** an AI coding assistant or developer building a public website for the existing Rayomand CMS publishing and commerce application.
 
 **Goal:** published articles, pages, navigation, media and store products are read from the real CMS; customer interactions use its existing authentication, cart, orders and secure-download workflows. The new website is a presentation layer, not a replacement database or a mock store.
 
-> This document describes the current custom Next.js application. It is not a Rayomand Core REST API specification, a Commerce compatibility promise or a PHP theme specification. Where a necessary integration capability is absent, it is explicitly labeled **Requires backend change**. The document itself does not implement those changes.
+> This document describes the native Rayomand CMS Next.js application. It is not a compatibility API for another CMS or a PHP theme specification. Where a necessary integration capability is absent, it is explicitly labeled **Requires backend change**. The document itself does not implement those changes.
 
 ## Contents
 
@@ -19,9 +19,9 @@
 7. [Block content rendering](#7-block-content-rendering)
 8. [Catalog, products and variations](#8-catalog-products-and-variations)
 9. [Basket, coupons and checkout](#9-basket-coupons-and-checkout)
-10. [Receipts, account and reviews](#10-receipts-account-and-reviews)
+10. [Receipts, customer account and care](#10-receipts-customer-account-and-care)
 11. [Digital downloads and newsletter](#11-digital-downloads-and-newsletter)
-12. [Complete implemented API route reference](#12-complete-implemented-api-route-reference)
+12. [Implemented integration API route reference](#12-implemented-integration-api-route-reference)
 13. [PostgreSQL schema and relationships](#13-postgresql-schema-and-relationships)
 14. [Adding and selecting a new theme](#14-adding-and-selecting-a-new-theme)
 15. [Fresh publication, caching, SEO and UI requirements](#15-fresh-publication-caching-seo-and-ui-requirements)
@@ -35,7 +35,7 @@
 
 Use the following brief when handing this document to an AI:
 
-> Build a production-oriented, responsive English/Persian public website for Rayomand CMS using the real contracts in this document. Prefer integration into the existing Next.js App Router project. Keep the CMS administration, database schema, authorization and commerce transactions intact. Implement the public routes, all supported block renderers, article/page archives, navigation, product catalog and variations, basket/coupons, manual-payment checkout, authorized receipts, customer account, reviews and secure digital downloads. Reuse the CMS data layer on the server and its existing same-origin APIs in browser components. Do not seed production data, invent endpoints or fabricate payment success. Do not connect a browser to PostgreSQL. Do not expose drafts, private content, customer information or download tokens. Clearly report backend changes needed to meet the security and integration requirements below. Verify the website in a browser with a dedicated test database, including English, Persian RTL, empty states and failure cases.
+> Build a production-oriented, responsive English/Persian public website for Rayomand CMS using the real contracts in this document. Prefer integration into the existing Next.js App Router project. Keep the CMS administration, database schema, authorization and commerce transactions intact. Implement the public routes, all supported block renderers, article/page archives, navigation, product catalog and variations, basket/coupons, manual and verified online-payment checkout, authorized receipts, customer account, support tickets, notifications, referrals, reviews and secure digital downloads. Reuse the CMS data layer on the server and its existing same-origin APIs in browser components. Do not seed production data, invent endpoints or fabricate payment success. The explicitly enabled non-production mock provider is a test flow, never a production payment or silent fallback. Do not connect a browser to PostgreSQL. Do not expose drafts, private content, customer information or download tokens. Clearly report backend changes needed to meet the security and integration requirements below. Verify the website in a browser with a dedicated test database, including English, Persian RTL, empty states and failure cases.
 
 ### 1.1 Non-negotiable rules
 
@@ -44,27 +44,28 @@ Use the following brief when handing this document to an AI:
 - Never hard-code database IDs, product inventories, customer records, testimonials, orders or download URLs as live data.
 - A database with no records is valid. Render intentional empty states rather than sample content.
 - Visitors must never receive `DATABASE_URL`, `SETUP_TOKEN`, `MAIL_SESSION_SECRET`, SMTP credentials or session tokens through JavaScript, HTML, public configuration or analytics.
-- Use the current native URL prefixes. No old URL aliases are implemented.
+- Use the current native URL prefixes. Compatibility aliases are limited to the stored cookie/theme/settings cases called out explicitly below; legacy public/API routes in section 3.3 must remain 404.
 - Preserve English API enum values and exact JSON property names, even in Persian mode.
 - Do not translate author-created titles, descriptions, names, menu labels, addresses, filenames or other stored content automatically.
 - Never obtain visitor-facing data by authenticating all requests as the administrator.
 - Prices, stock, coupon eligibility, order ownership, download eligibility and grant consumption are server decisions.
-- Do not silently replace a failed real service with mock data, a pretend mail sender or a fake payment gateway.
+- Do not silently replace a failed real service with mock data, a pretend mail sender or a fake payment gateway. The only mock payment is the explicitly enabled, non-production provider described in section 9.4.
 - Do not execute untrusted template packages or dynamically import arbitrary files selected by a database value.
 
 ### 1.2 Implemented versus absent
 
 | Implemented now | Not implemented as a general capability |
 | --- | --- |
-| Next.js publishing and commerce UI, PostgreSQL, cookie sessions | Rayomand Core PHP theme/plugin execution |
-| Structured block arrays and block-style editor | Full Gutenberg serialization or plugin compatibility |
-| Public content/storefront/download APIs | Rayomand Core or Commerce standard REST contracts |
-| Compiled theme color/font definitions | Upload/install a frontend theme ZIP |
-| Manual payment options and server-created orders | Online card processing, Stripe/PayPal or verified gateway callbacks |
-| SMTP transport with actual acceptance/error reporting | A mail log being proof of inbox delivery |
-| English/Persian interface localization | Separate translated content entries or locale-specific content relations |
-| Dynamic current public pages | A publishing webhook, automatic ISR invalidation or a scheduled-publishing worker |
+| Next.js publishing and commerce UI, PostgreSQL-only runtime, cookie sessions | Arbitrary PHP or plugin execution |
+| Structured block arrays and block-style editor | Import of another editor's serialized comment format |
+| Public content/storefront/download APIs | Compatibility REST contracts for another CMS |
+| Built-in, uploaded and coded themes; hash-checked T1/T2/T3 package installation | Untrusted package execution; non-Rayomand T4 packages are rejected |
+| Manual methods plus Zarinpal verified callbacks and an explicitly enabled non-production mock provider | Automatic gateway refunds or production mock charges |
+| Custom SMTP transport with actual acceptance/error reporting | A mail log being proof of inbox delivery |
+| English/Persian interface localization plus multilingual content, translation groups, UI strings and locale-prefixed routes | Automatic translation without a configured translation service or human review |
+| Dynamic current public pages; due scheduled posts are promoted lazily on reads | A publishing webhook, automatic ISR invalidation or a standalone scheduled-publishing worker |
 | Protected local download handler and file grants | Remote file fetching, object-storage signed URLs or large-file streaming/range support |
+| Support tickets, customer notifications, coupons/referral summaries, contact inbox and Telegram identity | A separate public ticket-page route or an invented deployment/bot hostname |
 
 ## 2. Architecture and integration choices
 
@@ -74,7 +75,7 @@ Use the following brief when handing this document to an AI:
 Visitor browser
   ├─ GET public Next.js pages → server rendering
   │                              └─ lib/posts, lib/menus, lib/options,
-  │                                 lib/woo/* → lib/db → PostgreSQL
+  │                                 lib/shop/* → lib/db → PostgreSQL
   ├─ fetch same-origin /api/* → route handler
   │                            └─ authentication + validation + business rules
   │                               → PostgreSQL / local storage / SMTP
@@ -118,7 +119,7 @@ Public origin
 Key requirements:
 
 1. The browser sees a single public origin. Relative `/api/...` URLs must reach the CMS, not the separate frontend's 404 page.
-2. Forward `rm_session`, `wc_cart` and `rayomand_locale` as needed; never make the HttpOnly cookies readable to browser JavaScript.
+2. Forward `rm_session`, `ry_cart` and `rayomand_locale` as needed; never make the HttpOnly cookies readable to browser JavaScript. For one release only, also preserve `wc_cart` when present so the server can copy it to `ry_cart`; see section 4.2. Preserve content-language routing and, where used, `rm_content_lang`/`x-rm-content-language`.
 3. Keep scheme/host information consistent. Download emails derive their origin from the CMS request URL; the proxy must make generated links point to the public origin, not an internal service address.
 4. Do not expose the CMS upstream as an unrestricted proxy target. Use fixed allowlisted paths and upstream origin; never accept an arbitrary upstream URL from user input.
 5. Preserve the distinction between public reads and authenticated reads. A frontend server request is not automatically authenticated just because it comes from the frontend.
@@ -142,6 +143,13 @@ A BFF still uses CMS APIs for writes. Direct SQL writes would bypass publication
 | Product reviews | Product detail response | Storefront reviews POST | `reviews`, product rating aggregates |
 | Free/purchased eligible downloads | Product `state`, account download list | Download API; file GET consumes grants | `downloads`, `download_tokens`, `download_token_files` |
 | Newsletter | Public storefront settings flag | Newsletter subscribe POST | `subscribers` |
+| Support tickets | Storefront ticket APIs | Customer/staff ticket mutations | `tickets`, `ticket_messages`, notifications |
+| Customer notifications | Storefront notification feed | Storefront read-state POST; editor broadcast/target APIs | `notifications` |
+| Coupon/referral summaries | Storefront coupon/referral APIs | Registration `ref` attribution and coupon apply | `coupons`, `referral_codes`, `referral_attributions` |
+| Contact inbox | Public contact POST | Studio handled/delete mutations | `contact_messages` |
+| Telegram identity | Session-aware link GET | Telegram auth/link/unlink POST/DELETE | `linked_identities`, `users` |
+| Online payment | Checkout-created order | Storefront payment start + provider callback | `orders`, `payment_attempts` |
+| Multilingual content | Language-aware server reads and content APIs | Contributor+/administrator language/translation APIs | `languages`, translation/string/slug/service tables |
 
 ## 3. Public website and administration routes
 
@@ -164,7 +172,8 @@ Braces below are placeholders, not literal URL characters. Build URLs using valu
 | `/purchase` | Checkout | Cart cookie, optional session | Settings, cart, customer profile, checkout POST |
 | `/purchase/receipt/{id}?key={access_token}` | Receipt | Numeric database order ID; bearer access key for guest | Authorized storefront order GET |
 | `/account` | Customer account | Session cookie | Storefront account API |
-| `/auth/sign-in` | Shared authentication page | Existing page has login/register/first-owner modes | Auth API; current successful submit navigates to `/studio` |
+| `/auth/sign-in` | Shared authentication page | `?ref={code}` is forwarded into registration | Auth API; current successful submit navigates to `/studio` |
+| `/payments/mock?authority={authority}` | Development-only mock payment confirmation | Returned mock authority; non-production only | Mock provider callback; never a real charge |
 | `/files/access?token={token}` | Emailed download landing page | Bearer download token | Download token metadata and supplied file URLs |
 | `/files/ready?token={token}` | Redirect-download landing page | Bearer download token | Token metadata, redirect text/time, file controls |
 | `/uploads/{stored_name}` | Public media | Media `stored_name` | Files in `public/uploads` |
@@ -172,7 +181,9 @@ Braces below are placeholders, not literal URL characters. Build URLs using valu
 
 For a customer-facing sign-in experience, a new template may provide its own login UI using the existing login/register APIs and navigate to `/account` afterward. The existing `/auth/sign-in` page does not implement a verified generic `returnTo` query contract. If adding one, allow only same-origin destinations; do not introduce an open redirect.
 
-No separate public `/pages/{slug}`, product taxonomy archive path, generic `/{slug}` authored page or locale-prefixed `/fa/...` route exists. For product category links use `/collection?category={slug-or-id}`; for product tag links use `/collection?tag={slug-or-id}`.
+No separate public `/pages/{slug}` or product taxonomy archive path exists. Product category links use `/collection?category={slug-or-id}` and product tag links use `/collection?tag={slug-or-id}`. Bare authored `/{slug}` is not a publishing route.
+
+Multilingual publishing uses locale prefixes such as `/fa/read/{slug}`. With `hide_default` enabled, the default language remains unprefixed and other active languages use their slug prefixes. Middleware resolves the prefix, strips it before App Router matching, sets `rm_content_lang`, and supplies `x-rm-content-language` to server reads. Translated structural segments can be reversed through `/api/public/slug-map`. UI language remains independently controlled by `rayomand_locale`; do not infer translated content merely from the interface cookie.
 
 ### 3.2 Reserved administration paths
 
@@ -190,15 +201,51 @@ Keep these accessible to authorized staff and do not create public page slugs th
 - `/studio/commerce/orders`, `/studio/commerce/orders/{id}`
 - `/studio/commerce/coupons`, `/studio/commerce/customers`, `/studio/commerce/reviews`
 - `/studio/commerce/reports`, `/studio/commerce/settings`
+- `/studio/commerce/referrals`, `/studio/commerce/shipping`, `/studio/commerce/tax`
+- `/studio/commerce/sms/settings`
+- `/studio/support`, `/studio/contact`, `/studio/notifications`
+- `/studio/languages`, `/studio/languages/strings`, `/studio/languages/services`
+- `/studio/languages/transfer`, `/studio/languages/slugs`, `/studio/languages/wizard`
 - `/studio/downloads`, `/studio/downloads/settings`, `/studio/downloads/subscribers`, `/studio/downloads/emails`
 
 Management API authorization, not a hidden link or route name, is the security boundary. `/studio/extensions` and `/studio/updates` are not proof of arbitrary plugin installation or automatic update infrastructure.
 
-### 3.3 Removed URL conventions
+### 3.3 Legacy route denial contract
 
-Do not generate `/rm-login`, `/rm-admin`, `/api/wp/v2`, `/api/wc/v3`, `/api/wc/store`, `/api/downloads`, `/shop`, `/product`, `/cart`, `/checkout`, `/my-account`, `/order-received`, `/download-link`, `/download-ready`, `/category`, `/tag`, `/author`, `/feed` or bare authored `/{slug}` links. These were replaced, not retained as compatibility aliases.
+The following legacy paths are **negative-route guards**: do not generate links
+to them, do not add compatibility handlers, and keep the tested paths returning
+**404**:
 
-Some internal source names, cookie names, theme slugs and export metadata still use older names. They are not public routing contracts and must not be casually renamed by a theme implementation.
+```text
+/rm-login
+/rm-admin
+/rm-admin/woo/products
+/api/wp/v2/posts
+/api/wc/v3/products
+/api/wc/store/products
+/shop
+/product/test
+/cart
+/checkout
+/my-account
+/order-received/1
+/download-link
+/download-ready
+/category/test
+/tag/test
+/author/test
+/feed
+/{published-post-slug}        (bare authored slug, not /read/{slug})
+```
+
+The bare `/api/downloads` route is also a legacy guard. This does **not** remove
+the real protected download API under `/api/downloads/download`, `/token`,
+`/file`, `/subscribe`, `/settings`, `/stats`, `/subscribers` and `/emails`.
+
+Internal source names, the stored `force_lang` setting, `wc_cart` migration
+cookie and old theme slugs have narrowly scoped compatibility behavior described
+below. They are not public routing contracts and must not be expanded into
+legacy aliases.
 
 ## 4. HTTP, authentication and localization contracts
 
@@ -219,7 +266,7 @@ Some internal source names, cookie names, theme slugs and export metadata still 
 
 - Download workflow errors can add flags and omit `code`. Do not require every failure payload to have all three common fields.
 - Test `response.ok` before interpreting success data. Status 401 means authentication is needed; 403 means access/eligibility is denied; 404 means not found; file grant failures use 410; SMTP download-link failure uses 503.
-- There are no declared Rayomand Core pagination headers, `title.rendered`, `content.rendered`, `price_html`, OAuth, JWT bearer tokens or Commerce consumer keys.
+- There are no declared native pagination headers, `title.rendered`, `content.rendered`, `price_html`, generic OAuth browser flow, cookie-session JWT bearer tokens or public commerce consumer keys.
 - Pagination response names differ across subsystems. Do not use one unchecked generic pagination type.
 - IDs and prices are JSON numbers. Many flag fields are integer `0`/`1`; normalize with `Boolean(value)` rather than `value === true`.
 - Dates are generally ISO-formatted strings; nullable timestamps must remain nullable.
@@ -230,12 +277,21 @@ Some internal source names, cookie names, theme slugs and export metadata still 
 | Cookie | Meaning | Current lifetime/attributes |
 | --- | --- | --- |
 | `rm_session` | CMS session token referencing `sessions.token` | 14 days, HttpOnly, SameSite=Lax, Path=/, Secure when `NODE_ENV=production` |
-| `wc_cart` | Opaque browser cart key | 30 days, HttpOnly, SameSite=Lax, Path=/; current implementation does not set Secure |
+| `ry_cart` | Opaque browser cart key | 30 days, HttpOnly, SameSite=Lax, Path=/; current implementation does not set Secure |
+| `wc_cart` | Previous cart cookie, read only during the one-release migration | Not newly issued by current cart code; if `ry_cart` is absent, its value is copied to `ry_cart` |
 | `rayomand_locale` | Interface language `en` or `fa` | One year, readable by language UI, SameSite=Lax, Path=/, Secure on HTTPS |
+| `rm_content_lang` | Resolved content-language prefix | One year, SameSite=Lax, Path=/; middleware sets it when a locale prefix is present |
+| `access_client` | HMAC-signed opaque access/firewall device identifier; legacy unsigned values rotate once | 400 days, HttpOnly, SameSite=Lax, Path=/, Secure in production |
 
-Never manufacture or store a user ID in place of either session or cart cookie. The browser should use `credentials: "same-origin"` for same-origin requests. Cookie handling is automatic in browser fetch; a server-side fetch needs explicit, scoped forwarding when authentication is desired.
+Never manufacture or store a user ID in place of a session or cart cookie. The browser should use `credentials: "same-origin"` for same-origin requests. Cookie handling is automatic in browser fetch; a server-side fetch needs explicit, scoped forwarding when authentication is desired.
+
+For one release only, when `ry_cart` is absent the server reads `wc_cart`, writes
+that same opaque value to `ry_cart`, and proceeds. If neither exists it generates
+a random key. A frontend must not read, forge or replace cart keys itself.
 
 Login does not currently promise merging an anonymous cart with a user-specific saved cart. Cart identity remains the opaque cookie key.
+
+Forwarding headers are ignored unless the operator configures `RAYOMAND_TRUSTED_PROXIES` with explicit proxy IPs or CIDRs. A frontend must never read, forge, or replace `access_client`; OTP issuance and verification are bound to its signed device identity and scope.
 
 ### 4.3 Authentication endpoints
 
@@ -244,13 +300,25 @@ Login does not currently promise merging an anonymous cart with a user-specific 
 | `POST /api/auth/login` | `{username, password}` | `{user: User}` | Username/email input supported by authentication; sets session cookie; incorrect credentials 401 |
 | `GET /api/auth/me` | No body | `{user: User \| null}` | Anonymous response is 200 with `user: null` |
 | `POST /api/auth/logout` | No required body | `{loggedOut: true}` | Removes current session and clears its cookie |
-| `POST /api/auth/register` | `{username, email, password}` | `{id, username}`, 201 | Requires `users_can_register`; password at least 12 characters; only subscriber/customer role, never trust a submitted role |
-| `GET /api/auth/setup` | No body | `{required: boolean}` | Whether zero users exist |
+| `POST /api/auth/register` | `{username, email, password, ref?}` | `{id, username}`, 201 | Requires `users_can_register`; password at least 12 characters; only subscriber/customer role, never trust a submitted role; optional referral code |
+| `POST /api/auth/telegram` | `{initData}` | `{user, telegram}`, 200 | Validates Telegram init data, signs in a linked identity or creates a Telegram-native account when registration is enabled, and sets `rm_session` |
+| `GET /api/auth/setup` | No body | `{required: boolean, build: string, guard: number}` | Whether zero users exist, plus deployment diagnostics |
 | `POST /api/auth/setup` | `{setup_token, username, email, password, site_title?}` | `{id, username}`, 201 | Bootstrap only; requires the private server `SETUP_TOKEN`; first administrator creation protected by transaction/advisory lock |
 
 First-owner setup is not a feature to embed in a public theme's configuration. Do not distribute the setup token. Once users exist, setup cannot create another owner.
 
-There is no documented password-reset, OAuth or social-login endpoint. Do not design a working-looking form that sends requests to nonexistent routes.
+Registration accepts an optional `ref` code. The existing sign-in page reads
+`?ref={code}` and submits it as JSON `ref` during registration. Attribution runs
+inside the account-creation transaction; unknown, self and duplicate codes are
+ignored without failing registration. A referral URL is
+`/auth/sign-in?ref={code}`, prefixed by `NEXT_PUBLIC_SITE_URL` only when that
+operator setting is nonempty. Do not invent an origin when it is empty.
+
+Core auth has no separate password-reset route, but Rayomand Login implements
+`POST /api/access/auth/forgot/verify` and
+`POST /api/access/auth/forgot/change`. Do not build a reset form against guessed
+core endpoints. Telegram sign-in and linking are real native flows; no generic
+OAuth/social-login contract is implied.
 
 ### 4.4 Role and access model
 
@@ -277,6 +345,52 @@ Rank order: administrator 5, editor 4, author 3, contributor 2, subscriber/custo
 - Do not change SKU, URLs, email addresses or numeric database IDs to Persian digits in transport. Display formatting may be localized while the underlying value stays unchanged.
 - Use CSS logical spacing/inset properties, keyboard-friendly dialogs and LTR treatment for emails/URLs/codes within RTL layouts.
 
+### 4.6 Multilingual content and URL contracts
+
+Content language is separate from interface language. `getContentLanguage()`
+reads `x-rm-content-language` (or the default language outside a prefixed
+request), and public archive/detail reads pass that slug to the data layer.
+`/fa/read/{slug}` is therefore a real route after middleware rewriting; it is
+not a different database or a UI-cookie alias. Article and static front-page
+content declare their own `lang` and `dir` so content direction remains correct
+without changing the interface locale of the root document.
+
+Preserve the exact stored setting name **`force_lang`**. Related settings are
+`default_language`, `hide_default`, `browser_detect`, `media_support` and
+`sync_post_meta`. In the current single-application model, `0` represents
+content-language selection and `1` directory URLs; stored values `2` and `3`
+remain accepted for compatibility but do not provide subdomain or separate-domain
+routing. Generated links use `hide_default`: the default language is unprefixed
+when enabled, while other active languages use prefixes. Do not rename
+`force_lang` in stored data or frontend configuration.
+
+- Middleware recognizes configured-language-shaped leading segments, rewrites
+  the canonical path, sets `rm_content_lang`, and passes
+  `x-rm-content-language` plus `x-rm-path` to the application.
+- `/api/public/slug-map` returns translated structural route segments so the
+  middleware can reverse them to canonical route words. It is public, cached for
+  60 seconds, and contains no secrets.
+- Posts, terms and media carry `lang` and `translation_id`. Translation siblings
+  share `translation_id`; a standalone row is its own group.
+- `getPostBySlug(slug, type, lang?)` and `listPosts({lang})` support language
+  filtering. Public content list APIs accept `lang`; Studio can list across
+  languages when it is deliberately unfiltered.
+- Current integrated detail reads fall back to an existing untranslated slug
+  rather than returning 404. Switcher/hreflang URLs are built only from actual
+  translation siblings. Do not fabricate a translated canonical.
+- UI strings have per-language overrides and ordered fallback chains. Fall back
+  to source text only after those configured strings are exhausted.
+- Translation actions are `create`, `duplicate`, `sync` and `bulk`. Export
+  formats are `xliff12`, `xliff21` and `po`; import accepts the corresponding
+  export workflow. Machine translation requires a configured service and is not
+  an automatic replacement for author review.
+
+The public headless `/api/public/posts` and `/api/public/post/{slug}` routes
+currently return published records without applying the content-language header
+or accepting a language query. A separate frontend that needs locale-filtered
+headless content must use a reviewed adapter/backend change or the integrated
+server functions; do not claim those public routes already implement it.
+
 ## 5. Entity names, identifiers and TypeScript contracts
 
 ### 5.1 Identifier namespace table
@@ -300,10 +414,10 @@ Rank order: administrator 5, editor 4, author 3, contributor 2, subscriber/custo
 | `Order.id` | Numeric database order ID | Human-facing `Order.number` |
 | `Order.number` | Display string from sequence starting at 1001 | URL ID; use returned `id` in receipt links |
 | `Order.access_token` | Secret bearer order-access key | Session token, email or order number |
-| `CartView.key` | Opaque cart key associated with `wc_cart` | User ID or authorization for an order |
+| `CartView.key` | Opaque cart key associated with `ry_cart` | User ID or authorization for an order |
 | Download `token` | Secret bearer token, currently 48 hex characters | Order key, user session or file ID |
-| `customer_id` / store `user_id` = `0` | Guest sentinel where used | A real user row |
-| Comment `user_id = null` | Guest comment | Store guest sentinel necessarily being null |
+| `customer_id` / store `user_id` = `0` | Guest placeholder where used | A real user row |
+| Comment `user_id = null` | Guest comment | Store guest placeholder necessarily being null |
 
 Use typed keys such as `post:${id}` and `product:${id}` in client caches. For a cart line, use the pair `${product_id}:${variation_id}`. Do not key every entity globally by a number alone.
 
@@ -319,7 +433,7 @@ type PostType = "post" | "page";
 interface User {
   id: number;
   username: string;
-  email: string;
+  email: string | null;
   display_name: string;
   role: Role;
   bio: string;
@@ -338,6 +452,8 @@ interface TaxonomyTerm {
   description: string;
   parent_id: number;
   count?: number;
+  lang: string;
+  translation_id: number;
 }
 interface Media {
   id: number;
@@ -352,6 +468,8 @@ interface Media {
   title: string;
   uploaded_by: number | null;
   created_at: string;
+  lang: string;
+  translation_id: number;
   url?: string;
 }
 interface Post {
@@ -372,6 +490,8 @@ interface Post {
   created_at: string;
   updated_at: string;
   published_at: string | null;
+  lang: string;
+  translation_id: number;
   author?: User;
   categories?: TaxonomyTerm[];
   tags?: TaxonomyTerm[];
@@ -440,6 +560,11 @@ interface Product {
   featured: number;
   catalog_visibility: string;
   weight: string;
+  length: string;
+  width: string;
+  height: string;
+  shipping_class: string;
+  tax_class: string;
   images: ProductImage[];
   attributes: Array<Record<string, unknown>>;
   default_attributes: Array<Record<string, unknown>>;
@@ -536,6 +661,14 @@ interface CartLine {
   line_subtotal: number;
   line_total: number;
 }
+interface ShippingRate {
+  method_id: number;
+  zone_id: number;
+  zone_name: string;
+  method_type: "flat_rate" | "free_shipping" | "local_pickup";
+  label: string;
+  cost: number;
+}
 interface CartTotals {
   subtotal: number;
   discount_total: number;
@@ -545,6 +678,12 @@ interface CartTotals {
   coupon_code: string | null;
   free_shipping: boolean;
   needs_shipping: boolean;
+  shipping_method_id: number;
+  shipping_label: string;
+  shipping_zone: string;
+  shipping_tax: number;
+  tax_lines: Array<{name: string; rate: number; amount: number}>;
+  available_shipping: ShippingRate[];
 }
 interface CartView {
   key: string;
@@ -593,6 +732,11 @@ interface Order {
   currency: string;
   discount_total: number;
   shipping_total: number;
+  shipping_method: string;
+  shipping_method_title: string;
+  shipping_tax: number;
+  tax_lines: Array<Record<string, unknown>>;
+  sms_opt_in: number;
   cart_tax: number;
   total: number;
   total_tax: number;
@@ -605,7 +749,7 @@ interface Order {
   items: OrderItem[];
   notes: OrderNote[];
   refunds: OrderRefund[];
-  customer: {id: number; username: string; email: string; display_name: string} | null;
+  customer: {id: number; username: string; email: string | null; display_name: string} | null;
 }
 ```
 
@@ -621,10 +765,10 @@ GET /api/content/pages?status=publish&page=1&per_page=10
 GET /api/content/posts?status=publish&category={term_id}&page=1
 GET /api/content/posts?status=publish&tag={term_id}
 GET /api/content/posts?status=publish&author={user_id}
-GET /api/content/posts?status=publish&search={text}
+GET /api/content/posts?status=publish&search={text}&lang={language-slug}
 ```
 
-Accepted query names are `status`, `page`, `per_page`, `search`, `category`, `tag`, `author`. Categories, tags and authors are numeric IDs here, not slugs. The collection path chooses the type; `?type=page` is not the publishing type-selection contract.
+Accepted query names are `status`, `page`, `per_page`, `search`, `category`, `tag`, `author`, `lang`. Categories, tags and authors are numeric IDs here, not slugs. `lang` is a configured language slug; omitting it is deliberately cross-language and is appropriate for some Studio lists, not public locale archives. The collection path chooses the type; `?type=page` is not the publishing type-selection contract.
 
 Anonymous/subscriber/customer list requests are forced to `publish`. Contributor+ list requests default to `any` unless `status` is explicitly supplied. Therefore the public frontend always supplies `status=publish` and verifies that rendered records are published.
 
@@ -635,11 +779,11 @@ Ordering is sticky first, then `published_at` descending, then numeric ID descen
 - `GET /api/content/posts/{id}` and `/pages/{id}` accept numeric post-table IDs.
 - These routes share the underlying detail handler; do not assume the route alone validates `Post.type`.
 - **There is no implemented `GET /api/content/posts?slug=...` lookup contract.** An ignored query must not be interpreted as a successful slug lookup.
-- Integrated Next.js themes should use `getPostBySlug(slug, "post")`, then `getPostBySlug(slug, "page")`, and enforce publication before rendering or returning metadata.
+- Integrated Next.js themes should resolve the current content language, use `getPostBySlug(slug, "post", lang)`, then `getPostBySlug(slug, "page", lang)`, and enforce publication before rendering or returning metadata. Current integrated detail behavior can fall back to the same slug in another language.
 - Separate headless frontends need a public slug resolver adapter, described in section 16. A paginated list scan is only a bounded workaround, not an efficient complete resolver.
 - Numeric IDs are write/reference identities; slugs are navigation identities.
-- Existing slug generation is not a universal uniqueness guarantee. Post and page slugs can collide; products have an independent slug namespace. Current `/read` precedence is post first.
-- A newly authored title/slug may change the canonical URL. Do not assume automatic redirects from an old slug.
+- Existing slug generation is not a universal uniqueness guarantee across types, products or older data. Current language-aware creation checks slugs within a language, while `/read` precedence is post first.
+- Explicit slug changes are recorded in `post_slug_history`; the integrated `/read/{slug}` page issues a same-origin 301 to the current URL. Editing a title alone does not move the permalink.
 
 ### 6.3 Homepage and publishing settings
 
@@ -651,10 +795,14 @@ posts_per_page, default_comment_status, comment_moderation,
 date_format, time_format, timezone,
 show_on_front, page_on_front, page_for_posts,
 blog_public, users_can_register, default_role, site_icon,
-default_category, default_post_format, privacy_page_id
+default_category, default_post_format, privacy_page_id,
+default_language, force_lang, hide_default, browser_detect, media_support,
+sync_post_meta, site_url, default_og_image, twitter_site, organization_name,
+organization_logo, social_profiles, search_verification_google,
+search_verification_bing, seo_title_separator
 ```
 
-Defaults include `site_title="Rayomand CMS"`, `posts_per_page=10`, `show_on_front="posts"`, `theme="twentytwentyfive"`, timezone `UTC`, and permalink structure `/read/{slug}`. Stored option values are strings; `getSettings` converts relevant flags/numbers. Page IDs in options can be empty strings: convert and validate before use.
+Defaults include `site_title="Rayomand CMS"`, `posts_per_page=10`, `show_on_front="posts"`, `theme="meadow"`, timezone `UTC`, and permalink structure `/read/{slug}`. Stored option values are strings; `getSettings` converts relevant flags/numbers. Page IDs in options can be empty strings: convert and validate before use.
 
 - `show_on_front="posts"`: show the published article archive.
 - `show_on_front="page"` with `page_on_front`: fetch that numeric post-table ID, verify that it is the intended published page, then render blocks.
@@ -698,7 +846,7 @@ Current SQL search uses `LIKE`; do not promise case-insensitive full-text search
 - Follow the stored `url` after validating its protocol and destination policy. `object_id` is a reference, not necessarily the visitor URL.
 - Render root items with `parent_id=0`; nested menus use menu item IDs and must handle orphan references without crashing.
 - Current saving deletes/reinserts menu items, changing item IDs. Do not persist those IDs as permanent frontend navigation identities or assume nested parent references survive every save correctly.
-- Footer menus or other locations can be conventions selected by a new theme, but are not automatically registered slots in a Rayomand Core theme engine.
+- Footer menus or other locations can be conventions selected by a new theme, but are not automatically registered slots in the built-in theme system.
 - Missing menus should produce a simple valid header or an empty navigation state, not fake database entries.
 
 ### 6.7 Media
@@ -721,7 +869,7 @@ Public list:
 GET /api/content/comments?post={post_id}&page=1&per_page=20
 ```
 
-Response is `{items: Comment[], total: number}`. Anonymous users get approved comments; editor+ can obtain other statuses. Public templates should explicitly filter `approved` before rendering and avoid forwarding editor moderation responses as public data.
+Response is `{items: Comment[], total: number}`. Anonymous and non-editor users get approved comments only for published posts their bundle view policy allows; editor+ can obtain other statuses for management. Public comment responses return an empty `author_email` so guest addresses are not exposed. COUNT and pagination use the same SQL visibility predicate.
 
 Public create request:
 
@@ -736,9 +884,9 @@ Public create request:
 }
 ```
 
-`post_id` and `parent_id` are also accepted. Session user identity overrides guest author fields. Guest name/email and nonempty content are required. The post must exist and have comments open. Success is `{id, status}`, 201. If moderation is enabled, ordinary submissions become pending; show a moderation acknowledgement, not an immediately approved comment.
+`post_id` and `parent_id` are also accepted. Session user identity overrides guest author fields. Guest name/email and nonempty content are required. The post must be published, visible under its bundle view policy, and have comments open. A reply parent must belong to the same post and be approved for non-editors. Success is `{id, status}`, 201. If moderation is enabled, ordinary submissions become pending; show a moderation acknowledgement, not an immediately approved comment.
 
-**Current gaps:** individual comment GET is public without status filtering; comment creation does not independently enforce a published parent post. These require backend hardening for a safe public release. Hiding pending comments in the UI does not fix exposure through an API.
+Individual `GET /api/content/comments/{id}` is also limited to approved comments on visible published posts for non-editors and redacts `author_email`; editor+ retains the management response.
 
 ## 7. Block content rendering
 
@@ -756,7 +904,7 @@ Public create request:
 
 This is an illustrative schema example, not existing seeded content or an actual file guaranteed to exist.
 
-Preserve block order and string IDs. Do not parse Gutenberg HTML comments, treat block IDs as SQL IDs or expect `core/paragraph` names. Current block types are the simple strings below.
+Preserve block order and string IDs. The stored format is a native JSON block array, not serialized HTML comments. Treat block IDs as editor identities rather than SQL IDs; current block types are the simple strings below.
 
 ### 7.2 Supported block matrix
 
@@ -939,13 +1087,13 @@ Server behavior includes publication, variation-parent, type, quantity and stock
 ### 9.2 Shipping, tax and coupons
 
 - `needs_shipping` is true when at least one line is neither virtual nor downloadable.
-- Enabled pickup uses `shipping_method="pickup"` and zero shipping cost.
-- Other ordinary shipping uses configured flat cost unless a free-shipping coupon/threshold applies. Do not invent shipping method IDs such as `flat_rate:1`.
+- With a destination, the server resolves shipping zones by country, state/province, city or postcode. Enabled `flat_rate`, `free_shipping` and `local_pickup` methods are returned in `totals.available_shipping`; submit the selected numeric `shipping_method_id`.
+- When no zone method is available, existing flat-cost, pickup, free-shipping-coupon and minimum-order settings remain as fallback behavior. Do not invent IDs such as `flat_rate:1`.
+- Tax calculation supports product tax classes and destination rates, priorities, compound rates, tax-inclusive pricing and shipping tax. The returned `tax_lines` and `shipping_tax` explain the server calculation.
+- `GET /api/storefront/shipping-rates?country=...&state=...&city=...&postcode=...&shipping_method_id=...` reprices the current cookie cart and returns `{totals, cart}`. Basket GET also accepts legacy `shipping_method=pickup`; do not present that string as a universal zone-method contract.
 - Server cart/checkout totals are authoritative: subtotal, discount, shipping, tax and payable total.
-- Coupon types include `percent`, `fixed_cart`, `fixed_product` with server eligibility/limits/expiry.
-- A single cart coupon is currently stored under an option key tied to the cart; no general multi-coupon stack is promised.
+- Coupon types include `percent`, `fixed_cart` and `fixed_product` with server eligibility/limits/expiry. A single cart coupon is currently stored under an option key tied to the cart; no general multi-coupon stack is promised.
 - Hide unavailable coupon/purchase controls using public settings, but let the server enforce the actual operation.
-- There is no established address-dependent carrier quotation, tax jurisdiction engine or stock reservation service.
 
 ### 9.3 Checkout request
 
@@ -962,44 +1110,63 @@ Server behavior includes publication, variation-parent, type, quantity and stock
     address_2?: string;
     state?: string;
     postcode?: string;
-    phone?: string;
+    phone: string;
   };
   shipping?: Address;
   ship_to_different?: boolean;
-  payment_method?: "cod" | "bacs" | "cheque";
+  payment_method?: "cod" | "bacs" | "cheque" | "zarinpal" | "mock";
   customer_note?: string;
   shipping_method?: string;
+  shipping_method_id?: number;
+  sms_opt_in?: boolean;
 }
 ```
 
-Send to `POST /api/storefront/checkout`. Current billing validation requires first name, last name, email, address line 1, city and country, including for a digital basket. Do not assume the backend accepts an email-only digital checkout.
+Send to `POST /api/storefront/checkout`. Current validation requires billing first name, last name, email, address line 1, city, country and a valid Iranian mobile number, including for a digital basket. The server stores the normalized `+98…` form. Do not assume the backend accepts an email-only digital checkout.
 
 The server obtains customer ID from the session and items/totals from the current cart. Do **not** send or trust `customer_id`, `items`, `price`, `total`, `status`, `paid_at` or `transaction_id` as frontend-controlled order authorization.
 
 Behavior:
 
 1. Reject purchases when `disable_ecommerce` is enabled.
-2. Reject unauthenticated checkout when guest checkout is disabled.
-3. Validate billing and nonempty cart.
-4. Lock/recheck cart, products, stock, prices and coupon eligibility; create a real order transactionally.
-5. Attempt a real confirmation email.
-6. Return `{order: Order, email_warning?: string}`, status 201.
+2. Apply the configured guest-checkout/registration mode. `yes_redirect` requires sign-in; `yes_automatic` can create a customer from billing details and rejects duplicate mobile/email identities. The legacy `enable_guest_checkout` rule still applies.
+3. Validate billing, mobile and nonempty cart.
+4. Lock/recheck cart, products, stock, prices, shipping/tax and coupon eligibility; create a real order transactionally.
+5. Dispatch configured order SMS and attempt a real confirmation email.
+6. Return `{order: Order, email_warning?: string, registered: boolean}`, status 201.
 
 If `email_warning` is present, the order **has been created**. Explain that mail failed; do not retry checkout to compensate for a mail failure.
 
 ### 9.4 Payment reality
 
-Only configured manual methods are returned by `settings.payments`:
+Configured methods are returned by `settings.payments`:
 
 - `cod`: cash on delivery.
 - `bacs`: direct bank transfer, requires instructions.
 - `cheque`: check payments, requires instructions.
+- `zarinpal`: enabled only with `payment_zarinpal_enabled` and a merchant ID.
+- `mock`: explicitly enabled, non-production testing only; never a real charge or fallback.
 
-All payment methods default to disabled. No enabled method is a legitimate empty/configuration state.
+All methods default to disabled. Positive-value orders are created `on-hold`, including online-payment orders, until the payment callback is verified. Zero-total orders complete through the internal free-payment path. Creating an order or reaching a receipt is not proof of payment.
 
-Positive-value manual-payment orders remain `on-hold` and unpaid until store confirmation. Zero-total orders can complete using the internal free-payment path. Do not call a receipt screen “Payment successful” merely because an order was created. There is no live online card gateway, transaction verification callback or automatic transfer-of-funds refund.
+For `zarinpal` or `mock`, start payment after checkout:
 
-Paid status transitions (`processing`/`completed`) update stock/sales using backend rules. A template never directly sets these states or adjusts stock. Manual refunds record accounting information; funds must be transferred through the actual payment channel.
+```text
+POST /api/storefront/payments/start
+{order_id: number, access_token?: string}
+→ {redirectUrl, attemptId, provider}
+GET  /api/storefront/payments/callback?Authority=...&Status=OK
+```
+
+The start route authorizes the signed-in owner or an exact order access token. An anonymous guest order requires its returned `access_token`; omitting it, sending a wrong token, or using another customer's session returns 403 without creating a payment attempt. The provider is derived from `order.payment_method`; a submitted provider value cannot override it. It records a rate-limited `payment_attempts` row and returns the provider redirect. The mock redirect is `/payments/mock?authority=...`; its later callback is accepted only while mock is enabled and `NODE_ENV` is not production.
+
+When `payment_zarinpal_callback_base` is empty, payment start uses the configured site origin when available, then the proxy-aware request origin (`X-Forwarded-Host` / `X-Forwarded-Proto`, otherwise `Host`). It never uses an internal container URL in preference to an available public host. Configure an explicit callback base when the deployment cannot expose a trustworthy public origin.
+
+Zarinpal normally uses **IRR**. The order currency and gateway amount must match exactly: use the store/order currency, send no client-selected conversion or total, and let the server send `Math.round(order.total)` because the provider accepts no currency field. Reject mixed-currency or fractional-rial configurations rather than silently converting. The callback verifies the authority server-side and rejects an attempt/order amount mismatch greater than `0.001`; only verified success sets `transaction_id`, `paid_at`, attempt `paid` and order `processing`. Payment-confirmation email, SMS and registered-customer notification deliveries are queued in that transaction and claimed after commit, so replay is idempotent and a delivery failure does not undo payment. Callback outcomes redirect to `/purchase/receipt/{id}?key=...&payment=ok|failed|cancelled`.
+
+Studio payment settings are `payment_zarinpal_enabled`, `payment_zarinpal_merchant_id`, `payment_zarinpal_sandbox` and `payment_zarinpal_callback_base`. Sandbox defaults enabled; callback base defaults empty, in which case payment start uses the configured site origin when available, then the proxy-aware public request origin. Configure an explicit public callback base when the deployment cannot expose a trustworthy origin. `POST /api/commerce/payments/test` is an editor+ Zarinpal connection test, not customer checkout.
+
+Paid status transitions (`processing`/`completed`) update stock/sales using backend rules. A template never directly sets these states or adjusts stock. Refunds are manual administrator accounting; they do not automatically transfer funds through a gateway.
 
 ### 9.5 Checkout UX safety
 
@@ -1008,10 +1175,11 @@ Paid status transitions (`processing`/`completed`) update stock/sales using back
 - Refresh basket when price/stock/coupon state has changed.
 - Do not automatically retry POST checkout after an uncertain network outcome; no general idempotency-key API is implemented.
 - Authorized customers can check account orders; a guest network failure may require explicit support/recovery rather than guessing an order key.
-- Navigate using `order.id` and the returned `order.access_token` for guest access. Existing receipt UI also supports an `email_not_sent=1` presentation query when mail failed; that query is not authorization.
+- Navigate using `order.id` and the returned `order.access_token` for guest access. Existing receipt UI also supports `email_not_sent=1` when mail failed and `payment=ok|failed|cancelled` after a gateway callback; these presentation queries are not authorization or proof by themselves.
+- For online methods, navigate to the returned same-origin `redirectUrl`; do not mark the order paid in client state before the verified callback.
 - Exclude access keys from analytics, referrers and shared screenshots; set a restrictive Referrer-Policy on sensitive pages.
 
-## 10. Receipts, account and reviews
+## 10. Receipts, customer account and care
 
 ### 10.1 Authorized order retrieval
 
@@ -1030,7 +1198,7 @@ Detail allows:
 
 An email address is not authorization. Unknown ID returns 404; unauthorized access returns 403. Use database `order.id` in routes; numeric strings are interpreted as database IDs, not display order numbers.
 
-Current hydrated orders include notes, including internal notes. A public receipt should display only appropriate customer-facing fields, and the backend must filter internal notes from customer responses for actual privacy. Hiding them in HTML does not remove them from the JSON response.
+Hydrated customer order responses exclude internal staff notes; administrators can still read them through the management API. Filtering happens in the backend response, not only in the receipt UI.
 
 ### 10.2 Customer account
 
@@ -1038,7 +1206,7 @@ Current hydrated orders include notes, including internal notes. A public receip
 
 ```ts
 {
-  user: {id: number; username: string; email: string; display_name: string};
+  user: {id: number; username: string; email: string | null; display_name: string};
   profile: {billing: Address; shipping: Address};
   orders: Order[];
   freeDownloads: Array<{product: Product; state: OfferState}>;
@@ -1048,6 +1216,8 @@ Current hydrated orders include notes, including internal notes. A public receip
   historyMessage: string;
 }
 ```
+
+`User.email` can be `null` for Telegram-native identities. Account and author rendering must handle that state; do not invent an email address.
 
 Download history returns up to 200 `downloads` rows with `product_name` and `product_slug` added. In this endpoint, `files` remains the database's serialized JSON string, unlike the parsed arrays returned in the administrator download log. Parse it explicitly if displaying filenames. Create a fresh token through the download workflow rather than treating history as a reusable file URL.
 
@@ -1082,6 +1252,43 @@ Create via `POST /api/storefront/reviews`:
 - Do not let the frontend set `verified`, review status or user ID.
 - Display author name, rating, content, date and verified badge where applicable; never display reviewer email.
 - Current POST checks product existence, not full publication eligibility. Backend publication validation is a release-hardening requirement.
+
+### 10.4 Customer support tickets
+
+| Operation | Request | Result |
+| --- | --- | --- |
+| `GET /api/storefront/tickets` | `status`, `page`, `per_page` | `{items: TicketSummary[], total, pages}` for the signed-in customer |
+| `POST /api/storefront/tickets` | `{subject, body, order_id?, priority?}` | `TicketDetail`, 201; priority `low`, `normal` or `high` |
+| `GET /api/storefront/tickets/{id}` | Numeric ticket ID | Owner's `TicketDetail`; staff may read through the management API |
+| `POST /api/storefront/tickets/{id}/reply` | `{body}` | Updated `TicketDetail`; closed tickets reject replies |
+| `POST /api/storefront/tickets/{id}/close` | No body | Closed `TicketDetail` |
+
+Statuses are `open`, `pending`, `resolved` and `closed`. A staff reply can move `open` to `pending`; a customer reply reopens `pending` or `resolved`. Staff administration uses editor+ `GET /api/commerce/tickets`, `GET/PATCH /api/commerce/tickets/{id}` for `{status,priority,assigned_to}`, and `POST /api/commerce/tickets/{id}/reply` with `{body,attachment_ids?,close?}`.
+
+The implemented customer UI is the Tickets tab in `/account`. Ticket notifications link to `/account?ticket={id}`; the account page selects the Tickets tab and opens that ticket directly after authentication.
+
+### 10.5 Notifications, available coupons and referrals
+
+- `GET /api/storefront/notifications?since={id}&limit={n}` returns `{notifications, unread}` for the signed-in user, including broadcasts. `POST` with `{ids: number[]}` marks selected items read; an empty/missing list marks the currently listed feed read.
+- Notification records contain `id`, nullable `user_id`, `kind`, `level`, `title`, `body`, `url`, `read_at` and `created_at`. Treat `url` as an application link to validate, not as an arbitrary external redirect.
+- `GET /api/storefront/coupons` returns `{coupons}` for signed-in users. Advertised coupon objects contain `code`, `description`, `discount_type`, `amount`, `minimum_amount`, `expiry_date` and `valid`; actual eligibility is still enforced when applying the coupon to a cart.
+- `GET /api/storefront/referral` returns `{code,url,attributed_signups}` and allocates the user's stable code on first read. The URL is `/auth/sign-in?ref={code}` relative when `NEXT_PUBLIC_SITE_URL` is empty. Registration forwards the code as JSON `ref`; attribution is one-time and best-effort.
+- Editor+ management routes are `GET/POST/PATCH/DELETE /api/commerce/notifications`, `GET /api/commerce/referrals` and the existing coupon management routes. Broadcast notifications have `user_id=null`; targeted notifications require a real user ID.
+
+### 10.6 Telegram sign-in and account linking
+
+- `POST /api/auth/telegram` accepts `{initData}`. The server validates the signed Telegram payload, signs in an existing linked identity or creates a Telegram-native account when registration is enabled, and sets `rm_session`.
+- `GET /api/access/account/telegram/link` requires a session and returns `{linked}` or `{linked:null}`.
+- `POST /api/access/account/telegram/link` accepts `{initData}` and links/refreshes the current account. Provider identity conflicts and exact init-data replay hashes are rejected.
+- `DELETE /api/access/account/telegram` unlinks. It returns 409 when the account would have neither a password nor an email, preventing removal of its only sign-in method.
+- Telegram-native users can have `email=null` and `password_hash=null`. Do not require an invented email/password in account UI or send password-reset flows to a nonexistent address.
+- Telegram configuration is operator-managed. `super_admin_bot_url` defaults empty; no bot or deployment hostname is assumed, and sending is skipped until an endpoint and recipients are configured.
+
+### 10.7 Public contact form and Studio inbox
+
+`POST /api/public/contact` accepts `{name,email,subject,message,website?}`. `website` is a honeypot; a filled value returns success without storing. Validated submissions return `{sent:true,id}` with 202, are limited by IP, and are durable before best-effort administrator email. Do not interpret 202 as inbox delivery.
+
+Editor+ `GET /api/commerce/contact-messages` supports `status=any|handled|unhandled`, `page` and `per_page`, returning `{items,total,page,per_page,pages,unhandled}`. `PATCH {id,handled}` updates state; `DELETE ?id=...` removes a message. Contact records contain personal data and IP addresses and are Studio-only.
 
 ## 11. Digital downloads and newsletter
 
@@ -1234,21 +1441,22 @@ Download capture may subscribe an email according to administrator capture setti
 
 Subscriber lists, mail logs, download logs and full download settings are administrator-only. Never use them as public frontend data.
 
-## 12. Complete implemented API route reference
+## 12. Implemented integration API route reference
 
-This section inventories all current API route paths. `{id}` means the dynamic numeric ID unless the row says otherwise. Access labels describe existing guards, not a general endorsement of every exposed field. Public does not mean safe to republish every response field; see section 16.
+This section inventories the public website, storefront, content, commerce, download, access and mobile integration surfaces in the reviewed source. Mail/webmail and the separate modeling administration APIs are outside this frontend guide. `{id}` means a dynamic numeric ID unless stated otherwise. Access labels describe existing guards, not permission to republish every response field; public does not mean safe to expose all data.
 
-### 12.1 Authentication (5 route paths)
+### 12.1 Authentication
 
 | Path | Methods | Access | Contract |
 | --- | --- | --- | --- |
 | `/api/auth/login` | POST | Public | `{username,password}` → `{user}`; sets session |
 | `/api/auth/logout` | POST | Current browser/session | No required body → `{loggedOut:true}` |
 | `/api/auth/me` | GET | Public/session-aware | `{user: User|null}` |
-| `/api/auth/register` | POST | Public when registration enabled | `{username,email,password}` → `{id,username}`, 201 |
-| `/api/auth/setup` | GET, POST | GET public; POST private setup token + zero users | GET `{required}`; POST bootstrap body → `{id,username}`, 201 |
+| `/api/auth/register` | POST | Public when registration enabled | `{username,email,password,ref?}` → `{id,username}`, 201; referral attribution is transactional |
+| `/api/auth/telegram` | POST | Public when Telegram sign-in is configured | `{initData}` → `{user,telegram}`; linked sign-in or enabled Telegram-native registration |
+| `/api/auth/setup` | GET, POST | GET public; POST private setup token + zero users | GET `{required,build,guard}`; POST bootstrap body → `{id,username}`, 201 |
 
-### 12.2 Publishing/content (22 route paths)
+### 12.2 Publishing/content, languages and themes
 
 | Path | Methods | Access | Query/body and success |
 | --- | --- | --- | --- |
@@ -1261,7 +1469,7 @@ This section inventories all current API route paths. `{id}` means the dynamic n
 | `/api/content/tags` | GET, POST | GET public; POST editor+ | Same term contract, taxonomy `tag` |
 | `/api/content/tags/{id}` | PATCH, DELETE | Editor+ | Same term mutation contract; no GET |
 | `/api/content/comments` | GET, POST | GET public/session-aware; POST public/session-aware | GET `post,status,page,per_page` → `{items,total}`; POST section 6 → `{id,status}`, 201 |
-| `/api/content/comments/{id}` | GET, PATCH, DELETE | GET currently public/unfiltered; writes editor+ | GET `Comment`; PATCH `{status}` → `Comment`; DELETE `{deleted:true,id}` |
+| `/api/content/comments/{id}` | GET, PATCH, DELETE | GET approved/session-aware on visible published posts; writes editor+ | GET `Comment` with public email redaction; PATCH `{status}` → `Comment`; DELETE `{deleted:true,id}` |
 | `/api/content/media` | GET, POST | GET public; POST author+ | GET `Media[]`; multipart `file` POST → `Media`, 201 |
 | `/api/content/media/{id}` | GET, PATCH, DELETE | GET public; PATCH author+; DELETE owner or editor+ with author-level guard | PATCH `{alt?,caption?,title?}` → `Media`; DELETE `{deleted:true,id}` |
 | `/api/content/menus` | GET, POST | GET public; POST editor+ | GET `Menu[]`; POST `{name,location?}` → `Menu`, 201 |
@@ -1269,11 +1477,30 @@ This section inventories all current API route paths. `{id}` means the dynamic n
 | `/api/content/users` | GET, POST | Administrator | GET `User[]`; POST `{username,email,password,display_name?,role?,bio?}` → `{id}`, 201 |
 | `/api/content/users/{id}` | GET, PATCH, DELETE | GET/PATCH owner or administrator; DELETE administrator except self | GET `User`; PATCH `{email?,display_name?,bio?,password?,role?}` → `User`, role admin-only; DELETE `{deleted:true,id}` |
 | `/api/content/settings` | GET, POST | Administrator | GET site settings; POST supported setting fields → updated settings; permalink pattern not writable |
-| `/api/content/themes` | GET, POST | GET public; POST administrator | GET `(ThemeDef & {active:boolean})[]`; POST `{activate:slug}` → `{activated:slug}` |
+| `/api/content/themes` | GET, POST | GET public; POST administrator | GET `{themes,active,engine}`; POST `{activate:slug}` selects a canonical/resolved theme |
 | `/api/content/search` | GET | Public | `search` or `s` → `{items:[{id,title,url,type}],total}`; bounded results |
 | `/api/content/health` | GET | Administrator | `{database:{engine,connected,name,version},storage,smtp,redis}`; not public bootstrap |
 | `/api/content/tools/export` | GET | Administrator | JSON download of content/options/menu data; not a complete database/storage backup |
 | `/api/content/tools/import` | POST | Administrator | Export-style JSON with `posts` array → `{importedPosts,importedTerms,importedComments}` |
+| `/api/content/themes/packs` | GET, POST, DELETE | GET public; writes administrator | GET pack summaries; POST declarative JSON `pack`; DELETE `?slug=...` |
+| `/api/content/themes/upload` | POST | Administrator | Multipart `file` ZIP plus optional `confirm_server_code=true`; 202 when T3 confirmation is pending |
+| `/api/content/themes/install` | POST | Administrator | JSON `{serial,confirm_server_code?}` through the configured vendor; hash-checked T1–T3 installation |
+| `/api/content/themes/vendor` | GET, POST | Administrator | GET vendor base/fingerprint/install history; POST `{vendor_base}` sets or clears it |
+| `/api/content/themes/licenses` | GET, POST, PUT, PATCH, DELETE | Administrator | Serial validation/activation, local license removal, and `{engine:"declarative"|"coded"|"headless"}` |
+| `/api/content/languages` | GET, POST | GET public; POST administrator | Active language list; create language |
+| `/api/content/languages/{id}` | PATCH, DELETE | Administrator | Update/remove a configured language; default-language safeguards apply |
+| `/api/content/languages/{id}/fallbacks` | GET, PATCH | Administrator | Ordered UI-string fallback slugs |
+| `/api/content/languages/wizard` | GET, POST | Administrator | Inspect/apply the language setup workflow |
+| `/api/content/translations` | GET, POST | GET public/session context; POST contributor+ | GET `post_id` siblings; POST `create|duplicate|sync|bulk` translation actions |
+| `/api/content/translations/export` | GET | Editor+ | `lang,source,format=xliff12|xliff21|po,strings,terms,ids` → translated file download |
+| `/api/content/translations/import` | POST | Editor+ | Multipart `file,lang?,apply=0|1`; preview by default, apply explicitly |
+| `/api/content/machine-translate` | POST | Contributor+ | Configured provider translation for authorized content |
+| `/api/content/language-strings` | GET, POST, PUT | GET public; writes administrator | Source/override strings and used-source inventory |
+| `/api/content/slug-translations` | GET, POST | Administrator | Translated structural URL segments |
+| `/api/content/translation-services` | GET, POST | Administrator | Configured machine-translation services; credentials stay server-side |
+| `/api/content/translation-services/{id}` | GET, PATCH, DELETE | Administrator | Service detail/usage, update or remove |
+| `/api/content/users/{id}/languages` | GET, PATCH | Administrator | Per-user authoring language capabilities |
+| `/api/content/media/{id}/translations` | GET, POST | GET current media translation data; POST author+ | Media translation linkage workflow |
 
 **Content-write body:** `title`, `slug`, `content: Block[]`, `excerpt`, `status`, `author_id`, `parent_id`, `featured_media_id`, `comment_status`, `sticky`, `format`, `menu_order`, `category_ids: number[]`, `tag_ids: number[]`. The server chooses `type` from the collection path. Contributor publication requests are coerced to pending if their role cannot publish. Editor+ can choose author ID; lower roles cannot assign arbitrary ownership.
 
@@ -1283,7 +1510,19 @@ DELETE post/page defaults to trash. `?action=restore` restores to draft. `?force
 
 **Export/import caveats:** export contains raw serialized `posts.content`, terms, relationships, comments, menus, menu items and options, with legacy generator/file-name metadata. Import consumes posts/terms/relationships/comments, remaps IDs and does not restore every exported field, options, menus, store orders or storage assets. Do not feed ordinary parsed API `Post[]` into import assuming it is the export format. This is not WXR/XML import or complete disaster recovery.
 
-### 12.3 Storefront (10 route paths)
+### 12.3 Public headless APIs
+
+| Path | Methods | Access | Contract |
+| --- | --- | --- | --- |
+| `/api/public/posts` | GET, OPTIONS | Public | `page,perPage,q,category,tag` → site/theme metadata plus `posts,total,totalPages`; published posts only; no language filter |
+| `/api/public/post/{slug}` | GET, OPTIONS | Public | Published post/page by slug → safe `post` with native `blocks`; `html` is currently null; no language filter |
+| `/api/public/categories` | GET, OPTIONS | Public | Site/theme metadata plus article `categories` and `tags` |
+| `/api/public/slug-map` | GET | Public | Language-keyed translated-to-canonical structural segments; 60-second public cache |
+| `/api/public/contact` | POST, OPTIONS | Public | Contact body with honeypot → `{sent,id}`, 202; durable Studio inbox record |
+
+These anonymous routes currently allow cross-origin reads but do not establish an authenticated cross-origin session contract. The posts/detail routes do not apply `x-rm-content-language` or accept a language query; use integrated language-aware reads or a reviewed adapter for localized headless output.
+
+### 12.4 Storefront
 
 | Path | Methods | Access | Query/body and success |
 | --- | --- | --- | --- |
@@ -1297,8 +1536,21 @@ DELETE post/page defaults to trash. `?action=restore` restores to draft. `?force
 | `/api/storefront/orders/{id}` | GET | Owner, valid `key`, or administrator | Numeric database order ID; `?key=...` → `Order` |
 | `/api/storefront/account` | GET, PUT | Signed-in user | GET account payload; PUT `{billing?,shipping?}` → profile |
 | `/api/storefront/reviews` | POST | Public/session-aware when reviews enabled | Review body → `Review`, 201; no GET |
+| `/api/storefront/shipping-rates` | GET | Browser cart-cookie scope | Destination and optional `shipping_method_id` → `{totals,cart}` with available rates |
+| `/api/storefront/geo` | GET | Public | All provinces, or `?state=...` → cities for that province |
+| `/api/storefront/newsletter/groups` | GET | Public/session-aware | `product_id` → SMS newsletter eligibility, groups and copy |
+| `/api/storefront/newsletter/subscribe` | POST | Public/session-aware | `{product_id,sms_mobile,sms_group?}` → SMS newsletter subscription state |
+| `/api/storefront/tickets` | GET, POST | Signed-in customer | List/create support tickets; section 10.4 |
+| `/api/storefront/tickets/{id}` | GET | Owner or staff | Ticket detail with ordered messages |
+| `/api/storefront/tickets/{id}/reply` | POST | Ticket owner | `{body}` → updated detail |
+| `/api/storefront/tickets/{id}/close` | POST | Ticket owner | Close ticket → updated detail |
+| `/api/storefront/coupons` | GET | Signed-in user | `{coupons}` of publicly visible offers |
+| `/api/storefront/referral` | GET | Signed-in user | `{code,url,attributed_signups}` |
+| `/api/storefront/notifications` | GET, POST | Signed-in user | Incremental feed/unread count; mark selected or all read |
+| `/api/storefront/payments/start` | POST | Order owner or exact access token | `{order_id,access_token?}` → `{redirectUrl,attemptId,provider}` |
+| `/api/storefront/payments/callback` | GET | Provider redirect | Verify authority/status server-side; redirect to keyed receipt |
 
-### 12.4 Commerce management (13 route paths)
+### 12.5 Commerce management
 
 These are for the CMS administration or a deliberately authorized management client. A public theme must not need them for visitor reads.
 
@@ -1312,11 +1564,26 @@ These are for the CMS administration or a deliberately authorized management cli
 | `/api/commerce/orders/{id}/refunds` | POST | Administrator | `{amount,reason?}` → hydrated `Order`, 201; accounting/manual refund only |
 | `/api/commerce/coupons` | GET, POST | Editor | GET `{items:Coupon[]}`; POST coupon-write fields → `Coupon`, 201 |
 | `/api/commerce/coupons/{id}` | PATCH, DELETE | Editor | PATCH coupon fields → `Coupon`; DELETE `{deleted:true}`; no GET |
-| `/api/commerce/customers` | GET | Editor | `search` → `{items: customer summaries[]}` with profile/order spending data |
+| `/api/commerce/customers` | GET, POST | Editor | GET `search` → `{items: customer summaries[]}` with profile/order spending data; POST `{phone,email?,first_name?,last_name?,company?,address_1?,address_2?,city?,state?,postcode?,country?}` → `{id}`, 201; duplicate mobile/email is rejected |
 | `/api/commerce/reviews` | GET | Editor | `product_id`, `status` (default `any`) → `{items:Review[]}` |
 | `/api/commerce/reviews/{id}` | PATCH, DELETE | Editor | PATCH `{status}` → `{updated:true}`; DELETE `{deleted:true}`; no GET |
 | `/api/commerce/reports` | GET | Editor | `days` default 30 → report object; `format=csv` → orders CSV download |
 | `/api/commerce/settings` | GET, POST | Administrator | Full commerce settings / JSON patch → merged full settings |
+| `/api/commerce/shipping` | GET, POST, DELETE | Administrator | Shipping classes/zones and methods; destination rules and costs |
+| `/api/commerce/tax` | GET, POST, DELETE | Administrator | Tax classes/rates, locations, priority, compound and shipping flags |
+| `/api/commerce/tickets` | GET | Editor+ | `status,priority,search,page,per_page` → ticket list and `open_count` |
+| `/api/commerce/tickets/{id}` | GET, PATCH | Editor+ | Detail; PATCH `{status,priority,assigned_to}` |
+| `/api/commerce/tickets/{id}/reply` | POST | Editor+ | `{body,attachment_ids?,close?}` → support reply/detail |
+| `/api/commerce/referrals` | GET | Editor+ | Paginated attributions plus leaderboard |
+| `/api/commerce/notifications` | GET, POST, PATCH, DELETE | Editor+ | Feed, broadcast/targeted announcement, read state and deletion |
+| `/api/commerce/contact-messages` | GET, PATCH, DELETE | Editor+ | Contact inbox list, handled state and deletion |
+| `/api/commerce/payments/test` | POST | Editor+ | Zarinpal connection test using configured callback base |
+| `/api/commerce/products/{id}/sms` | GET, PATCH, POST | Editor+ | Product SMS settings/groups and manual newsletter send |
+| `/api/commerce/sms/settings` | GET, POST | Editor+ | Operator-configured SMS gateway and event settings |
+| `/api/commerce/sms/contacts` | GET, POST, DELETE | Editor+ | SMS newsletter contact list/add/remove |
+| `/api/commerce/sms/contacts/{id}` | GET, PATCH, DELETE | Editor+ | Contact detail/update/remove |
+| `/api/commerce/sms/send` | GET, POST | Editor+ | Send context and SMS dispatch |
+| `/api/commerce/sms/archive` | GET, POST, DELETE | Editor+ | SMS archive, retry/send operations and deletion |
 
 **Product-write fields:** `type,parent_id,name,slug,description,short_description,status,sku,regular_price,sale_price,price,stock_status,stock_quantity,manage_stock,virtual,downloadable,featured,catalog_visibility,weight,images,attributes,default_attributes,children,files,download_limit,download_expiry,tax_status,categories,tags`.
 
@@ -1335,7 +1602,7 @@ Categories/tags here accept arrays of numeric IDs, `{id}` objects or `{name}` ob
 - `statuses`: object mapping order status to count.
 - `categories`: `[{name,sales,qty}]`.
 
-### 12.5 Downloads (8 route paths)
+### 12.6 Downloads
 
 | Path | Methods | Access | Query/body and success |
 | --- | --- | --- | --- |
@@ -1350,11 +1617,24 @@ Categories/tags here accept arrays of numeric IDs, `{id}` objects or `{name}` ob
 
 Download stats `summary` has `total,period,unique,byMethod`; `series` has date/order/sales/download counts; `top` has product `id,name,downloads`; `log` is `{items,total,pages}`. Log items contain `downloads` row fields, parsed `files: string[]`, plus `product_name` and `username`. These are request issuance/logging statistics, not proof of completed file transfers.
 
-**Total implemented route paths in this source snapshot: 69** (5 authentication + 22 content + 10 storefront + 13 commerce + 8 downloads + 11 Sentinel login). Unsupported methods must not be assumed to exist simply because another route in the same subsystem supports them.
+The separate `/api/storefront/newsletter/*` routes manage SMS newsletter groups/subscriptions. They do not replace the email subscriber workflow above.
 
-### 12.6 Sentinel login (11 route paths)
+### 12.7 Mobile application APIs
 
-Sentinel adds passwordless and password authentication on top of the existing session cookie (`rm_session`). Every response is a Sentinel envelope: `{success, message, data}`. Failures return HTTP 400 with `success:false` and a Persian `message` (also mirrored to `message_key` for the shared client helper). Successful logins set the same `rm_session` cookie used by `/studio` and the rest of the API.
+These endpoints use the CMS bearer API-token support rather than a browser cookie. `POST /api/mobile/auth` accepts username/email, password and optional device metadata, returning a long-lived token; other mobile endpoints require that token and their stated role. Do not expose mobile bearer tokens to browser JavaScript or analytics.
+
+| Path | Methods | Minimum access | Contract |
+| --- | --- | --- | --- |
+| `/api/mobile/auth` | GET, POST | Public POST; valid bearer GET | Sign in/register optional device; inspect current token user |
+| `/api/mobile/bootstrap` | GET | Subscriber+ bearer | User, site identity, unread count and capabilities |
+| `/api/mobile/content` | GET | Contributor+ bearer | Role-clamped content feed with own-draft protection |
+| `/api/mobile/moderation` | GET, POST | Editor+ bearer | Comment queue and approve/spam/trash/delete actions |
+| `/api/mobile/notifications` | GET, POST | Subscriber+ bearer | Incremental notification feed and read state |
+| `/api/mobile/devices` | GET, POST, DELETE | Subscriber+ bearer | Register/list/revoke the current user's devices |
+
+### 12.8 Rayomand Login access
+
+Rayomand Login adds passwordless and password authentication on top of the existing session cookie (`rm_session`). Every response is a Rayomand access envelope: `{success, message, data}`. Failures return HTTP 400 with `success:false` and a Persian `message` (also mirrored to `message_key` for the shared client helper). Successful logins set the same `rm_session` cookie used by `/studio` and the rest of the API.
 
 | Path | Methods | Access | Query/body and success |
 | --- | --- | --- | --- |
@@ -1364,7 +1644,9 @@ Sentinel adds passwordless and password authentication on top of the existing se
 | `/api/access/auth/forgot/verify` | POST | Public | `{jwt, code}` → `{jwt, reset_key}`; marks the OTP verified and issues a single-use reset key |
 | `/api/access/auth/forgot/change` | POST | Public | `{jwt, reset_key, password_1, password_2}` → success; sets the new password and logs in; reset key is single-use |
 | `/api/access/account/mobile` | GET, POST | Current session | GET → `{mobile}`; POST `{mobile}` validates/unblocks/uniqueness and renames the username; changing it requires re-login |
-| `/api/access/settings` | GET, POST, PUT | Administrator | GET `{sections, gateways}`; POST `{sections, gateways}` merges and mirrors `general.wordpress_*` into core options; PUT `{action:"test_sms"|"test_channel", identifier, channel?}` sends a test code |
+| `/api/access/account/telegram` | DELETE | Current session | Unlink Telegram; returns 409 if no password and no email sign-in would remain |
+| `/api/access/account/telegram/link` | GET, POST | Current session | Inspect the linked identity or link/refresh it using `{initData}` with replay/conflict checks |
+| `/api/access/settings` | GET, POST, PUT | Administrator | GET `{sections, gateways}`; POST `{sections, gateways}` merges access/SMS settings and mirrors core registration/role options; PUT `{action:"test_sms"|"test_channel", identifier, channel?}` sends a test code |
 | `/api/access/blocks` | GET, POST | Administrator | GET `page,per_page` → `{blocks,total,pages}`; POST `{action:"add",identifier}` or `{action:"delete",block_id}`; system blocks (`blocked_by` null) cannot be deleted |
 | `/api/access/users` | GET | Administrator | `page,per_page,search` → `{users,total,pages}`; each user includes `mobile` |
 | `/api/access/export/excel` | GET | Administrator | XLSX download (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`) with RTL sheet, frozen header, Persian labels |
@@ -1378,7 +1660,9 @@ Sentinel adds passwordless and password authentication on top of the existing se
 
 - PostgreSQL is the only application database. Redis is not required.
 - `lib/db.ts` uses `pg`, a pool of up to 10 connections, parameterized queries and transaction-bound connections through AsyncLocalStorage.
-- Migrations initialize through a database advisory lock and `schema_migrations`; version 1 applies the schema, version 2 adds `orders.access_token`.
+- Migrations initialize through a database advisory lock and `schema_migrations`; version 1 applies the base schema and forward-only migrations run through version 30. Migrations are not a rollback mechanism: take a PostgreSQL backup before upgrading.
+- Current migration responsibilities include: v2 order access tokens; v3–v4 moderation/modeling; v5 slug history; v6 destination shipping/tax; v7 SMS and order consent; v8–v9 access/OTP/reset state; v10 native naming and user metadata; v11–v14 mail control/local mailbox/session/theme-delivery audit; v15 mobile/notification/package state; v16–v17 multilingual content and translation services; and the Phase 8 migrations below.
+- **v18** creates `tickets`, `ticket_messages` and `contact_messages`; **v19** creates `referral_codes` and `referral_attributions`; **v20** creates `payment_attempts`; **v21** creates `linked_identities`, adds `users.telegram_auth_at` and makes `users.email`/`users.password_hash` nullable for Telegram-native identities; **v22** adds `linked_identities.last_init_hash`; **v23** rewrites stored theme/theme-pack/theme-license slugs to canonical values and renames model indexes; **v24** adds durable Telegram replay records; **v25** adds scoped OTP metadata; **v26** adds payment/refund idempotency and coupon reservations; **v27** removes unsafe legacy staff broadcasts; **v28** adds `ticket_reads`; **v29** indexes contact rate-limit lookups; **v30** adds `order_event_deliveries` for idempotent payment-confirmation email, SMS and customer notification delivery.
 - Do not run a second automatic schema initializer with a different table design from a frontend project.
 - Connect through server `DATABASE_URL` only. Browser code has no SQL connection contract.
 - Backend functions maintain revisions, term synchronization, session expiry, order stock/sales, coupons and download file grants. Read/write through those functions and APIs rather than bypassing their invariants.
@@ -1405,7 +1689,12 @@ users.id
   ├─ orders.customer_id (0 guest)
   ├─ customer_profiles.user_id
   ├─ reviews.user_id (0 guest)
-  └─ downloads/download_tokens.user_id (0 guest)
+  ├─ downloads/download_tokens.user_id (0 guest)
+  ├─ tickets.user_id / ticket_messages.author_id
+  ├─ notifications.user_id (null for public broadcasts)
+  ├─ referral_codes.user_id / referral_attributions.referred_user_id
+  ├─ linked_identities.user_id
+  └─ payment_attempts.order_id → orders.id
 
 posts.id
   ├─ comments.post_id
@@ -1427,9 +1716,11 @@ products.id
 terms.id → term_relationships.term_id
 menus.id → menu_items.menu_id
 menu_items.id → menu_items.parent_id
-orders.id → order_items/order_notes/order_refunds.order_id
+orders.id → order_items/order_notes/order_refunds/payment_attempts.order_id
+tickets.id → ticket_messages.ticket_id
 download_tokens.token → download_token_files.token
-wc_cart cookie → cart_items.cart_key
+ry_cart cookie → cart_items.cart_key
+one-release fallback: absent ry_cart can be initialized from wc_cart, copied to ry_cart, then the legacy cookie is no longer used
 rm_session cookie → sessions.token → users.id
 ```
 
@@ -1444,7 +1735,7 @@ A product and a post can both have ID 7. Do not join relationships based on nume
 
 Current post/product deletion code can delete relationships broadly by ID, creating a collision-related data-loss risk. Fixing that is a separate backend migration/hardening task. A frontend document must not imply that this shared join table already has safe independent namespace constraints.
 
-### 13.5 Complete table/column dictionary
+### 13.5 Core table/column dictionary
 
 `PK` identifies primary key fields; `JSON text` means serialized JSON stored in TEXT. Column names below are actual application schema names.
 
@@ -1452,17 +1743,17 @@ Current post/product deletion code can delete relationships broadly by ID, creat
 
 | Table | Columns | Key/relations and frontend use |
 | --- | --- | --- |
-| `users` | `id,username,email,password_hash,display_name,role,bio,created_at` | PK `id`; username/email unique including lowercase indexes; password hash private; public author DTO is a subset |
-| `posts` | `id,type,title,slug,content,excerpt,status,author_id,parent_id,featured_media_id,comment_status,sticky,format,menu_order,created_at,updated_at,published_at` | PK `id`; `content` JSON text; `featured_media_id,published_at` nullable; pages/articles share IDs |
-| `terms` | `id,taxonomy,name,slug,description,parent_id` | PK `id`; separate taxonomy namespaces; term slug index is not a universal unique constraint |
+| `users` | `id,username,email,password_hash,display_name,role,bio,created_at,mobile,telegram_auth_at` | PK `id`; v8 adds nullable unique mobile; v21 makes email/password nullable for Telegram-native users; password hash private; public author DTO is a subset |
+| `posts` | `id,type,title,slug,content,excerpt,status,author_id,parent_id,featured_media_id,comment_status,sticky,format,menu_order,created_at,updated_at,published_at,lang,translation_id` | PK `id`; `content` JSON text; `featured_media_id,published_at` nullable; v16 language fields; pages/articles share IDs |
+| `terms` | `id,taxonomy,name,slug,description,parent_id,lang,translation_id` | PK `id`; separate taxonomy namespaces; v16 language/translation fields; term slug index is not a universal unique constraint |
 | `term_relationships` | `post_id,term_id` | Composite PK; overloaded entity reference; taxonomy-aware joins required |
 | `comments` | `id,post_id,user_id,author_name,author_email,author_url,content,status,parent_id,created_at` | PK `id`; nullable `user_id`; public UI uses approved subset and omits email |
-| `media` | `id,filename,stored_name,mime,size,width,height,alt,caption,title,uploaded_by,created_at` | PK `id`; nullable dimensions/uploader; `url` is hydrated, not a stored column |
+| `media` | `id,filename,stored_name,mime,size,width,height,alt,caption,title,uploaded_by,created_at,lang,translation_id` | PK `id`; nullable dimensions/uploader; v16 language fields; `url` is hydrated, not a stored column |
 | `options` | `name,value` | PK text `name`; settings stored as string or serialized JSON; arbitrary option values are not public configuration |
 | `menus` | `id,name,location` | PK `id`; header convention `location=primary` |
 | `menu_items` | `id,menu_id,label,url,type,object_id,parent_id,position` | PK `id`; nullable `object_id`; position comes from saved array order |
 | `sessions` | `token,user_id,created_at,expires_at` | PK text secret `token`; expiry index; server authorization only |
-| `revisions` | `id,post_id,title,content,author_id,created_at` | PK `id`; nullable author; JSON text content; no dedicated public revisions API |
+| `revisions` | `id,post_id,title,content,author_id,created_at,moderation_state` | PK `id`; nullable author; JSON text content; no dedicated public revisions API |
 | `postmeta` | `id,post_id,key,value` | PK `id`; nullable value; no generic public meta API contract |
 | `schema_migrations` | `version,applied_at` | PK `version`; server migration ledger, not UI content |
 
@@ -1470,15 +1761,31 @@ Current post/product deletion code can delete relationships broadly by ID, creat
 
 | Table | Columns | Key/relations and frontend use |
 | --- | --- | --- |
-| `products` | `id,type,parent_id,name,slug,description,short_description,status,sku,regular_price,sale_price,price,stock_status,stock_quantity,manage_stock,virtual,downloadable,featured,catalog_visibility,weight,images,attributes,default_attributes,children,files,download_limit,download_expiry,tax_status,rating_count,average_rating,total_sales,created_at,updated_at` | PK `id`; nullable sale price/stock quantity; `images,attributes,default_attributes,children,files` JSON text; stock nonnegative constraint |
-| `orders` | `id,number,status,customer_id,billing,shipping,payment_method,payment_method_title,transaction_id,currency,discount_total,shipping_total,cart_tax,total,total_tax,customer_note,refunded_total,created_at,updated_at,paid_at,access_token` | PK `id`; unique display number; JSON text billing/shipping; nullable `paid_at`; access_token added by migration 2 and private |
-| `order_items` | `id,order_id,product_id,variation_id,name,quantity,subtotal,total,tax,sku` | PK `id`; FK order with cascade; immutable order-line snapshot rather than always current product display |
+| `products` | `id,type,parent_id,name,slug,description,short_description,status,sku,regular_price,sale_price,price,stock_status,stock_quantity,manage_stock,virtual,downloadable,featured,catalog_visibility,weight,images,attributes,default_attributes,children,files,download_limit,download_expiry,tax_status,rating_count,average_rating,total_sales,created_at,updated_at,length,width,height,shipping_class,tax_class,moderation_state` | PK `id`; v4 moderation; v6 dimensions/classes; nullable sale price/stock quantity; image/attribute/child/file arrays are JSON text; stock nonnegative constraint |
+| `orders` | `id,number,status,customer_id,billing,shipping,payment_method,payment_method_title,transaction_id,currency,discount_total,shipping_total,cart_tax,total,total_tax,customer_note,refunded_total,created_at,updated_at,paid_at,access_token,shipping_method,shipping_method_title,shipping_tax,tax_lines,sms_opt_in` | PK `id`; unique display number; billing/shipping/tax lines are JSON text; access_token added by v2 is private; v6 shipping/tax; v7 SMS opt-in; nullable `paid_at` |
+| `order_items` | `id,order_id,product_id,variation_id,name,quantity,subtotal,total,tax,sku,tax_class` | PK `id`; FK order with cascade; v6 snapshots the tax class; immutable order-line snapshot rather than always current product display |
 | `order_notes` | `id,order_id,author,content,is_customer_note,created_at` | PK `id`; FK order with cascade; distinguish customer note from internal note |
-| `order_refunds` | `id,order_id,amount,reason,created_at` | PK `id`; FK order with cascade; manual accounting record |
+| `order_refunds` | `id,order_id,amount,reason,created_at` | PK `id`; FK order with cascade; manual accounting record, not proof of an automatic gateway refund |
+| `payment_attempts` | `id,order_id,provider,authority,ref_id,amount,status,request_payload,callback_payload,error,created_at,verified_at` | v20 audit trail for gateway round-trips; authority unique per provider when present; states `requesting,pending,verifying,paid,failed`; payloads are private and server-side |
+| `order_event_deliveries` | `order_id,event,channel,status,attempts,claimed_at,completed_at,error,created_at` | v30; composite PK `(order_id,event,channel)`; durable payment-confirmation email/SMS/notification claims; `sent` rows never resend and stale `sending` claims retry |
 | `coupons` | `id,code,discount_type,amount,description,usage_limit,usage_count,individual_use,free_shipping,minimum_amount,maximum_amount,product_ids,category_ids,expiry_date,enabled,created_at` | PK `id`; unique/lowercase code index; JSON text ID arrays; nullable expiry date |
-| `cart_items` | `cart_key,product_id,variation_id,quantity,created_at` | Composite PK all three identity columns; quantity > 0; cookie-key cart scope |
+| `cart_items` | `cart_key,product_id,variation_id,quantity,created_at` | Composite PK `(cart_key,product_id,variation_id)`; quantity > 0; key comes from HttpOnly `ry_cart`, not a user ID or client-submitted cart selector |
 | `reviews` | `id,product_id,user_id,author_name,author_email,rating,content,status,verified,created_at` | PK `id`; 0 guest user; approved rating aggregates; omit email publicly |
 | `customer_profiles` | `user_id,billing,shipping` | PK `user_id`; JSON text addresses; authenticated customer-only data |
+| `shipping_classes` | `id,name,slug,description,created_at` | v6; unique slug; optional product shipping classification |
+| `shipping_zones` | `id,name,zone_order,created_at,updated_at` | v6; destination-zone ordering |
+| `shipping_zone_locations` | `id,zone_id,location_type,location_code` | v6; country/state/city/postcode matching rules |
+| `shipping_zone_methods` | `id,zone_id,method_type,title,enabled,settings,method_order` | v6; flat-rate, free-shipping and pickup methods; settings JSON text |
+| `tax_classes` | `id,name,slug,created_at` | v6; unique slug; optional product tax classification |
+| `tax_rates` | `id,tax_class,country,state,postcode,city,rate,name,priority,compound,shipping,created_at` | v6; destination/class rates with priority, compound and shipping-tax behavior |
+| `notifications` | `id,user_id,kind,level,title,body,url,dedupe_key,read_at,created_at` | v15; nullable user for broadcasts; `read_at` nullable; owner-scoped read state |
+| `tickets` | `id,user_id,subject,status,priority,order_id,assigned_to,last_reply_at,created_at,updated_at` | v18; customer owner; statuses `open,pending,resolved,closed`; priorities `low,normal,high` |
+| `ticket_messages` | `id,ticket_id,author_id,author_role,body,attachment_ids,created_at` | v18; ticket FK cascade; attachment IDs JSON text; staff/customer authorship |
+| `ticket_reads` | `ticket_id,user_id,last_read_message_id,read_at` | v28; composite PK `(ticket_id,user_id)`; viewer-specific unread baseline for customer and staff conversations |
+| `contact_messages` | `id,name,email,subject,message,ip,handled,created_at` | v18; durable public-contact inbox record; `ip`/handling state are administrative data |
+| `referral_codes` | `code,user_id,created_at` | v19; one code per user |
+| `referral_attributions` | `id,code,referrer_user_id,referred_user_id,source,created_at` | v19; unique referred user prevents repeated attribution; registration source is `register` |
+| `linked_identities` | `id,user_id,provider,provider_id,username,avatar_url,created_at,last_init_hash` | v21/v22; unique provider identity; replay hash private; current provider is Telegram |
 
 #### Downloads, subscribers and mail
 
@@ -1489,6 +1796,20 @@ Current post/product deletion code can delete relationships broadly by ID, creat
 | `download_token_files` | `token,file_index,consumed_at` | Composite PK; token FK with cascade; nullable consumption timestamp; zero-based file grant |
 | `subscribers` | `id,email,name,source,subscribed,created_at` | PK `id`; unique email; source includes newsletter/admin/capture workflow; no public list |
 | `email_log` | `id,to_email,subject,heading,body,type,created_at,status,message_id,error` | PK `id`; real SMTP status/error metadata; message bodies can contain secrets/PII; administrator only |
+
+#### Migration-added publishing, language and platform state
+
+| Tables | Migration | Relationship/use |
+| --- | --- | --- |
+| `post_slug_history` | v5 | `post_id,slug,created_at`; preserves renamed public slugs for 301 resolution |
+| `sms_contacts`, `sms_archive`, `sms_product_meta`, `sms_queue` | v7 | Product contacts, dispatch archive, per-product settings and retry queue; not a public messaging API |
+| `user_meta` | v10 | Per-user `(user_id,key,value)`; never expose arbitrary values |
+| `theme_asset_logs`, `theme_installations`, `package_installs` | v14/v15 | Vendor delivery audit and package installation state; packs/licenses themselves are stored in `options` |
+| `api_tokens`, `device_tokens`, `server_sites` | v15 | Mobile bearer-token hashes/scopes, device registration and configured remote-site records; all server-private or role-scoped |
+| `languages`, `language_strings` | v16 | Language definitions/UI overrides; `posts`, `terms` and `media` carry `lang` plus shared `translation_id` |
+| `translation_services`, `translation_usage`, `language_fallbacks`, `slug_translations`, `user_languages`, `translation_imports` | v17 | Provider configuration, fallback chains, translated structural slugs, authoring capabilities and import previews; provider credentials are private |
+| `access_otp`, `access_blocks`, `access_password_resets` | v8/v9 | Authentication codes, blocked identifiers and single-use reset hashes; never public DTOs |
+| Modeling tables (`model_*`) | v3/v4/v10/v23 | Custom content/workflow state and native index names; use the modeling APIs rather than frontend SQL |
 
 There is also `order_number_sequence`, starting at 1001, separate from order ID generation. A PostgreSQL database backup plus persistent media/download storage backup is required for real recovery; the content-export API is not a substitute.
 
@@ -1506,63 +1827,43 @@ There is also `order_number_sequence`, starting at 1001, separate from order ID 
 
 ### 14.1 What a theme currently means
 
-`lib/themes.ts` contains compiled definitions with:
+Rayomand has three supported presentation paths:
 
-```ts
-interface ThemeDef {
-  slug: string;
-  name: string;
-  description: string;
-  bg: string;
-  text: string;
-  accent: string;
-  headerBg: string;
-  headerText: string;
-  font: string;
-}
-```
+1. **Built-in/declarative themes** — validated data in `lib/theme/builtin.ts` and `lib/theme/spec.ts` controls design tokens, layout variants and ordered homepage sections. Installed JSON packs use the same renderer and validator.
+2. **Coded themes** — developer-authored React shells registered in `lib/theme/coded.ts`; they are compiled with the application and selected by stable slug. Uploaded packages do not execute arbitrary React source inside the integrated app.
+3. **Separate frontend packages** — package format v1 supports T1 declarative themes, T2 prebuilt static frontends and T3 separately supervised Node frontends. T4 packages for another CMS are rejected and require an adapter.
 
-Current stored slugs/display names:
+Current canonical built-in slugs/display names:
 
-| Stored slug | Display name |
-| --- | --- |
-| `twentytwentyfive` | Meadow |
-| `twentytwentyfour` | Sandstone |
-| `twentytwentythree` | Evening |
-| `classic` | Linen |
+| Stored slug | Display name | License |
+| --- | --- | --- |
+| `meadow` | Meadow | Free |
+| `sandstone` | Sandstone | Free |
+| `evening` | Evening | Free |
+| `classic` | Linen | Free |
+| `aurora` | Aurora | Premium |
+| `monograph` | Monograph | Premium |
 
-These are current internal identifiers, not installed Rayomand Core themes. `GET /api/content/themes` lists definitions with `active`. Administrator `POST {activate: slug}` selects one; unknown slugs are rejected. Unknown settings lookup falls back to the first definition.
+The former `twentytwentyfive`, `twentytwentyfour` and `twentytwentythree` slugs remain permanent resolver aliases for `meadow`, `sandstone` and `evening`; new integrations must use the canonical slugs. Premium themes require an active matching license. `GET /api/content/themes` lists definitions with `active` and `unlocked`; administrator `POST {activate: slug}` selects a known theme, and unknown or locked themes are rejected.
 
-The current theme setting changes palette/font values used by existing components. It does **not** select an independently uploaded React application, install a ZIP or load PHP templates.
+### 14.2 Adding a design
 
-### 14.2 Fastest supported way to add a new design
+For an integrated palette/layout, add a trusted built-in or validated declarative pack and activate it through **Studio → Appearance → Themes**. Preserve `LanguageProvider` and `StoreProvider`, reuse the documented CMS reads/writes, and scope public CSS so Studio/editor/login controls are unchanged. A palette alone does not create new route layouts; changing the integrated React layout is an application code change.
 
-1. Keep the existing APIs, data libraries and database untouched unless fixing an explicitly identified backend requirement.
-2. Implement or replace the public layout/components inside `app/(site)` and `app/(shop)`.
-3. Preserve `LanguageProvider` and `StoreProvider` boundaries where their hooks are used.
-4. Reuse real reads/writes described above; do not rewrite the transaction engine in frontend components.
-5. Scope new CSS to public layout roots/components so the theme does not alter administration forms, editor dialogs or login layout unintentionally.
-6. For a new palette option, add a trusted compiled `ThemeDef` with a stable slug to the current registry and use administrator activation.
-7. Build/deploy the Next.js application. Installing the design is currently a code deployment, not a visitor upload action.
+Existing package routes are administrator-only:
 
-A palette entry alone does not implement new layouts. Conversely, replacing public layout code can change the website even if the selected palette slug stays the same.
+- `GET/POST/DELETE /api/content/themes/packs` — list, install/replace a JSON declarative pack, or remove an installed pack.
+- `POST /api/content/themes/upload` — multipart `file` plus optional `confirm_server_code`; validates package format v1, manifest, declared file hashes, safe paths and size limits before installation.
+- `GET/POST /api/content/themes/vendor` and `POST /api/content/themes/install` — configure an operator vendor, activate a serial, download and install a package.
+- `GET/POST/DELETE/PUT/PATCH /api/content/themes/licenses` — manage product licenses.
 
-### 14.3 Multiple complete frontend templates
+T1 installs a declarative theme; T2 installs static files under `public/frontends/<slug>/`; T3 writes a separate server package and requires explicit administrator confirmation before third-party Node code may be installed. T3 is recorded for an operator to supervise; it is not automatically executed by the CMS web process. T4 is rejected with an adapter explanation.
 
-**Requires backend/application change:** add an allowlisted compiled component registry keyed by stable theme slug, with a fixed interface for header, footer, content archive/detail, catalog/detail and commerce pages. Resolve the selected slug on the server. Pass safe data objects to components; do not let templates execute arbitrary database strings as import paths.
+### 14.3 Package and trust boundaries
 
-A proposed template package contract could contain:
+Package format v1 uses a `manifest.json` with stable slug, version, `install_class`, CMS major version, entry/start metadata where required, and a SHA-256 for every payload file. Validation rejects undeclared or missing files, hash mismatches, traversal/absolute paths, unsupported compression, excessive entry counts and expanded size. Install writes are recorded in `package_installs`; T2/T3 use staging directories before replacing an existing frontend.
 
-- Stable `slug`, display `name`, version and explicitly supported CMS contract revision.
-- Trusted source components for each public route slot.
-- Scoped styles, responsive tokens and English/Persian translation resources.
-- Block-type support declaration and safe unknown-block fallback.
-- Asset paths and image-origin policy.
-- Documented requirements for product types, cart/account/download features.
-- Migration-free installation instructions unless backend additions are separately reviewed.
-- Browser acceptance tests and uninstall/rollback instructions preserving content data.
-
-This is a design recommendation, not an existing manifest schema or installation endpoint. Do not claim that `/api/content/themes` currently accepts package files. If a ZIP installer is later built, it requires signature/trust policy, path validation, dependency review and deployment isolation; it must not extract/execute arbitrary visitor uploads inside the running application.
+Hashes establish archive integrity, not vendor trust. License/serial validation and administrator confirmation are separate trust decisions. Never extract or execute an unreviewed visitor upload, never treat a package as permission to read secrets, and never claim a T4 package is compatible without a tested adapter.
 
 ### 14.4 Required visual and functional coverage
 
@@ -1606,15 +1907,15 @@ Never shared-cache personalized product `state`, cart, checkout, order/account r
 - Use `/read/{slug}` and `/collection/items/{slug}` canonicals.
 - Verify visibility before generating metadata; private titles should not leak through metadata even if page rendering rejects the body.
 - Product structured data must reflect the real price/currency/stock/reviews; do not fabricate ratings or paid order outcomes.
-- `blog_public` can inform an implemented robots policy; do not assume the option automatically creates a robots.txt endpoint.
-- Sitemap/robots/JSON-LD endpoints are not established by this document as current APIs. Add them explicitly if required, using only published/allowed records.
-- Exclude `/studio`, `/api`, sign-in/account/basket/checkout, keyed receipts, token landing pages and protected files from indexing as appropriate.
+- `blog_public=false` is implemented by `/robots.txt`: crawlers receive `Disallow: /` and no sitemap reference.
+- `/sitemap.xml` is implemented from published/allowed posts, pages, terms, authors and visible products, with multilingual alternates for real translation groups. JSON-LD is emitted by the native article/product metadata layer and must continue to reflect real records only.
+- Exclude `/studio`, `/api`, sign-in/account/basket/checkout, keyed receipts, token landing pages and protected files from indexing as appropriate; the native robots route already disallows the main private/transactional prefixes.
 - Do not publish email addresses, access tokens or internal notes in structured data.
-- Locale cookie changes interface copy, not separate multilingual article identity. Do not invent translated canonical/hreflang page pairs without real translated content.
+- Locale selection changes interface copy and, when real translated records exist, language-aware canonical/hreflang routes. Do not invent translated canonical pairs for untranslated content.
 
 ### 15.3 Brand and assets
 
-- Service identity is **Rayomand CMS**. The site's editable `site_title` may be used as public site identity; administrative/product-service attribution should not be mislabeled Rayomand Core.
+- Service identity is **Rayomand CMS**. The site's editable `site_title` may be used as public site identity; administrative and product-service surfaces should use the same native identity.
 - Original logo: `/rayomand-logo.png`, with transparent background.
 - Use an image with `object-fit: contain`; do not add an opaque black tile behind the artwork.
 - Existing assets: `/favicon.ico`, `/rayomand-icon-32.png`, `/rayomand-icon-192.png`, `/rayomand-apple-icon.png`.
@@ -1675,33 +1976,28 @@ Do not claim production security solely because a new theme hides unsafe UI fiel
 
 | Observed source limitation | Required release action |
 | --- | --- |
-| Current `/read/{slug}` permits private records; configured homepage can render an arbitrary fetched status; detail metadata is not consistently visibility-filtered | Enforce published-only public rendering and metadata, with a separately authorized preview mechanism if needed |
-| Authenticated content lists can return nonpublished records; staff browsing is not automatically a public context | Explicit `status=publish` and server public DTOs for all public rendering |
-| Public comment detail lacks moderation filtering; comments/reviews creation lacks full publication checks | Validate parent visibility and approved-only public detail on the backend |
-| Public hydrated authors/comments/reviews can contain emails; products include raw file paths; authorized orders include internal notes | Project safe DTOs before network delivery; hide-only client filtering is not sufficient privacy enforcement |
-| Product detail allows hidden records; nested variation/grouped hydration lacks strict public filtering | Define catalog/detail visibility policy and sanitize nested publication state server-side |
-| Token metadata can reveal referenced product details despite differing file-delivery publication checks | Align metadata authorization/publication checks with delivery policy |
+| Public post/page list and detail APIs and server-rendered archives are publication-filtered. Contributor+ content/mobile APIs intentionally expose nonpublished records by role. | Do not reuse staff-capable endpoints as public DTOs. |
+| Public comment detail remains unauthenticated and returns any moderation status without checking parent publication. Comment creation accepts any existing post with comments open and does not validate `parent_id`; review creation accepts any existing product and auto-approves. | Enforce approved/public detail, published targets, approved same-post parents, and an explicit review-moderation policy. |
+| Dedicated `/api/public` routes use reduced author DTOs, but general content/comment/review responses still expose emails; storefront products expose `files[].file`; customer-visible order responses include internal notes. | Apply context-specific safe projections at every public/customer boundary. |
+| Direct product detail rejects nonpublished products, but still accepts `catalog_visibility=hidden`; variation/grouped hydration includes children without status/visibility filters. | Apply one public visibility policy to direct, metadata, list, and nested reads. |
+| `/api/downloads/token` validates token state and product existence before returning metadata, while `/api/downloads/file` also requires publication. | Use a shared publication/visibility check before metadata delivery. |
 | HTML sanitizer is regex-based | Vetted parser sanitizer, safe URL validation and an appropriate CSP; safe fallback before enabling HTML |
 | Most mutation routes lack a uniform CSRF/origin-validation layer; SameSite=Lax alone is not a complete documented CSRF strategy | Add and test same-origin/CSRF defenses across state-changing endpoints; setup's Origin check is not global middleware |
 | Cart cookie currently lacks Secure | Harden production cookie transport with HTTPS/Secure; preserve HttpOnly and scoped forwarding |
-| No general rate-limiting/bot protection is established | Add appropriate controls for auth, comments, reviews, capture, newsletter and download issuance |
+| No general request-rate/bot limiter exists. Scoped controls already cover OTP issuance/verification, contact submission, payment attempts, and download business quotas. | Add shared controls for password authentication, comments, reviews, newsletter/capture, and download issuance. |
 | Overloaded term relation IDs and broad deletion risk | Taxonomy-scoped deletion and/or reviewed namespace migration |
-| File indexes can outlive file-list edits; ZIP can skip unreadable members | Stable file identities/versioning and complete-selection behavior if required |
-| Protected local folder can be bypassed by an incorrectly configured static/proxy service | Preserve `/downloads/*` denial and prefer storage outside generic public roots in a future reviewed change |
+| Download grants persist array indexes into mutable `products.files`; ZIP silently omits unreadable selected members and consumes their grants when another member succeeds. | Bind tokens to immutable file IDs/versions and make selected-set ZIP delivery all-or-nothing. |
+| Next middleware denies direct `/downloads/*`, and the bundled `next start` path preserves that boundary. Protected files still reside under `public/downloads`, so any static/proxy service serving that root directly bypasses application authorization. Localized `/{lang}/downloads/*` rewrite paths also need testing. | Preserve denial at every layer, close localized rewrite paths, and move protected goods outside generic public roots. |
 
 Any backend hardening performed by the implementing AI should be explicit, scoped, tested and reported separately from theme styling. Do not silently rewrite database identifiers or invalidate existing sessions/tokens without a reviewed migration.
 
 ### 16.3 Additional features that need deliberate implementation
 
-- Online payment gateway + signed callbacks + idempotency/reconciliation.
 - Checkout idempotency keys and guest uncertain-outcome recovery.
 - True scheduled publishing and publication events.
-- Full frontend-template registry/installation loader.
-- Translation-linked content entities and locale-prefixed routes.
-- Robust slug uniqueness/redirect history.
 - Object-storage downloads, immutable file IDs, large-file streaming and resume/range support.
 - Consent tracking, verified newsletter opt-in and self-service unsubscribe.
-- Public site bootstrap/slug/author adapters for a separate frontend.
+- Public site bootstrap, exact type/slug content and author adapters for a separate frontend. The existing `/api/public/slug-map` returns translated structural segments, not full content resolution.
 
 These must not appear as working frontend controls backed by guessed routes.
 
@@ -1819,12 +2115,32 @@ const result = await cmsJson<{order: Order; email_warning?: string}>(
     }),
   }
 );
+
+if (selectedPaymentId === "zarinpal" || selectedPaymentId === "mock") {
+  const started = await cmsJson<{redirectUrl: string}>(
+    "/api/storefront/payments/start",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        order_id: result.order.id,
+        access_token: result.order.access_token,
+      }),
+    }
+  );
+  const destination = new URL(started.redirectUrl, window.location.origin);
+  if (destination.origin !== window.location.origin) {
+    throw new Error("Invalid payment destination");
+  }
+  window.location.assign(destination.toString());
+  return;
+}
+
 const receiptQuery = new URLSearchParams({key: result.order.access_token});
 if (result.email_warning) receiptQuery.set("email_not_sent", "1");
 router.push(`/purchase/receipt/${result.order.id}?${receiptQuery}`);
 ```
 
-This records an order; it does not prove funds were paid. Do not log `receiptQuery` or add it to analytics.
+Checkout only records an order. Online methods must follow the same-origin payment redirect and wait for the server-verified callback before showing payment success; manual/free methods can navigate to the keyed receipt. The start endpoint derives the provider from the stored order, so do not submit a provider override. Do not log `receiptQuery`, order access tokens or payment URLs, and do not add them to analytics.
 
 ### 17.6 Download union handling
 
@@ -1869,10 +2185,10 @@ Public media URLs such as `/uploads/...` need the same-origin gateway route. Do 
 
 - Next.js 14.2.15, React 18.3.1, TypeScript 5.4.5.
 - Tailwind CSS 3.4.10.
-- Node.js: use the project's supported modern runtime, at least 24.15 as stated by its launcher; verify build/test compatibility rather than downgrading existing runtime without need.
+- Node.js 24.15 or newer.
 - PostgreSQL provided locally by the bundled Docker stack (`compose.yaml`), or any reachable PostgreSQL 14+ server addressed by `DATABASE_URL`.
 - `pg`, Nodemailer and local Vazirmatn font dependency.
-- Scripts: `dev`, `build`, `start`, `db:setup`, `test:woo`.
+- Scripts: `dev`, `build`, `start`, `db:setup`, `test:commerce` (`test:woo` is a one-release alias).
 
 From the application root:
 
@@ -1948,11 +2264,14 @@ The main application database must not be seeded for theme testing. Use an isola
 
 Existing verification resources:
 
-- `woo-smoke.mjs`: real PostgreSQL/API/download/SMTP workflow checks.
+- `commerce-smoke.mjs`: real PostgreSQL/API/download/SMTP workflow checks; `npm run test:commerce` is canonical and `npm run test:woo` remains a one-release alias.
 - `browser-smoke.mjs`: real browser publishing/commerce/localization checks.
-- `npm run test:woo`: runs the smoke entrypoint.
+- `npm run test:access`, `test:access:checkout`, `test:access:otp`, `test:access:telegram`, `test:access:security`, `test:referral`, `test:seo`, `test:sms` and `test:deploy`: the broader regression matrix.
+- `scripts/mail-live-setup.ts`, `mail-live-test.ts` and `mail-negative-test.ts`: real SMTP/IMAP/POP3/DKIM checks against an explicitly isolated database, temporary mail-data directory and non-default local ports.
 
-The native-route application had a successful production build and isolated PostgreSQL/SMTP/browser suite before this document was written. A future theme implementation must rerun appropriate checks against its own changes; this historical result is not a test of a yet-to-be-built template.
+The commerce and SMS harnesses create throwaway databases from a local `DATABASE_URL`. Access, checkout, Telegram and referral scripts connect directly to the configured database and must be pointed at an explicit disposable QA database; the browser suite needs its own disposable QA server. Never run direct-database scripts against the operator's main database.
+
+The native application has a successful production build and isolated PostgreSQL/SMTP/browser suite. A future theme implementation must rerun appropriate checks against its own changes; an earlier result is not a test of a yet-to-be-built template.
 
 ## 19. Acceptance tests and AI delivery checklist
 
@@ -2035,17 +2354,17 @@ Paths below are relative to the application root. These files are the source of 
 | Interface localization | `lib/i18n.ts`, `lib/i18n-server.ts`, `lib/messages-fa.ts` |
 | Public publishing layouts/routes | `app/(site)/layout.tsx`, `app/(site)/page.tsx`, `app/(site)/read/[slug]/page.tsx`, sibling archive routes |
 | RSS | `app/journal/feed/route.ts` |
-| Products and store settings | `lib/woo/products.ts`, `lib/woo/core.ts`, `lib/woo/schema.ts` |
-| Basket and coupons | `lib/woo/cart.ts`, `lib/woo/cartKey.ts` |
-| Orders/payments/ownership | `lib/woo/orders.ts`, `app/api/storefront/checkout/route.ts` |
-| Customer/review/newsletter data | `lib/woo/people.ts` |
-| Download eligibility/tokens/history | `lib/woo/downloads.ts`, `app/api/downloads/*/route.ts` |
-| ZIP/local delivery | `lib/woo/zip.ts`, `app/api/downloads/file/route.ts`, `middleware.ts` |
-| Real mail transport | `lib/mail.ts` |
-| Reports | `lib/woo/reports.ts` |
-| Store UI and context | `components/woo/StoreContext.tsx`, `ProductDetail.tsx`, `ShopBrowser.tsx`, `CheckoutPage.tsx`, `FreeDownloadButton.tsx`, `DownloadReadyPage.tsx` in the same folder |
-| Product attribute write format | `components/woo/admin/ShopProductEditor.tsx` |
+| Products and store settings | `lib/shop/products.ts`, `lib/shop/core.ts`, `lib/shop/schema.ts` |
+| Basket and coupons | `lib/shop/cart.ts`, `lib/shop/cartKey.ts` |
+| Orders/payments/ownership | `lib/shop/orders.ts`, `lib/shop/payments/`, `app/api/storefront/checkout/route.ts` |
+| Customer/review/newsletter data | `lib/shop/people.ts` |
+| Download eligibility/tokens/history | `lib/shop/downloads.ts`, `app/api/downloads/*/route.ts` |
+| ZIP/local delivery | `lib/shop/zip.ts`, `app/api/downloads/file/route.ts`, `middleware.ts` |
+| Real mail transport | `lib/mail.ts`, `lib/mail/` |
+| Reports | `lib/shop/reports.ts` |
+| Store UI and context | `components/shop/StoreContext.tsx`, `ProductDetail.tsx`, `ShopBrowser.tsx`, `CheckoutPage.tsx`, `FreeDownloadButton.tsx`, `DownloadReadyPage.tsx` in the same folder |
+| Product attribute write format | `components/shop/admin/ShopProductEditor.tsx` |
 | Full API implementations | `app/api/content`, `app/api/storefront`, `app/api/commerce`, `app/api/downloads` |
-| Local deployment/testing | `compose.yaml`, `compose.coolify.yaml` (Coolify, no host web/mail ports), `compose.external-db.yaml` (existing PostgreSQL), `.env.example`, `scripts/configure-docker.sh`, `scripts/provision-postgres.sh`, `setup-database.mjs`, `start-local.cmd`, `woo-smoke.mjs`, `browser-smoke.mjs` |
+| Local deployment/testing | `compose.yaml`, `compose.coolify.yaml` (Coolify, no host web/mail ports), `compose.external-db.yaml` (existing PostgreSQL), `.env.example`, `scripts/configure-docker.sh`, `scripts/provision-postgres.sh`, `setup-database.mjs`, `start-local.cmd`, `commerce-smoke.mjs`, `browser-smoke.mjs` |
 
-**Definition of a compatible frontend:** a new presentation that reads the CMS's real published data, respects its exact identities and authorization flows, preserves administration and transactional behavior, and explicitly implements or reports any missing adapter/security capability. It is not a visual mockup pretending to be connected, nor an undocumented Rayomand Core theme replacement.
+**Definition of a compatible frontend:** a new presentation that reads the CMS's real published data, respects its exact identities and authorization flows, preserves administration and transactional behavior, and explicitly implements or reports any missing adapter/security capability. It is not a visual mockup pretending to be connected or an undocumented replacement for the Rayomand CMS theme system.

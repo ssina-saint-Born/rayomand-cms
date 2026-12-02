@@ -3,6 +3,8 @@ import { LanguageProvider } from "@/components/LanguageProvider";
 import { getLocale } from "@/lib/i18n-server";
 import { getSettings } from "@/lib/options";
 import { getSiteUrl, SITE_NAME_FALLBACK } from "@/lib/seo";
+import { getDiscoverySettings } from "@/lib/discovery/settings";
+import MastodonLink from "@/components/site/MastodonLink";
 import "@fontsource/vazirmatn/400.css";
 import "@fontsource/vazirmatn/500.css";
 import "@fontsource/vazirmatn/600.css";
@@ -22,6 +24,8 @@ export async function generateMetadata(): Promise<Metadata> {
     settings = null;
   }
   const origin = await getSiteUrl().catch(() => "");
+  const discovery = await getDiscoverySettings().catch(() => null);
+  const mastodon = discovery?.organization?.mastodon?.trim() || "";
   const title = settings?.site_title || SITE_NAME_FALLBACK;
   const description = settings?.tagline || "Rayomand CMS — publishing, commerce and digital collections.";
   const ogImage = settings?.default_og_image ? new URL(settings.default_og_image, origin || "http://localhost").toString() : undefined;
@@ -62,7 +66,18 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const locale = getLocale();
-  return <html lang={locale} dir={locale === "fa" ? "rtl" : "ltr"}><body><LanguageProvider initialLocale={locale}>{children}</LanguageProvider></body></html>;
+  let mastodon = "";
+  try {
+    mastodon = (await getDiscoverySettings()).organization?.mastodon?.trim() || "";
+  } catch { /* database not ready during build */ }
+  // Prime admin-authored string overrides for this request so the synchronous
+  // translator picks them up everywhere.
+  try {
+    const { primeStringOverrides } = await import("@/lib/i18n-server");
+    await primeStringOverrides();
+  } catch { /* database not ready during build */ }
+  const dir = locale === "fa" ? "rtl" : "ltr";
+  return <html lang={locale} dir={dir}><head>{mastodon ? <MastodonLink url={mastodon} /> : null}</head><body><LanguageProvider initialLocale={locale}>{children}</LanguageProvider></body></html>;
 }

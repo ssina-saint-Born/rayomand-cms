@@ -174,7 +174,7 @@ export async function deleteZone(id: number) {
   });
 }
 
-// ---- Zone matching (mirrors WC_Shipping_Zones::get_zone_matching_package) ----
+// ---- Zone matching ----
 // A zone matches when the destination country, or its country:state, appears in
 // the zone's locations. When several zones match, the lowest zone_order wins.
 export async function findMatchingZone(dest: Destination): Promise<ShippingZone | null> {
@@ -197,7 +197,7 @@ export async function findMatchingZone(dest: Destination): Promise<ShippingZone 
   return null;
 }
 
-// WC postcode location matcher: supports "12345", "123*" and "1000...2000" ranges.
+// Postcode matching supports exact values, trailing wildcards, and inclusive ranges.
 function postcodeMatches(postcode: string, rule: string): boolean {
   const p = postcode.replace(/\s+/g, "").toUpperCase();
   const r = String(rule).replace(/\s+/g, "").toUpperCase();
@@ -210,7 +210,7 @@ function postcodeMatches(postcode: string, rule: string): boolean {
   return p === r;
 }
 
-// ---- Flat rate cost evaluation (mirrors WC_Shipping_Flat_Rate::evaluate_cost) ----
+// ---- Flat rate cost evaluation ----
 // Supports [qty], [cost], arithmetic, and the [fee percent="" min_fee="" max_fee=""] shortcode.
 export function evaluateCost(expr: string, args: { qty: number; cost: number }): number {
   if (expr == null || String(expr).trim() === "") return 0;
@@ -279,9 +279,9 @@ function methodLabel(m: ZoneMethod, settings: Record<string, any>): string {
   return "Flat rate";
 }
 
-// Compute every shipping option available for a package + destination.
-// Mirrors WC flat rate: base cost, plus shipping-class costs either added per
-// class ("class" type) or only the highest class cost ("order" type).
+// Compute every shipping option available for a package and destination. Flat
+// rate combines the base cost with shipping-class costs, either added per class
+// ("class" type) or using only the highest class cost ("order" type).
 export async function availableShippingRates(dest: Destination, lines: PackageLine[], subtotal: number): Promise<ShippingRate[]> {
   const needsShipping = lines.some((l) => l.needs_shipping);
   if (!needsShipping) return [];

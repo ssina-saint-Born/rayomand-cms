@@ -9,8 +9,14 @@ import { PageHeader, Spinner, EmptyState, Notice } from "./ui";
 import { useAdminUser } from "./AdminFrame";
 import { formatDate } from "@/lib/format";
 
+interface LinkedIdentity {
+    provider: string;
+    provider_id: string;
+    username: string;
+}
 interface UserRow extends User {
     mobile?: string | null;
+    linked_identities?: LinkedIdentity[];
 }
 
 export default function UsersManager() {
@@ -117,13 +123,14 @@ export default function UsersManager() {
 
       <div className="rm-admin-card overflow-hidden">
         {loading ? <Spinner /> : items.length === 0 ? <EmptyState>{tr("No users.")}</EmptyState> : (<table className="rm-table">
-            <thead><tr><th>{tr("Username")}</th><th>{tr("Name")}</th><th>{tr("Mobile")}</th><th>{tr("Email")}</th><th>{tr("Role")}</th><th>{tr("Registered")}</th><th className="w-16"></th></tr></thead>
+            <thead><tr><th>{tr("Username")}</th><th>{tr("Name")}</th><th>{tr("Mobile")}</th><th>{tr("Email")}</th><th>{tr("Linked identities")}</th><th>{tr("Role")}</th><th>{tr("Registered")}</th><th className="w-16"></th></tr></thead>
             <tbody>
               {items.map((u) => (<tr key={u.id}>
                   <td className="font-semibold text-rm-blue">{u.username}{u.id === me?.id && <span className="rm-badge bg-rm-gray text-rm-muted ms-2">{tr("You")}</span>}</td>
                   <td>{u.display_name}</td>
                   <td className="text-xs font-mono" dir="ltr">{u.mobile || <span className="text-rm-muted">—</span>}</td>
-                  <td className="text-rm-muted text-xs" dir="ltr">{u.email.endsWith("@access.local") ? "—" : u.email}</td>
+                  <td className="text-rm-muted text-xs" dir="ltr">{!u.email || u.email.endsWith("@access.local") ? "—" : u.email}</td>
+                  <td className="text-xs">{u.linked_identities?.length ? u.linked_identities.map((identity) => (<span key={`${identity.provider}-${identity.provider_id}`} className="inline-block px-2 py-0.5 rounded-full bg-rm-surface-2 text-rm-muted capitalize me-1 mb-1">{identity.provider}{identity.username ? ` @${identity.username}` : ""}</span>)) : <span className="text-rm-muted">—</span>}</td>
                   <td>
                     <select className="rm-input w-36" value={u.role} disabled={u.id === me?.id} onChange={(e) => changeRole(u.id, e.target.value)}>
                       {ROLES.map((r) => <option key={r.value} value={r.value}>{tr(r.label)}</option>)}

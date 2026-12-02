@@ -71,6 +71,9 @@ export interface SeoInput {
   tags?: string[];
   noindex?: boolean;
   locale?: string;
+  // hreflang alternates: language code -> absolute or relative URL. Emitted as
+  // <link rel="alternate" hreflang>. An "x-default" key is passed through as is.
+  languages?: Record<string, string>;
 }
 
 function clampDescription(text: string, max = 160): string {
@@ -97,10 +100,24 @@ export async function buildMetadata(input: SeoInput, origin: string): Promise<Me
   const pageTitle: Metadata["title"] =
     title === siteTitle ? { absolute: title } : title;
 
+  // hreflang alternates. Relative paths are made absolute so every target is
+  // crawlable.
+  let languages: Record<string, string> | undefined;
+  if (input.languages && Object.keys(input.languages).length > 1) {
+    languages = {};
+    for (const [code, href] of Object.entries(input.languages)) {
+      languages[code] = /^https?:\/\//i.test(href) ? href : absoluteUrl(origin, href);
+    }
+  }
+
   return {
     title: pageTitle,
     description,
-    alternates: canonical ? { canonical } : undefined,
+    alternates: canonical
+      ? { canonical, ...(languages ? { languages } : {}) }
+      : languages
+        ? { languages }
+        : undefined,
     robots: noindex
       ? { index: false, follow: false }
       : { index: true, follow: true, googleBot: { index: true, follow: true } },
@@ -296,6 +313,7 @@ export async function archiveMetadata(o: {
   page: number;
   origin: string;
   image?: string | null;
+  languages?: Record<string, string>;
 }): Promise<Metadata> {
   return buildMetadata(
     {
@@ -305,6 +323,7 @@ export async function archiveMetadata(o: {
       image: o.image ?? null,
       type: "website",
       noindex: o.page > 1,
+      languages: o.languages,
     },
     o.origin,
   );

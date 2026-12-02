@@ -3,6 +3,7 @@ package com.rayomand.mobile.shared
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class ProjectInfoTest {
@@ -15,10 +16,15 @@ class ProjectInfoTest {
     }
 
     @Test
-    fun dockerCommandUsesOneUrlAndNeverSplitsDatabaseCredentials() {
+    fun dockerCommandIsOneStrictRemotePayload() {
         val cmd = ProjectInfo.dockerCommand("/opt/rayomand", "3131", "root", host)
-        assertTrue(cmd.contains("ssh 'root@$host'"), cmd)
-        assertTrue(cmd.contains("git clone"), cmd)
+        assertTrue(cmd.startsWith("ssh -- 'root@$host' 'bash -s' <<'REMOTE'\n"), cmd)
+        assertEquals(1, Regex("(?m)^ssh ").findAll(cmd).count(), cmd)
+        assertEquals(1, Regex("(?m)^REMOTE$").findAll(cmd).count(), cmd)
+        assertTrue(cmd.contains("<<'REMOTE'\n"), cmd)
+        assertTrue(cmd.contains("set -euo pipefail\n"), cmd)
+        assertTrue(cmd.trimEnd().endsWith("REMOTE"), cmd)
+        assertTrue(cmd.contains("git clone --"), cmd)
         assertTrue(cmd.contains("configure-docker.sh --web-port '3131'"), cmd)
         assertTrue(cmd.contains("docker compose up -d --build"), cmd)
         assertFalse(cmd.contains("POSTGRES_PASSWORD"), cmd)
@@ -26,18 +32,49 @@ class ProjectInfoTest {
     }
 
     @Test
-    fun bareMetalCommandProvisionPostgresAndRunsInstaller() {
+    fun dockerCommandChecksEngineAndComposeBeforeChangingTheCheckout() {
+        val cmd = ProjectInfo.dockerCommand("/opt/rayomand", "3131", "root", host)
+        val engine = cmd.indexOf("docker info")
+        val compose = cmd.indexOf("docker compose version")
+        val clone = cmd.indexOf("git clone --")
+        assertTrue(engine >= 0 && compose > engine && clone > compose, cmd)
+        assertTrue(cmd.contains("Docker Engine is not running"), cmd)
+        assertTrue(cmd.contains("Docker Compose plugin is required"), cmd)
+    }
+
+    @Test
+    fun bareMetalCommandIsOneStrictPayloadWithHealthAwareProvisioning() {
         val cmd = ProjectInfo.bareMetalCommand("/opt/rayomand", "3131", "root", host)
-        assertTrue(cmd.contains("provision-postgres.sh"), cmd)
+        assertTrue(cmd.startsWith("ssh -- 'root@$host' 'bash -s' <<'REMOTE'\n"), cmd)
+        assertEquals(1, Regex("(?m)^ssh ").findAll(cmd).count(), cmd)
+        assertEquals(1, Regex("(?m)^REMOTE$").findAll(cmd).count(), cmd)
+        assertTrue(cmd.contains("set -euo pipefail\n"), cmd)
+        val provision = cmd.indexOf("sudo bash scripts/provision-postgres.sh")
+        val install = cmd.indexOf("install.sh --yes")
+        assertTrue(provision >= 0 && install > provision, cmd)
         assertTrue(cmd.contains("WEB_PORT='3131'"), cmd)
-        assertTrue(cmd.contains("install.sh --yes"), cmd)
         assertFalse(cmd.contains("POSTGRES_PASSWORD"), cmd)
+        assertFalse(cmd.contains("apt-get"), "package installation decisions belong to the probing provision script")
+        assertFalse(cmd.contains("dnf install"), "package installation decisions belong to the probing provision script")
+    }
+
+    @Test
+    fun copiedCommandsNeverEmbedGeneratedSecrets() {
+        for (cmd in listOf(
+            ProjectInfo.dockerCommand("/opt/rayomand", "3131", "root", host),
+            ProjectInfo.bareMetalCommand("/opt/rayomand", "3131", "root", host),
+        )) {
+            assertFalse(Regex("[0-9a-f]{64}").containsMatchIn(cmd), cmd)
+            assertFalse(cmd.contains("DATABASE_URL=postgresql://"), cmd)
+            assertFalse(cmd.contains("SETUP_TOKEN="), cmd)
+            assertFalse(cmd.contains("MAIL_SESSION_SECRET="), cmd)
+        }
     }
 
     @Test
     fun repeatedRunsPullInsteadOfCloningIntoAnExistingDirectory() {
         val cmd = ProjectInfo.dockerCommand("/opt/rayomand", "", "", "")
-        assertTrue(cmd.contains(".git'"), cmd)
+        assertTrue(cmd.contains("\"\$install_dir/.git\""), cmd)
         assertTrue(cmd.contains("pull --ff-only"), cmd)
         assertTrue(cmd.contains("'root@<your-server-ip>'"), cmd)
         assertTrue(cmd.contains("/opt/rayomand"), cmd)
@@ -55,11 +92,39 @@ class ProjectInfoTest {
     }
 
     @Test
-    fun userControlledValuesAreShellQuoted() {
+    fun userControlledDirectoryIsShellQuotedInsideThePayload() {
         val hostileDir = "/opt/rayomand'; touch /tmp/pwned; echo '"
-        val cmd = ProjectInfo.dockerCommand(hostileDir, "8080", "deploy", "203.0.113.10'; touch /tmp/pwned; echo '")
-        assertTrue(cmd.contains("'/opt/rayomand'\"'\"'; touch /tmp/pwned; echo '\"'\"'"), cmd)
+        val cmd = ProjectInfo.dockerCommand(hostileDir, "8080", "deploy", host)
+        assertTrue(cmd.contains("install_dir='/opt/rayomand'\"'\"'; touch /tmp/pwned; echo '\"'\"'"), cmd)
         assertTrue(cmd.contains("--web-port '8080'"), cmd)
         assertFalse(cmd.contains("sed -i"), cmd)
+    }
+
+    @Test
+    fun setupTokenCommandQuotesBenignAndHostileDirectories() {
+        assertEquals("sudo grep SETUP_TOKEN '/opt/rayomand/.env'", ProjectInfo.setupTokenCommand(""))
+        assertEquals("sudo grep SETUP_TOKEN '/opt/my app/.env'", ProjectInfo.setupTokenCommand("/opt/my app"))
+        val hostileDir = "/opt/rayomand'; touch /tmp/pwned; echo '"
+        val quotedPath = hostileDir.replace("'", "'\"'\"'") + "/.env"
+        assertEquals("sudo grep SETUP_TOKEN '$quotedPath'", ProjectInfo.setupTokenCommand(hostileDir))
+    }
+
+    @Test
+    fun sshOptionInjectionAndInvalidInputsAreRejected() {
+        assertFailsWith<IllegalArgumentException> {
+            ProjectInfo.dockerCommand("/opt/rayomand", "3131", "root", "-oProxyCommand=touch /tmp/pwned")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ProjectInfo.dockerCommand("/opt/rayomand", "3131", "-oProxyCommand=id", host)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ProjectInfo.dockerCommand("relative/path", "3131", "root", host)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ProjectInfo.dockerCommand("/opt/rayomand\nreboot", "3131", "root", host)
+        }
+        assertFalse(ProjectInfo.isValidHost("host; touch /tmp/pwned"))
+        assertFalse(ProjectInfo.isValidSshUser("root -oProxyCommand=id"))
+        assertTrue(ProjectInfo.isValidHost("[2001:db8::1]"))
     }
 }

@@ -50,11 +50,15 @@ fun InstallScreen(onBack: () -> Unit) {
     var webPort by remember { mutableStateOf("3131") }
     var copied by remember { mutableStateOf(false) }
     val portValid = ProjectInfo.isValidPort(webPort)
+    val hostValid = ProjectInfo.isValidHost(host)
+    val sshUserValid = ProjectInfo.isValidSshUser(sshUser)
+    val installDirValid = ProjectInfo.isValidInstallDir(installDir)
+    val inputsValid = portValid && hostValid && sshUserValid && installDirValid
 
-    val command = when (method) {
+    val command = if (inputsValid) when (method) {
         InstallMethod.Docker -> ProjectInfo.dockerCommand(installDir, webPort, sshUser, host)
         InstallMethod.BareMetal -> ProjectInfo.bareMetalCommand(installDir, webPort, sshUser, host)
-    }
+    } else ""
 
     Scaffold(
         topBar = {
@@ -98,6 +102,8 @@ fun InstallScreen(onBack: () -> Unit) {
                 label = { Text("Server IP or domain") },
                 placeholder = { Text("e.g. 203.0.113.10") },
                 singleLine = true,
+                isError = host.isNotEmpty() && !hostValid,
+                supportingText = { if (host.isNotEmpty() && !hostValid) Text("Use an IP address or DNS hostname.") },
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
@@ -106,6 +112,8 @@ fun InstallScreen(onBack: () -> Unit) {
                 value = sshUser, onValueChange = { sshUser = it; copied = false },
                 label = { Text("SSH user") },
                 singleLine = true,
+                isError = !sshUserValid,
+                supportingText = { if (!sshUserValid) Text("Use letters, digits, dots, underscores, or hyphens.") },
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
@@ -114,6 +122,8 @@ fun InstallScreen(onBack: () -> Unit) {
                 value = installDir, onValueChange = { installDir = it; copied = false },
                 label = { Text("Install directory") },
                 singleLine = true,
+                isError = !installDirValid,
+                supportingText = { if (!installDirValid) Text("Use an absolute path without control characters.") },
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
@@ -131,8 +141,8 @@ fun InstallScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text(
                 when (method) {
-                    InstallMethod.Docker -> "Runs PostgreSQL and the app together. DATABASE_URL is generated automatically; the stack publishes the web port and the built-in mail ports."
-                    InstallMethod.BareMetal -> "Installs PostgreSQL 14+ when missing, creates the database, writes DATABASE_URL, builds, and installs a systemd service. Node 18+ is required."
+                    InstallMethod.Docker -> "Requires Docker Engine running and the Docker Compose plugin. Runs PostgreSQL and the app together; DATABASE_URL and both secrets are generated on the server."
+                    InstallMethod.BareMetal -> "Probes existing PostgreSQL health and credentials before installing anything. Provisions PostgreSQL 14+ only when absent, then builds and installs systemd. Node 24.15+ is required."
                 },
                 fontSize = 12.sp, color = Color.Gray,
             )
@@ -142,7 +152,7 @@ fun InstallScreen(onBack: () -> Unit) {
                 Text("Command", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Spacer(Modifier.weight(1f))
                 TextButton(
-                    enabled = portValid,
+                    enabled = inputsValid,
                     onClick = {
                         clipboard.setText(AnnotatedString(command))
                         copied = true
@@ -160,7 +170,7 @@ fun InstallScreen(onBack: () -> Unit) {
                     .padding(14.dp),
             ) {
                 Text(
-                    command,
+                    command.ifEmpty { "Enter a valid server host, SSH user, install directory, and web port to generate the command." },
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     color = Color(0xFFE5E7EB),
@@ -177,7 +187,7 @@ fun InstallScreen(onBack: () -> Unit) {
                     Step("2", "Paste the SETUP_TOKEN printed by the installer to create the owner account.")
                     Step("3", "Studio → Mail: add your domain so the CMS can send email.")
                     Step("i", "SETUP_TOKEN works only until the first owner exists. MAIL_SESSION_SECRET is permanent; keep it private and unchanged.")
-                    Step("i", "Setup token:  sudo grep SETUP_TOKEN ${installDir.ifBlank { "/opt/rayomand" }}/.env")
+                    Step("i", "Setup token:  ${ProjectInfo.setupTokenCommand(installDir)}")
                 }
             }
 

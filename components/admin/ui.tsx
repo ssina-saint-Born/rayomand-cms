@@ -7,8 +7,8 @@ export function PageHeader({ title, action, }: {
     action?: React.ReactNode;
 }) {
     const { t: tr } = useI18n();
-    return (<div className="noma-page-heading">
-      <div><p className="noma-eyebrow">{tr("Your workspace")}</p><h1 className="text-rm-dark">{tr(title)}</h1></div>
+    return (<div className="ry-page-heading">
+      <div><p className="ry-eyebrow">{tr("Your workspace")}</p><h1 className="text-rm-dark">{tr(title)}</h1></div>
       {action}
     </div>);
 }
@@ -23,8 +23,8 @@ export function Notice({ type = "info", children, }: {
         error: "text-rm-red bg-red-50",
         warning: "text-rm-yellow bg-yellow-50",
     };
-    return (<div className={`noma-notice ${colors[type]}`} role={type === "error" ? "alert" : "status"}>
-      <span className="noma-notice-dot" aria-hidden="true"/><div>{typeof children === "string" ? tr(children) : children}</div>
+    return (<div className={`ry-notice ${colors[type]}`} role={type === "error" ? "alert" : "status"}>
+      <span className="ry-notice-dot" aria-hidden="true"/><div>{typeof children === "string" ? tr(children) : children}</div>
     </div>);
 }
 export function Spinner({ label = "Loading…" }: {
@@ -39,7 +39,7 @@ export function Spinner({ label = "Loading…" }: {
 export function EmptyState({ children }: {
     children: React.ReactNode;
 }) {
-    return (<div className="noma-empty">{children}</div>);
+    return (<div className="ry-empty">{children}</div>);
 }
 export function Card({ title, children, className = "", }: {
     title?: string;
@@ -48,9 +48,9 @@ export function Card({ title, children, className = "", }: {
 }) {
     const { t: tr } = useI18n();
     return (<div className={`rm-admin-card ${className}`}>
-      {title && (<div className="noma-card-heading text-rm-dark">
+      {title && (<div className="ry-card-heading text-rm-dark">
           {tr(title)}
         </div>)}
-      <div className="noma-card-content">{children}</div>
+      <div className="ry-card-content">{children}</div>
     </div>);
 }

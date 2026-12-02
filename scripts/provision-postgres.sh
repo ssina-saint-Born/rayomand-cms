@@ -2,15 +2,40 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env-file.sh
+env_file_reject_nul .env || exit 1
+
+database_url_probe() {
+    local url="$1"
+    if command -v psql >/dev/null 2>&1; then
+        psql "$url" -X -w -v ON_ERROR_STOP=1 -tAc "SELECT 1" >/dev/null 2>&1
+    elif command -v node >/dev/null 2>&1 && node -e "require.resolve('pg')" >/dev/null 2>&1; then
+        DATABASE_URL="$url" node scripts/db-preflight.mjs >/dev/null 2>&1
+    else
+        echo "Install psql (or npm dependencies for db-preflight) to verify DATABASE_URL credentials." >&2
+        return 1
+    fi
+}
 
 if [ -n "${DATABASE_URL:-}" ]; then
-    echo "DATABASE_URL is already set; leaving PostgreSQL unchanged."
+    database_url_validate "$DATABASE_URL"
+    configured_url="$CANONICAL_DATABASE_URL"
+    if ! database_url_probe "$configured_url"; then
+        echo "The supplied DATABASE_URL failed its PostgreSQL authentication/SELECT 1 check; leaving it unchanged." >&2
+        exit 1
+    fi
+    echo "DATABASE_URL authenticated successfully; leaving PostgreSQL unchanged."
     exit 0
 fi
 configured_url=$(env_get DATABASE_URL .env)
 case "$configured_url" in *replace-with-a-long-random-password*) configured_url="" ;; esac
 if [ -n "$configured_url" ]; then
-    echo "DATABASE_URL already exists; leaving the database unchanged."
+    database_url_validate "$configured_url"
+    configured_url="$CANONICAL_DATABASE_URL"
+    if ! database_url_probe "$configured_url"; then
+        echo "Existing DATABASE_URL failed its PostgreSQL authentication/SELECT 1 check; leaving the database and .env unchanged." >&2
+        exit 1
+    fi
+    echo "DATABASE_URL authenticated successfully; leaving the database unchanged."
     exit 0
 fi
 
@@ -41,44 +66,72 @@ run_as_postgres() {
     fi
 }
 
-if command -v apt-get >/dev/null 2>&1; then
-    "${SUDO[@]}" apt-get update
-    "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
-    "${SUDO[@]}" systemctl enable --now postgresql
-elif command -v dnf >/dev/null 2>&1; then
-    "${SUDO[@]}" dnf install -y postgresql-server postgresql-contrib
-    if [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then "${SUDO[@]}" postgresql-setup --initdb; fi
-    "${SUDO[@]}" systemctl enable --now postgresql
-elif command -v yum >/dev/null 2>&1; then
-    "${SUDO[@]}" yum install -y postgresql-server postgresql-contrib
-    if [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then "${SUDO[@]}" postgresql-setup --initdb; fi
-    "${SUDO[@]}" systemctl enable --now postgresql
-elif command -v apk >/dev/null 2>&1; then
-    "${SUDO[@]}" apk add --no-cache postgresql postgresql-contrib su-exec
-    if [ ! -f /var/lib/postgresql/data/PG_VERSION ]; then run_as_postgres initdb -D /var/lib/postgresql/data; fi
-    "${SUDO[@]}" rc-update add postgresql default
-    "${SUDO[@]}" rc-service postgresql start
-else
-    echo "Supported package managers: apt, dnf, yum, apk. Install PostgreSQL 14+ manually and set DATABASE_URL." >&2
+# Probe an existing local server before installing packages. A listening server
+# with broken administrative credentials is an error, not permission to replace
+# or reconfigure it.
+local_server_present=0
+local_admin_ready=0
+if command -v pg_isready >/dev/null 2>&1 && pg_isready -q; then
+    local_server_present=1
+fi
+if command -v psql >/dev/null 2>&1 && postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SELECT 1" >/dev/null 2>&1; then
+    local_server_present=1
+    local_admin_ready=1
+fi
+if [ "$local_server_present" -eq 1 ] && [ "$local_admin_ready" -eq 0 ]; then
+    echo "A local PostgreSQL server is present, but its health/administrative credential check failed." >&2
+    echo "Repair access or set a working DATABASE_URL; no packages or database settings were changed." >&2
     exit 1
 fi
 
+if [ "$local_admin_ready" -eq 0 ]; then
+    if command -v apt-get >/dev/null 2>&1; then
+        "${SUDO[@]}" apt-get update
+        "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
+        "${SUDO[@]}" systemctl enable --now postgresql
+    elif command -v dnf >/dev/null 2>&1; then
+        "${SUDO[@]}" dnf install -y postgresql-server postgresql-contrib
+        if [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then "${SUDO[@]}" postgresql-setup --initdb; fi
+        "${SUDO[@]}" systemctl enable --now postgresql
+    elif command -v yum >/dev/null 2>&1; then
+        "${SUDO[@]}" yum install -y postgresql-server postgresql-contrib
+        if [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then "${SUDO[@]}" postgresql-setup --initdb; fi
+        "${SUDO[@]}" systemctl enable --now postgresql
+    elif command -v apk >/dev/null 2>&1; then
+        "${SUDO[@]}" apk add --no-cache postgresql postgresql-contrib su-exec
+        if [ ! -f /var/lib/postgresql/data/PG_VERSION ]; then run_as_postgres initdb -D /var/lib/postgresql/data; fi
+        "${SUDO[@]}" rc-update add postgresql default
+        "${SUDO[@]}" rc-service postgresql start
+    else
+        echo "Supported package managers: apt, dnf, yum, apk. Install PostgreSQL 14+ manually and set DATABASE_URL." >&2
+        exit 1
+    fi
+fi
+
 for attempt in $(seq 1 30); do
-    if postgres_psql -tAc "SELECT 1" >/dev/null 2>&1; then break; fi
-    [ "$attempt" -lt 30 ] || { echo "PostgreSQL did not become ready." >&2; exit 1; }
+    if postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SELECT 1" >/dev/null 2>&1; then break; fi
+    [ "$attempt" -lt 30 ] || { echo "PostgreSQL did not become healthy or administrative authentication failed." >&2; exit 1; }
     sleep 1
 done
 
-database_port=$(postgres_psql -tAc "SHOW port")
-database_version=$(postgres_psql -tAc "SHOW server_version")
-database_major=${database_version%%.*}
+database_port=$(postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SHOW port")
+database_version=$(postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SHOW server_version")
+if ! [[ "$database_port" =~ ^[0-9]+$ ]] || [ "$database_port" -lt 1 ] || [ "$database_port" -gt 65535 ]; then
+    echo "PostgreSQL returned an invalid server port; refusing to write DATABASE_URL." >&2
+    exit 1
+fi
+if ! [[ "$database_version" =~ ^[0-9]+ ]]; then
+    echo "Could not determine the PostgreSQL server version; refusing to continue." >&2
+    exit 1
+fi
+database_major="${database_version%%.*}"
 if [ "$database_major" -lt 14 ]; then
     echo "PostgreSQL 14 or newer is required; installed server is $database_version." >&2
     echo "Upgrade PostgreSQL, then rerun this script." >&2
     exit 1
 fi
-password=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-postgres_psql -v ON_ERROR_STOP=1 <<SQL
+password=$(random_secret)
+postgres_psql -X -v ON_ERROR_STOP=1 <<SQL
 \set db_user 'rayomand'
 \set db_password '$password'
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'db_user', :'db_password')
@@ -91,12 +144,20 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'rayomand')
 \gexec
 SQL
 
+candidate_url="postgresql://rayomand:$password@127.0.0.1:$database_port/rayomand"
+database_url_validate "$candidate_url"
+candidate_url="$CANONICAL_DATABASE_URL"
+if ! database_url_probe "$candidate_url"; then
+    echo "The new rayomand role/database failed its authentication/SELECT 1 check; .env was not changed." >&2
+    exit 1
+fi
+
 setup_token=$(env_get SETUP_TOKEN .env)
 mail_secret=$(env_get MAIL_SESSION_SECRET .env)
 [ -n "$setup_token" ] || setup_token=$(random_secret)
 [ -n "$mail_secret" ] || mail_secret=$(random_secret)
 env_write .env \
-    "DATABASE_URL=postgresql://rayomand:$password@127.0.0.1:$database_port/rayomand" \
+    "DATABASE_URL=$candidate_url" \
     "SETUP_TOKEN=$setup_token" \
     "MAIL_SESSION_SECRET=$mail_secret"
-echo "PostgreSQL $database_version is ready. DATABASE_URL was written to .env automatically."
+echo "PostgreSQL $database_version is ready and authenticated. DATABASE_URL was written to private .env."

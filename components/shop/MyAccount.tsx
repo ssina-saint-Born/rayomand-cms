@@ -6,7 +6,12 @@ import Link from "next/link";
 import { api } from "@/lib/client";
 import { useStore } from "@/components/shop/StoreContext";
 import FreeDownloadButton from "@/components/shop/FreeDownloadButton";
-const TABS = ["Dashboard", "Orders", "Downloads", "Addresses", "Account details"];
+import AccountTickets from "@/components/shop/AccountTickets";
+import AccountCoupons from "@/components/shop/AccountCoupons";
+import AccountReferral from "@/components/shop/AccountReferral";
+import AccountNotifications from "@/components/shop/AccountNotifications";
+import TelegramIdentity from "@/components/shop/TelegramIdentity";
+const TABS = ["Dashboard", "Orders", "Downloads", "Tickets", "Coupons", "Referral", "Notifications", "Addresses", "Account details"];
 function AddrForm({ kind, title, addr, setField }: {
     kind: "billing" | "shipping";
     title: string;
@@ -24,12 +29,12 @@ function AddrForm({ kind, title, addr, setField }: {
       </div>
     </div>);
 }
-export default function MyAccount() {
+export default function MyAccount({ initialTicketId }: { initialTicketId?: number }) {
     const { t: tr, locale } = useI18n();
     const { money } = useStore();
     const [data, setData] = useState<any>(null);
     const [authed, setAuthed] = useState<boolean | null>(null);
-    const [tab, setTab] = useState("Dashboard");
+    const [tab, setTab] = useState(initialTicketId ? "Tickets" : "Dashboard");
     const [login, setLogin] = useState({ username: "", password: "" });
     const [loginErr, setLoginErr] = useState("");
     const [addr, setAddr] = useState<any>({ billing: {}, shipping: {} });
@@ -115,8 +120,8 @@ export default function MyAccount() {
         <h1 className="text-3xl font-extrabold">{tr("My account")}</h1>
         <p className="text-sm text-shop-muted">{tr("Hello")}{" "}<strong className="text-shop-ink">{u.display_name}</strong> · <button className="text-shop-purple font-semibold hover:underline" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); window.location.href = "/collection"; }}>{tr("Log out")}</button></p>
       </div>
-      <div className="noma-tab-strip" aria-label={tr("Account sections")}>
-        {TABS.map((t) => (<button key={t} onClick={() => setTab(t)} className="noma-tab" aria-pressed={tab === t}>{tr(t)}</button>))}
+      <div className="ry-tab-strip" aria-label={tr("Account sections")}>
+        {TABS.map((t) => (<button key={t} onClick={() => setTab(t)} className="ry-tab" aria-pressed={tab === t}>{tr(t)}</button>))}
       </div>
 
       {tab === "Dashboard" && (<div className="grid sm:grid-cols-3 gap-4">
@@ -172,6 +177,11 @@ export default function MyAccount() {
             </div>)}
         </div>)}
 
+      {tab === "Tickets" && <AccountTickets initialTicketId={initialTicketId} />}
+      {tab === "Coupons" && <AccountCoupons />}
+      {tab === "Referral" && <AccountReferral />}
+      {tab === "Notifications" && <AccountNotifications />}
+
       {tab === "Addresses" && (<form onSubmit={saveAddresses} className="space-y-4">
           <div className="grid lg:grid-cols-2 gap-4">
             <AddrForm kind="billing" title={tr("Billing address")} addr={addr} setField={setAddrField}/>
@@ -184,7 +194,7 @@ export default function MyAccount() {
       {tab === "Account details" && (<div className="shop-card p-5 max-w-lg space-y-3 text-sm">
           <p><span className="text-shop-muted">{tr("Username:")}</span> <strong>{u.username}</strong></p>
           <p><span className="text-shop-muted">{tr("Display name:")}</span> <strong>{u.display_name}</strong></p>
-          <p><span className="text-shop-muted">{tr("Email:")}</span> <strong>{u.email}</strong></p>
+          <p><span className="text-shop-muted">{tr("Email:")}</span> <strong>{u.email || "—"}</strong></p>
           <form onSubmit={saveMobile} className="pt-3 border-t border-shop-border space-y-2">
             <label className="block">
               <span className="text-shop-muted">{tr("Mobile number")} <span className="text-shop-red">*</span></span>
@@ -194,6 +204,7 @@ export default function MyAccount() {
             {mobileMsg && <p className={`text-sm font-semibold ${mobileErr ? "text-shop-red" : "text-shop-green"}`}>{tr(mobileMsg)}</p>}
             <button className="shop-btn shop-btn-primary" type="submit">{tr("Save mobile")}</button>
           </form>
+          <TelegramIdentity />
           <p className="text-xs text-shop-muted pt-2">{tr("Profile fields are managed on your workspace")}{" "}<Link href="/studio/profile" className="text-shop-purple underline">{tr("profile screen")}</Link>.</p>
         </div>)}
     </div>);

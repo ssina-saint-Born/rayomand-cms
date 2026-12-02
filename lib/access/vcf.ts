@@ -5,8 +5,6 @@ import { Mobile } from "@/lib/access/mobile";
 import { getAccessOption } from "@/lib/access/settings";
 import type { ExportUser } from "./export-users";
 
-// Mirrors the core integration\Exports\VCF::generate() (vCard 3.0).
-
 const ROLE_LABELS: Record<string, string> = {
     administrator: "مدیر",
     editor: "ویرایشگر",

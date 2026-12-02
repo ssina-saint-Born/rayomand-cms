@@ -9,12 +9,12 @@ export interface SendResult {
     updated: Record<string, boolean>;
 }
 
-// Replace {{otp}} / {{code}} with the numeric code (the access layer SMSService::replace_code).
+// Replace {{otp}} / {{code}} with the numeric code.
 export function replaceCode(message: string, code: number): string {
     return String(message).replace(/\{\{\s*(otp|code)\s*\}\}/gi, String(code));
 }
 
-// --- SMS via the configured sentinel gateway ---
+// --- SMS via the configured gateway ---
 export async function sendTestSms(mobile: string, code: number): Promise<boolean> {
     const gateway = String(await getAccessOption("sms.gateway", "none"));
     if (gateway === "none" || !gateway)
@@ -38,7 +38,7 @@ async function sendSmsCode(mobile: string, code: number): Promise<boolean> {
 async function sendViaGateway(gateway: string, mobile: string, message: string): Promise<boolean> {
     const G = gateway.toLowerCase();
     if (G === "logger" || G === "test" || G === "log") {
-        console.log("[sentinel:sms]", mobile, message);
+        console.log("[rayomand:sms]", mobile, message);
         return true;
     }
 
@@ -210,7 +210,7 @@ async function sendCallCode(mobile: string, code: number): Promise<boolean> {
     const r = await curlPost("https://service.zohal.io/api/v0/services/inquiry/voice_otp", JSON.stringify(data), [
         "Content-Type: application/json",
         "Authorization: Bearer " + apiKey,
-        "zohal-reseller-id: sentinel",
+        "zohal-reseller-id: rayomand",
     ]);
     if (r?.result === 1)
         return true;
@@ -245,9 +245,8 @@ export async function baleEnabled(): Promise<boolean> {
     return !!(token && botId);
 }
 
-// Resolve the channels available for an identifier, mirroring
-// ChannelService::get_channels(): bale first when configured, then voice call
-// as an SMS fallback once a recent OTP already went out by SMS.
+// Prefer Bale when configured, then use a voice call as the SMS fallback once a
+// recent OTP has already been sent by SMS.
 export async function getChannels(identifierValue: string, isMobile: boolean): Promise<string[]> {
     if (!isMobile)
         return ["email"];
@@ -312,7 +311,7 @@ export async function sendOtp(_otpId: number, identifierValue: string, code: num
         }
         catch (e) {
             // log and keep the channel as failed
-            console.error("[sentinel:channel]", channel, (e as Error).message);
+            console.error("[rayomand:channel]", channel, (e as Error).message);
         }
     }
     const sent = Object.keys(results).filter((c) => results[c]);

@@ -172,8 +172,14 @@ export default function WebmailClient() {
     const toggleFlag = async (detail: Detail) => {
         const next = !detail.flagged;
         setOpen({ ...detail, flagged: next });
-        await api(`/api/webmail/messages/${detail.id}`, { method: "PATCH", body: JSON.stringify({ flagged: next }) });
-        setMessages((prev) => prev.map((m) => m.id === detail.id ? { ...m, flagged: next } : m));
+        try {
+            await api(`/api/webmail/messages/${detail.id}`, { method: "PATCH", body: JSON.stringify({ flagged: next }) });
+            setMessages((prev) => prev.map((m) => m.id === detail.id ? { ...m, flagged: next } : m));
+        }
+        catch (error: any) {
+            setOpen(detail);
+            setNotice({ type: "error", text: error.message });
+        }
     };
 
     const startReply = (detail: Detail, mode: "reply" | "forward") => {

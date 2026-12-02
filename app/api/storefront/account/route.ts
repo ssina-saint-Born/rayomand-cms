@@ -10,17 +10,17 @@ export async function GET() {
     const user = (await currentUser());
     if (!user)
         return fail("Unauthorized", 401);
-    const som = (await getDownloadsSettings());
-    const me = { id: user.id, username: user.username, email: user.email, role: user.role };
+    const downloads = (await getDownloadsSettings());
+    const me = user;
     return ok({
         user: { id: user.id, username: user.username, email: user.email, display_name: user.display_name },
         profile: (await getCustomerProfile(user.id)),
         orders: (await customerOrders(user.id)),
         freeDownloads: (await getShopSettings()).enable_downloads ? (await freeDownloadsForUser(me)) : [],
-        history: som.download_history_enable ? (await downloadHistory(user.id)) : [],
-        historyEnabled: !!som.download_history_enable,
-        historyTitle: som.download_history_title || "My Free Downloads",
-        historyMessage: som.download_history_message || "",
+        history: downloads.download_history_enable ? (await downloadHistory(me)) : [],
+        historyEnabled: !!downloads.download_history_enable,
+        historyTitle: downloads.download_history_title || "My Free Downloads",
+        historyMessage: downloads.download_history_message || "",
     });
 }
 export async function PUT(req: Request) {

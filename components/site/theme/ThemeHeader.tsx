@@ -2,14 +2,17 @@ import Link from "next/link";
 import type { ActiveTheme } from "@/lib/theme/spec";
 import type { SiteSettings } from "@/lib/options";
 import type { Menu } from "@/lib/types";
+import type { LanguageLink } from "@/lib/languages";
 import BrandMark from "@/components/BrandMark";
 import LanguageSwitch from "@/components/LanguageProvider";
+import LanguageSwitcher from "@/components/site/LanguageSwitcher";
 import { getTranslator } from "@/lib/i18n-server";
 
-export default function ThemeHeader({ theme, settings, menu }: {
+export default function ThemeHeader({ theme, settings, menu, langLinks = [] }: {
     theme: ActiveTheme;
     settings: SiteSettings;
     menu: Menu | null;
+    langLinks?: LanguageLink[];
 }) {
     const tr = getTranslator();
     const items = menu?.items || [];
@@ -26,6 +29,7 @@ export default function ThemeHeader({ theme, settings, menu }: {
                     </span>
                 </Link>
                 <nav className="rm-theme-nav" aria-label={tr("Site navigation")}>
+                    <LanguageSwitcher links={langLinks} />
                     {theme.layout.showLanguage && <LanguageSwitch />}
                     {items.map((it) => <Link key={it.id} href={it.url}>{it.label}</Link>)}
                     <Link href="/collection">{tr("Collection")}</Link>

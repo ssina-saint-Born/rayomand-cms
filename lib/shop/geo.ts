@@ -10,8 +10,7 @@ export interface GeoProvince {
   cities: GeoCity[];
 }
 
-// Iran's administrative divisions, ported from the Persian Commerce
-// address module (province codes match Commerce's `IR:XX` state codes).
+// Province codes preserve the stored `IR:XX` state-code format.
 const provinces: GeoProvince[] = raw.provinces.map((p) => ({
   code: p.code,
   name: p.name,

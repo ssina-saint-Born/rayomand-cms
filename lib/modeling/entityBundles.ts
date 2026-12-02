@@ -1,6 +1,6 @@
 import { getDb, now, withTransaction } from "../db";
 import { getContentType } from "./contentTypes";
-import { entityTypeForTable, entityExists, EntityTypeDef } from "./entityTypes";
+import { entityTypeForTable, entityExists, resolveBundleEntityType, EntityTypeDef } from "./entityTypes";
 
 // Associates a content entity with a bundle (bundle concept). One
 // entity belongs to exactly one bundle at a time; reassigning moves it.
@@ -21,6 +21,7 @@ export async function setEntityBundle(entityTable: string, entityId: number, con
     if (!(await entityExists(et, entityId))) throw new Error("Entity does not exist.");
     const ct = await getContentType(contentTypeId);
     if (!ct) throw new Error("Content type not found.");
+    if (resolveBundleEntityType(ct).table !== et.table) throw new Error("Content type does not match this entity table.");
     await db.execute(
       "INSERT INTO model_entity_bundles (entity_table,entity_type,entity_id,content_type_id,created_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (entity_table,entity_id) DO UPDATE SET entity_type=EXCLUDED.entity_type, content_type_id=EXCLUDED.content_type_id",
       entityTable, et.id, entityId, contentTypeId, now(),

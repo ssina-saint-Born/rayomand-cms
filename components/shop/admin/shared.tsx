@@ -71,9 +71,9 @@ export function Toggle({ checked, onChange, label }: {
     label: string;
 }) {
     const { t: tr } = useI18n();
-    return (<label className="noma-switch select-none">
+    return (<label className="ry-switch select-none">
       <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)}/>
-      <span className="noma-switch-track" aria-hidden="true"/>
+      <span className="ry-switch-track" aria-hidden="true"/>
       <span>{tr(label)}</span>
     </label>);
 }
@@ -83,9 +83,9 @@ export function ShopHeader({ title, sub, action }: {
     action?: React.ReactNode;
 }) {
     const { t: tr } = useI18n();
-    return (<div className="noma-page-heading">
+    return (<div className="ry-page-heading">
       <div>
-        <p className="noma-eyebrow">{tr("Rayomand CMS commerce")}</p>
+        <p className="ry-eyebrow">{tr("Rayomand CMS commerce")}</p>
         <h1 className="text-rm-dark">{tr(title)}</h1>
         {sub && <p className="text-sm text-rm-muted mt-2">{tr(sub)}</p>}
       </div>
@@ -99,8 +99,8 @@ export function StatCard({ label, value, tone = "#656080", sub }: {
     sub?: string;
 }) {
     const { t: tr } = useI18n();
-    return (<div className="rm-admin-card noma-stat">
-      <span className="noma-stat-tone" style={{ background: tone }} aria-hidden="true"/>
+    return (<div className="rm-admin-card ry-stat">
+      <span className="ry-stat-tone" style={{ background: tone }} aria-hidden="true"/>
       <p className="text-xs font-medium text-rm-muted pe-8">{tr(label)}</p>
       <p className="text-rm-dark mt-3">{value}</p>
       {sub && <p className="text-xs text-rm-muted mt-2 leading-relaxed">{tr(sub)}</p>}
@@ -112,7 +112,7 @@ export function ErrorNote({ error }: {
     const { t: tr } = useI18n();
     if (!error)
         return null;
-    return <div className="noma-notice bg-red-50 text-rm-red" role="alert"><span className="noma-notice-dot" aria-hidden="true"/>{tr(error)}</div>;
+    return <div className="ry-notice bg-red-50 text-rm-red" role="alert"><span className="ry-notice-dot" aria-hidden="true"/>{tr(error)}</div>;
 }
 export function OkNote({ msg }: {
     msg: string;
@@ -120,5 +120,5 @@ export function OkNote({ msg }: {
     const { t: tr } = useI18n();
     if (!msg)
         return null;
-    return <div className="noma-notice bg-green-50 text-rm-green" role="status"><span className="noma-notice-dot" aria-hidden="true"/>{tr(msg)}</div>;
+    return <div className="ry-notice bg-green-50 text-rm-green" role="status"><span className="ry-notice-dot" aria-hidden="true"/>{tr(msg)}</div>;
 }

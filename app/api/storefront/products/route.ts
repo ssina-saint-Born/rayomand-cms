@@ -1,10 +1,13 @@
 import { ok, num } from "@/lib/api";
 import { listProducts } from "@/lib/shop/products";
+import { currentUser } from "@/lib/auth";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
     const p = new URL(req.url).searchParams;
+    const user = await currentUser();
     const result = (await listProducts({
+        viewer: user,
         search: p.get("search") || undefined,
         category: p.get("category") || undefined,
         tag: p.get("tag") || undefined,

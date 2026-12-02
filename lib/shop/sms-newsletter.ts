@@ -2,9 +2,9 @@ import { getDb, withTransaction } from "../db";
 import { getSmsSettings, maybeBool, modifyMobile, parseCustomGroups, productSmsSetting, validateMobile } from "./sms";
 import { getProductSmsMeta, getProductSmsMetaMap, saveProductSmsMeta } from "./sms";
 
-// Contacts::get_groups(): the automatic groups plus the per-product custom ones.
-// `check` skips groups the product's current state makes irrelevant (on sale /
-// in stock / low stock), `cond` only includes globally enabled notifications.
+// Combine automatic groups with per-product custom groups. `check` skips groups
+// made irrelevant by current sale/stock state; `cond` includes only globally
+// enabled notifications.
 export async function smsGroups(productId: number, check = true, cond = true): Promise<Record<string, string>> {
     const settings = await getSmsSettings();
     const product = await getDb().one("SELECT id, type, stock_status, stock_quantity, manage_stock, regular_price, sale_price FROM products WHERE id=$1", productId);
@@ -54,8 +54,7 @@ export async function contactFor(productId: number, mobile: string) {
     return getDb().one("SELECT * FROM sms_contacts WHERE product_id=$1 AND mobile=$2", productId, m);
 }
 
-// Contacts::get_contacts_mobile(): LIKE matching keeps the plugin's behaviour
-// where a stored mobile may carry a prefix.
+// Substring matching also finds stored mobiles that carry a prefix.
 export async function contactsMobile(productId: number, group: string): Promise<string[]> {
     const rows = await getDb().many("SELECT mobile FROM sms_contacts WHERE product_id=$1 AND groups LIKE $2", productId, `%${group}%`);
     return Array.from(new Set(rows.map((r: any) => String(r.mobile)).filter(Boolean)));
@@ -117,7 +116,6 @@ export async function listContacts(q: { productId?: number; search?: string; pag
     return { items, total, pages: Math.max(1, Math.ceil(total / perPage)) };
 }
 
-// SubscriptionAPI::subscribe() — the storefront newsletter form.
 export async function subscribeNewsletter(input: { productId: number; mobile: string; groups: unknown; loggedIn: boolean }) {
     const settings = await getSmsSettings();
     const productId = Number(input.productId);

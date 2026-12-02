@@ -3,11 +3,11 @@ import { getSettings } from "@/lib/options";
 import { resolveActiveTheme } from "@/lib/theme/resolve";
 import { blocksToPlainText } from "@/lib/blocks";
 import { getLocale } from "@/lib/i18n-server";
+import { currentUser } from "@/lib/auth";
 
 // Headless route 3: a read-only JSON API for a separate frontend. It exposes
-// the same published content the declarative theme renders, plus the active
-// theme tokens so a client can mirror the palette. Nothing here is
-// authenticated; only published posts and public settings are returned.
+// published content filtered for the current viewer, plus public theme tokens.
+// Anonymous readers keep legacy access to unbundled and unconfigured content.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ function cors(): Record<string, string> {
     return {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
     };
 }
 
@@ -34,8 +34,9 @@ export async function GET(req: Request) {
 
     const settings = await getSettings();
     const { theme } = await resolveActiveTheme(settings.theme);
+    const viewer = await currentUser();
     const { items, total } = await listPosts({
-        type: "post", status: "publish", page, perPage, search: search || undefined, category, tag,
+        type: "post", status: "publish", page, perPage, search: search || undefined, category, tag, viewer,
     });
 
     return Response.json({
