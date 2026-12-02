@@ -26,6 +26,14 @@ vendor/data/
 .data/
 dist/
 
-# Extracted reference plugin sources (never shipped)
-.ref/
+# ── Extracted third-party plugin sources (reference material only) ──────────
+# These hold other vendors' code (Instagram Feed Pro, Tutor Pro, wpForo,
+# Smush). Their licenses are "non-distributable", so they must never reach the
+# repository. They are local audit material, not part of this application.
+# The pre-commit hook in hooks/ is the second line of defence.
 _source/
+.ref/
+.data/
+*-source/
+source-*/
+*.sbipkg
