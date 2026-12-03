@@ -87,9 +87,26 @@ async function waitFor(check, message = 'Condition was not met', timeout = 10000
 
 function makeClient(initialCookies = new Map()) {
   const jar = new Map(initialCookies);
+  // Priority 2 — a real browser never posts without the double-submit CSRF
+  // token, so this client fetches one the way the app does and echoes it back.
+  const csrfHeader = async (extraHeaders) => {
+    if (extraHeaders['x-csrf-token'] || extraHeaders['x-rm-internal']) return extraHeaders;
+    const response = await fetch(origin + '/api/csrf', {
+      // The cookie jar must travel with this call too, or the middleware hands
+      // back a brand-new device cookie and the test loses its identity.
+      headers: { Origin: origin, ...(jar.size ? { Cookie: [...jar].map(([key, value]) => `${key}=${value}`).join('; ') } : {}) },
+    });
+    for (const cookie of response.headers.getSetCookie()) {
+      const [key, ...value] = cookie.split(';')[0].split('=');
+      jar.set(key, value.join('='));
+    }
+    const body = await response.json().catch(() => ({}));
+    return body.token ? { ...extraHeaders, 'x-csrf-token': body.token } : extraHeaders;
+  };
   return {
     jar,
     async request(url, method = 'GET', body, extraHeaders = {}) {
+      const headers = method === 'GET' ? extraHeaders : await csrfHeader(extraHeaders);
       const response = await fetch(origin + url, {
         method,
         redirect: 'manual',
@@ -97,7 +114,7 @@ function makeClient(initialCookies = new Map()) {
           'Content-Type': 'application/json',
           Origin: origin,
           ...(jar.size ? { Cookie: [...jar].map(([key, value]) => `${key}=${value}`).join('; ') } : {}),
-          ...extraHeaders,
+          ...headers,
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -167,7 +184,7 @@ try {
     const firstPayload = jwtPayload(first.jwt);
     const replayPayload = jwtPayload(replay.jwt);
     assert.match(replay.code, /^\d{4,6}$/);
-    assert.equal(replayPayload.otp_id, firstPayload.otp_id);
+  assert.equal(replayPayload.otp_id, firstPayload.otp_id);
     assert.equal(replayPayload.otp_type, 'register');
     const row = await otpRow(replayPayload.otp_id);
     assert.equal(row.type, 'register');

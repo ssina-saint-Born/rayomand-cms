@@ -100,7 +100,7 @@ export async function POST(req: Request) {
             }
             else {
                 data.ttl = ttl;
-                data.jwt = jwtEncode({ otp_id: current.id, otp_type: current.scope }, ttl);
+                data.jwt = await jwtEncode({ otp_id: current.id, otp_type: current.scope }, ttl);
             }
 
             const sent: string[] = [];

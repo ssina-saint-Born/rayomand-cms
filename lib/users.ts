@@ -1,5 +1,7 @@
 import { getDb, withTransaction } from "./db";
 import type { User } from "./types";
+import { recordSecurityEvent } from "./security/audit-log";
+import { currentUser } from "./auth";
 export async function listUsers(): Promise<User[]> {
     return (await getDb().many("SELECT id,username,email,display_name,role,bio,created_at FROM users ORDER BY id ASC")) as User[];
 }
@@ -44,14 +46,48 @@ export async function updateUser(id: number, data: Partial<{
     }
     if (!fields.length)
         return;
+    const before = fields.some((field) => field.startsWith("role=")) || fields.some((field) => field.startsWith("password_hash="))
+        ? (await getDb().one("SELECT role FROM users WHERE id=$1", id)) as { role: string } | undefined
+        : undefined;
     values.push(id);
     (await getDb().execute(`UPDATE users SET ${fields.join(",")} WHERE id=$${values.length}`, ...values));
+
+    // Priority 7 — an authority change (role, or the credential itself) is
+    // recorded with who made it and what the target's role was beforehand.
+    if (data.role !== undefined || data.password_hash !== undefined) {
+        try {
+            const actor = await currentUser();
+            await recordSecurityEvent({
+                event: "role.changed",
+                actorUserId: actor?.id ?? null,
+                actorUsername: actor?.username ?? "",
+                targetType: "user",
+                targetId: id,
+                detail: data.role !== undefined
+                    ? { previous_role: before?.role ?? null, new_role: data.role }
+                    : { credential_updated: true },
+            });
+        } catch { /* an audit failure must not fail the update */ }
+    }
 }
 export async function deleteUser(id: number): Promise<void> {
-    return withTransaction(async () => {
+    const removed = (await getDb().one("SELECT username, role FROM users WHERE id=$1", id)) as { username: string; role: string } | undefined;
+    await withTransaction(async () => {
         (await getDb().execute("DELETE FROM users WHERE id=$1", id));
         (await getDb().execute("DELETE FROM sessions WHERE user_id=$1", id));
     });
+    // Priority 7 — account deletions are recorded with who removed whom.
+    try {
+        const actor = await currentUser();
+        await recordSecurityEvent({
+            event: "record.deleted",
+            actorUserId: actor?.id ?? null,
+            actorUsername: actor?.username ?? "",
+            targetType: "user",
+            targetId: id,
+            detail: { removed_username: removed?.username ?? null, removed_role: removed?.role ?? null },
+        });
+    } catch { /* an audit failure must not fail the deletion */ }
 }
 export async function countUsers(): Promise<number> {
     const r = (await getDb().one("SELECT COUNT(*) AS c FROM users")) as {

@@ -1,4 +1,6 @@
 import { getDb } from "./db";
+import { recordSecurityEvent } from "./security/audit-log";
+import { currentUser } from "./auth";
 export async function getOption(name: string, fallback = ""): Promise<string> {
     const row = (await getDb().one("SELECT value FROM options WHERE name=$1", name)) as {
         value: string;
@@ -7,6 +9,20 @@ export async function getOption(name: string, fallback = ""): Promise<string> {
 }
 export async function setOption(name: string, value: string | number): Promise<void> {
     (await getDb().execute("INSERT INTO options (name,value) VALUES ($1,$2) ON CONFLICT (name) DO UPDATE SET value=EXCLUDED.value", name, String(value)));
+    // Priority 7 — every configuration write is recorded. The value itself is
+    // not: only the key that changed, so secrets stay out of the log.
+    let actor = null;
+    try {
+        actor = await currentUser();
+    } catch { /* called outside a request scope, e.g. a setup script */ }
+    await recordSecurityEvent({
+        event: "settings.changed",
+        actorUserId: actor?.id ?? null,
+        actorUsername: actor?.username ?? "",
+        targetType: "option",
+        targetId: name,
+        detail: { name },
+    });
 }
 export async function getAllOptions(): Promise<Record<string, string>> {
     let rows: { name: string; value: string }[];

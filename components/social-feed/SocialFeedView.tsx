@@ -25,7 +25,7 @@ function itemStyle(item: any): React.CSSProperties {
   };
 }
 
-export default function SocialFeedView({ slug, initial }: { slug: string; initial?: SocialFeedPayload }) {
+export default function SocialFeedView({ slug, initial, nonce }: { slug: string; initial?: SocialFeedPayload; nonce?: string }) {
   const [payload, setPayload] = useState<SocialFeedPayload | null>(initial || null);
   const [error, setError] = useState("");
   const [offset, setOffset] = useState(0);
@@ -71,7 +71,7 @@ export default function SocialFeedView({ slug, initial }: { slug: string; initia
 
   return (
     <div ref={root} className={`rm-socialfeed rm-socialfeed-${feed.layout} rm-socialfeed-theme-${feed.theme}`} style={{ background: feed.background, ["--rm-social-gap" as any]: `${Number(feed.spacing || 12)}px`, ["--rm-social-columns" as any]: Number(feed.columns || 3) }}>
-      {acceptedCss && <style>{`${root.current ? ".rm-socialfeed" : ""}{${acceptedCss}}`}</style>}
+      {acceptedCss && <style nonce={nonce}>{`${root.current ? ".rm-socialfeed" : ""}{${acceptedCss}}`}</style>}
       {feed.showHeader ? (
         <header className="rm-socialfeed-head">
           <div><h2>{feed.title}</h2>{feed.description && <p>{feed.description}</p>}</div>

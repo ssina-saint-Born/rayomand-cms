@@ -259,6 +259,11 @@ export async function recordView(id: number, viewerId = 0): Promise<void> {
 export async function setTopicFlag(id: number, flag: "closed" | "solved" | "private" | "status", value: any): Promise<void> {
   const topic = await getTopic(id);
   if (!topic) return;
+  // The flag becomes part of the statement, so it is checked here rather than
+  // trusting every caller to have done it: an unknown flag is refused instead
+  // of reaching the query builder.
+  const TOPIC_FLAGS = new Set(["closed", "solved", "private", "status"]);
+  if (!TOPIC_FLAGS.has(String(flag))) throw new Error("Invalid topic flag");
   const column = flag === "status" ? "status" : flag;
   const normalized = flag === "status"
     ? String(value || "approved")

@@ -11,6 +11,9 @@ import { LEARNING_MIGRATIONS } from "./learning/migration";
 import { SOCIAL_FEED_MIGRATIONS } from "./social-feed/migration";
 import { CHATDESK_MIGRATIONS } from "./chatdesk/migration";
 import { MCP_MIGRATIONS } from "./mcp/migration";
+import { ACCESS_KEY_MIGRATIONS } from "./access/jwt-keys";
+import { AUDIT_MIGRATIONS } from "./security/audit-log";
+import { TWO_FACTOR_MIGRATIONS } from "./security/two-factor";
 types.setTypeParser(20, Number);
 types.setTypeParser(1700, Number);
 const state = globalThis as unknown as {
@@ -1078,7 +1081,7 @@ async function initialize(): Promise<void> {
                     `);
                     await client.query("INSERT INTO schema_migrations (version) VALUES (31)");
                 }
-                for (const migration of [...DISCOVERY_MIGRATIONS, ...POST_PASSWORD_MIGRATIONS, ...IMAGE_MIGRATIONS, ...ASSEMBLY_MIGRATIONS, ...LEARNING_MIGRATIONS, ...SOCIAL_FEED_MIGRATIONS, ...CHATDESK_MIGRATIONS, ...MCP_MIGRATIONS]) {
+                for (const migration of [...DISCOVERY_MIGRATIONS, ...POST_PASSWORD_MIGRATIONS, ...IMAGE_MIGRATIONS, ...ASSEMBLY_MIGRATIONS, ...LEARNING_MIGRATIONS, ...SOCIAL_FEED_MIGRATIONS, ...CHATDESK_MIGRATIONS, ...MCP_MIGRATIONS, ...ACCESS_KEY_MIGRATIONS, ...AUDIT_MIGRATIONS, ...TWO_FACTOR_MIGRATIONS]) {
                     const discovered = await client.query("SELECT version FROM schema_migrations WHERE version=$1", [migration.version]);
                     if (!discovered.rowCount) {
                         await client.query(migration.sql);

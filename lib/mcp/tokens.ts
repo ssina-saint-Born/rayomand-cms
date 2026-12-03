@@ -2,6 +2,7 @@ import { getDb, now } from "../db";
 import { issueApiToken, resolveApiTokenRecord, revokeApiToken } from "../api-tokens";
 import { MCP_DEFAULT_SCOPES, isValidScope, normalizeScopes, scopeAllows } from "./scopes";
 import type { Role, User } from "../types";
+import { recordSecurityEvent } from "../security/audit-log";
 
 export const MCP_TOKEN_KIND = "mcp";
 export const MCP_DEFAULT_TTL_DAYS = 90;
@@ -47,6 +48,15 @@ export async function createMcpToken(input: {
          FROM api_tokens t LEFT JOIN users u ON u.id=t.user_id WHERE t.id=$1`,
         issued.id,
     );
+    // Priority 7 — an agent credential that can act as a human is worth knowing
+    // about. The token itself is never written to the log.
+    void recordSecurityEvent({
+        event: "token.issued",
+        actorUserId: input.userId,
+        targetType: "mcp_token",
+        targetId: issued.id,
+        detail: { name: String(input.name || "MCP agent").slice(0, 120), scopes },
+    });
     return { token: issued.token, ...summarize(row) };
 }
 
@@ -61,7 +71,17 @@ export async function listMcpTokens(): Promise<McpTokenSummary[]> {
 }
 
 export async function revokeMcpToken(id: number): Promise<boolean> {
-    return revokeApiToken(id);
+    const revoked = await revokeApiToken(id);
+    if (revoked) {
+        // Priority 7 — revoking an agent credential is recorded so a later
+        // investigation can tell when the door was closed.
+        void recordSecurityEvent({
+            event: "token.revoked",
+            targetType: "mcp_token",
+            targetId: id,
+        });
+    }
+    return revoked;
 }
 
 export interface McpIdentity {

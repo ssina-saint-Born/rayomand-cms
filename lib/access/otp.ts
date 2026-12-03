@@ -74,7 +74,7 @@ export async function createOtp(identifier: Identifier, channels: string[], type
                 return { error: `برای دریافت کد تایید ${ttl} ثانیه دیگر تلاش کنید.` };
             }
             const ttl = Math.max(1, Math.floor((new Date(current.expires_at).getTime() - Date.now()) / 1000));
-            return { jwt: jwtEncode({ otp_id: current.id, otp_type: type }, ttl), sent: successfulChannels(current.channels), created: false };
+            return { jwt: await jwtEncode({ otp_id: current.id, otp_type: type }, ttl), sent: successfulChannels(current.channels), created: false };
         }
 
         const hourAgo = new Date(Date.now() - 3600000).toISOString();
@@ -119,7 +119,7 @@ export async function createOtp(identifier: Identifier, channels: string[], type
     try {
         const result = await sendOtp(otpId, identifierValue, reservation.code!, reservation.channels!);
         await db.execute("UPDATE access_otp SET channels=$1 WHERE id=$2", JSON.stringify(result.updated), otpId);
-        return [jwtEncode({ otp_id: otpId, otp_type: type }), result.sent, true];
+        return [await jwtEncode({ otp_id: otpId, otp_type: type }), result.sent, true];
     } catch (error) {
         await db.execute("DELETE FROM access_otp WHERE id=$1", otpId);
         throw error;
@@ -129,7 +129,7 @@ export async function createOtp(identifier: Identifier, channels: string[], type
 export async function verifyOtp(jwt: string, code: string, expectedTypes: string[] = [OTP_TYPE_LOGIN, OTP_TYPE_REGISTER]): Promise<number> {
     let payload: Record<string, any>;
     try {
-        payload = jwtDecode(jwt);
+        payload = await jwtDecode(jwt);
     } catch {
         throw new Error("کد تایید معتبر نمی‌باشد.");
     }

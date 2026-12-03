@@ -26,7 +26,7 @@ export async function POST(req: Request) {
         const userId = await verifyOtp(jwt, code, [OTP_TYPE_FORGET]);
         const resetKey = await issuePasswordResetKey(userId);
         return accessOk(null, {
-            jwt: jwtEncode({ user_id: userId }, 3600),
+            jwt: await jwtEncode({ user_id: userId }, 3600),
             reset_key: resetKey,
         });
     }

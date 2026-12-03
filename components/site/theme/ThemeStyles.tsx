@@ -1,6 +1,7 @@
 import type { ActiveTheme } from "@/lib/theme/spec";
 import { fontStack } from "@/lib/theme/spec";
 import type { CSSProperties } from "react";
+import { headers } from "next/headers";
 
 // Declarative themes are pure data, so all of their styling is derived from
 // tokens here. The stylesheet is keyed off CSS custom properties set on the
@@ -103,5 +104,8 @@ export function themeScopeClass(theme: ActiveTheme): string {
 }
 
 export function ThemeStyles() {
-    return <style dangerouslySetInnerHTML={{ __html: THEME_CSS }} />;
+    // The theme stylesheet is an inline element, so the CSP nonce minted by the
+    // middleware is what allows it under a no-`unsafe-inline` `style-src`.
+    const nonce = headers().get("x-nonce") || undefined;
+    return <style nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_CSS }} />;
 }

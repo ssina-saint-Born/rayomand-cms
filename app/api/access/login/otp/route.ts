@@ -1,5 +1,6 @@
 import { readBody } from "@/lib/api";
 import { setSessionCookie } from "@/lib/auth";
+import { recordRequestAudit } from "@/lib/security/audit-log";
 import { guardAnonymous, accessOk, accessFail } from "@/lib/access/api";
 import { toEnglishDigits } from "@/lib/access/number";
 import { verifyOtp } from "@/lib/access/otp";
@@ -29,6 +30,8 @@ export async function POST(req: Request) {
         return accessOk("ورود با موفقیت انجام شد.", { user_id: userId });
     }
     catch (e) {
+        // Priority 7 — a wrong or expired code is a failed login attempt.
+        await recordRequestAudit(req, { event: "login.failed", ok: false, detail: { method: "otp", reason: (e as Error).message } });
         return accessFail((e as Error).message);
     }
 }

@@ -35,10 +35,31 @@ function signedInitData(telegramId, options = {}) {
     return params.toString();
 }
 
+// Priority 2 — mutating calls must carry the double-submit CSRF token, exactly
+// as the browser client does. Fetching it here keeps the jar, otherwise the
+// middleware hands back a new device cookie and the test loses its identity.
+async function csrfToken(cookie) {
+    const response = await fetch(base + "/api/csrf", { headers: { ...(cookie ? { Cookie: cookie } : {}) } });
+    const value = response.headers.getSetCookie?.() || [];
+    const jar = new Map(cookie.split("; ").filter(Boolean).map((entry) => [entry.split("=")[0], entry]));
+    for (const entry of value) {
+        const pair = entry.split(";")[0];
+        jar.set(pair.split("=")[0], pair);
+    }
+    const token = (await response.json().catch(() => ({}))).token || "";
+    return { token, cookie: [...jar.values()].join("; ") };
+}
+
 async function request(route, { method = "GET", body, cookie = "" } = {}) {
+    let csrfHeader = {};
+    if (method !== "GET" && !route.startsWith("/api/access/authenticate")) {
+        const issued = await csrfToken(cookie);
+        cookie = issued.cookie;
+        if (issued.token) csrfHeader = { "x-csrf-token": issued.token };
+    }
     const response = await fetch(base + route, {
         method,
-        headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+        headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}), ...csrfHeader },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const setCookies = response.headers.getSetCookie?.() || [];

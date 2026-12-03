@@ -41,7 +41,8 @@
     "scripts/maild.ts",
     "scripts/mail-tls.ts",
     "tailwind.config.ts",
-    ".next/types/**/*.ts"
+    ".next/types/**/*.ts",
+    ".next-qa/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

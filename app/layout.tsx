@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { LanguageProvider } from "@/components/LanguageProvider";
 import { getLocale } from "@/lib/i18n-server";
 import { getSettings } from "@/lib/options";
@@ -79,5 +80,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     await primeStringOverrides();
   } catch { /* database not ready during build */ }
   const dir = locale === "fa" ? "rtl" : "ltr";
+  // The middleware stamps a per-request nonce. Next.js reads `x-nonce` and
+  // applies it to every script it renders, which is what lets the policy use
+  // `strict-dynamic` without `unsafe-inline`.
+  const nonce = headers().get("x-nonce") || undefined;
   return <html lang={locale} dir={dir}><head>{mastodon ? <MastodonLink url={mastodon} /> : null}</head><body><LanguageProvider initialLocale={locale}>{children}</LanguageProvider></body></html>;
 }

@@ -33,7 +33,7 @@ export async function POST(req: Request) {
 
     let userId: number;
     try {
-        const payload = jwtDecode(jwt);
+        const payload = await jwtDecode(jwt);
         if (!payload.user_id)
             throw new Error("no user");
         userId = Number(payload.user_id);

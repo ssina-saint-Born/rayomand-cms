@@ -28,6 +28,7 @@ export default function LoginPage() {
     const [step, setStep] = useState<Step>("identifier");
     const [identifier, setIdentifier] = useState("");
     const [password, setPassword] = useState("");
+    const [secondFactor, setSecondFactor] = useState("");
     const [code, setCode] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
@@ -96,7 +97,7 @@ export default function LoginPage() {
     async function submitPassword(e: React.FormEvent) {
         e.preventDefault(); setError(""); setBusy(true);
         try {
-            await api("/api/access/login/password", { method: "POST", body: JSON.stringify({ identifier, password }) });
+            await api("/api/access/login/password", { method: "POST", body: JSON.stringify({ identifier, password, second_factor: secondFactor }) });
             finish();
         } catch (err: any) { setError(err.message || "Something went wrong"); setBusy(false); }
     }
@@ -248,6 +249,11 @@ export default function LoginPage() {
             <input id="ry-password" type={showPassword ? "text" : "password"} className="rm-input pe-12" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" autoFocus required />
             <button type="button" onClick={() => setShowPassword(s => !s)} className="absolute inset-y-0 end-3 text-xs text-rm-muted" aria-label={tr("Toggle password visibility")}>{showPassword ? tr("Hide") : tr("Show")}</button>
           </div>
+        </div>
+        <div>
+          <label htmlFor="ry-second-factor" className="block text-sm font-medium mb-2">{tr("Authenticator code (if enabled)")}</label>
+          <input id="ry-second-factor" type="text" inputMode="numeric" className="rm-input tracking-[0.3em] text-center" value={secondFactor} onChange={e => setSecondFactor(e.target.value.replace(/\D/g, ""))} autoComplete="one-time-code" maxLength={10} dir="ltr" placeholder="••••••" />
+          <p className="text-xs text-rm-muted mt-2">{tr("Leave empty unless this account uses an authenticator app. A recovery code also works.")}</p>
         </div>
         <button type="submit" disabled={busy || !password} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Sign in")}</button>
         <div className="flex flex-col gap-2 text-sm">

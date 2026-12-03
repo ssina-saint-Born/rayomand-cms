@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import SocialFeedView from "@/components/social-feed/SocialFeedView";
 import { filterFeedItems, getFeed, getSocialSettings, listFeedItems } from "@/lib/social-feed/core";
 
@@ -39,7 +40,7 @@ export default async function GalleryFeedPage({ params }: { params: { slug: stri
   };
   return (
     <main className="rm-public-page mx-auto max-w-6xl px-4 py-10">
-      <SocialFeedView slug={feed.slug} initial={initial} />
+      <SocialFeedView slug={feed.slug} initial={initial} nonce={headers().get("x-nonce") || undefined} />
     </main>
   );
 }

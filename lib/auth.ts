@@ -17,7 +17,21 @@ export async function authenticate(username: string, password: string): Promise<
     const { password_hash, ...rest } = u;
     return rest as User;
 }
+/** Drops a session row outright. Public so rotation can be exercised directly. */
+export async function destroySession(token: string): Promise<void> {
+    if (token) (await getDb().execute("DELETE FROM sessions WHERE token=$1", token));
+}
+
 export async function createSession(userId: number): Promise<string> {
+    // Priority 6 — a privilege change must never keep the identifier that was
+    // presented before it, so the old session row is destroyed here and every
+    // login, registration and reset path rotates for free. Scripts and tests
+    // may call this without a request, where there is no cookie to retire.
+    let previous = "";
+    try {
+        previous = cookies().get(COOKIE)?.value || "";
+    } catch { /* outside a request scope */ }
+    await destroySession(previous);
     const token = randomBytes(32).toString("hex");
     const exp = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
     (await getDb().execute("INSERT INTO sessions (token,user_id,created_at,expires_at) VALUES ($1,$2,$3,$4)", token, userId, now(), exp));

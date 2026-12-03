@@ -2,6 +2,53 @@ import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server
 import { newClientToken, signClientToken, verifyClientToken } from "@/lib/access/client-token";
 import { resolveDiscoveryRedirect, type DiscoveryRoutingMap } from "@/lib/discovery/redirects/resolve";
 import { signDiscoveryInternalBody } from "@/lib/discovery/internal";
+import { csrfGuard } from "@/lib/security/csrf";
+import { applyCors, isPreflight, preflightResponse } from "@/lib/security/cors";
+import { consumeRateToken, isRateLimitExempt, rateBucketFor, rateLimitIdentity, type RateBucket } from "@/lib/security/rate-limit";
+
+function generateCspNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode(...bytes));
+}
+
+/**
+ * Priority 1 — CSP is built here because only middleware can mint the nonce
+ * that root layout forwards to Next.js. Next adds that nonce to every script it
+ * renders, so `strict-dynamic` keeps inline bootstrap working with no
+ * `unsafe-inline` and no `unsafe-eval` anywhere.
+ */
+function cspFor(nonce: string, isApi: boolean, isAdmin: boolean): string {
+  // `next dev` injects the react-refresh runtime, which evaluates code with
+  // `new Function` to keep Fast Refresh working. Production builds do not
+  // contain that runtime, so the relaxed source is limited to development.
+  const devEval = process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'";
+  const script = `'self' 'nonce-${nonce}' 'strict-dynamic'${devEval}`;
+  const directives: Record<string, string> = {
+    "default-src": "'self'",
+    "script-src": script,
+    "style-src": `'self' 'nonce-${nonce}'`,
+    // A nonce cannot cover HTML style attributes, so style elements stay
+    // nonce-locked while attributes are opted out on their own.
+    "style-src-attr": "'unsafe-inline'",
+    "img-src": "'self' data: https:",
+    "font-src": "'self' data:",
+    "connect-src": "'self'",
+    "frame-ancestors": "'none'",
+    "frame-src": "'none'",
+    "object-src": "'none'",
+    "base-uri": "'self'",
+    "form-action": "'self'",
+    "upgrade-insecure-requests": "",
+  };
+  if (isApi || isAdmin) {
+    // JSON responses and the admin tooling need a little more room to talk to
+    // its own services; scripts stay fully locked down either way.
+    directives["connect-src"] = "'self' https:";
+    if (isAdmin) directives["script-src"] = `${script}`;
+  }
+  return Object.entries(directives).map(([k, v]) => (v ? `${k} ${v}` : k)).join("; ");
+}
 
 // Multilingual URL routing. Language prefixes select the content language;
 // the related `force_lang` option remains stored with the URL settings.
@@ -193,21 +240,80 @@ function safeDecode(s: string): string {
 export async function middleware(req: NextRequest, event: NextFetchEvent) {
   const { pathname, search } = req.nextUrl;
 
+  // Priority 1 — one nonce per request. `strict-dynamic` then lets Next.js load
+  // its own bootstrap and chunks without ever allowing `unsafe-inline`.
+  const nonce = generateCspNonce();
+  const isApi = pathname === "/api/" || pathname.startsWith("/api/");
+  const isStaticAsset = pathname.startsWith("/_next/") || pathname.startsWith("/uploads/") || pathname.startsWith("/rayomand-");
+  const csp = cspFor(nonce, isApi, pathname.startsWith("/studio"));
+  const withCsp = (response: Response): Response => {
+    if (!isStaticAsset) response.headers.set("Content-Security-Policy", csp);
+    response.headers.set("x-nonce", nonce);
+    if (!isApi) return response;
+    // Priority 9 — the reflected origin is only valid for this caller, so API
+    // responses are never stored: a shared cache must not hand one origin's
+    // Access-Control-Allow-Origin to another.
+    response.headers.set("cache-control", "no-store");
+    response.headers.set("Vary", "Origin");
+    return applyCors(req, response);
+  };
+
+  // Priority 2 — CSRF. Every mutating request under /api/ must carry the
+  // signed double-submit token, unless it is authenticated by bearer token
+  // (MCP/mobile) or by the internal signed proof.
+  if (pathname.startsWith("/api/")) {
+    // Priority 9 — a preflight from an origin the operator never named is
+    // refused before any handler runs.
+    if (isPreflight(req)) return preflightResponse(req);
+
+    const blocked = await csrfGuard(req);
+    if (blocked) return withCsp(applyCors(req, blocked));
+
+    // Priority 4 — per-client quota, checked before any handler runs, so a
+    // credential-stuffing burst never reaches the database.
+    if (isRateLimitExempt(req)) {
+      req.headers.set("x-rm-rate-bucket", "exempt");
+    } else {
+      const bucket: RateBucket = rateBucketFor(req);
+      const decision = consumeRateToken(rateLimitIdentity(req), bucket);
+      req.headers.set("x-rm-rate-bucket", bucket);
+      if (!decision.allowed) {
+        return withCsp(NextResponse.json(
+          { error: "Too many requests. Please slow down.", code: 429 },
+          {
+            status: 429,
+            headers: {
+              "retry-after": String(decision.resetSeconds),
+              "x-ratelimit-limit": String(decision.limit),
+              "x-ratelimit-remaining": "0",
+              "x-ratelimit-reset": String(decision.resetSeconds),
+            },
+          },
+        ));
+      }
+      req.headers.set("x-rm-rate-limit", String(decision.limit));
+      req.headers.set("x-rm-rate-remaining", String(decision.remaining));
+    }
+  }
   if (pathname === "/sitemap.xml") {
     const url = req.nextUrl.clone();
     url.pathname = "/sitemap/0.xml";
-    return NextResponse.rewrite(url);
+    const response = NextResponse.rewrite(url);
+    return withCsp(response);
   }
 
   // Download links must be started from the product page, not guessed.
   if (pathname.startsWith("/downloads/")) {
-    return NextResponse.json({ error: "Start your download from the product page." }, { status: 403 });
+    const response = NextResponse.json({ error: "Start your download from the product page." }, { status: 403 });
+    return withCsp(response);
   }
 
   const segments = pathname.split("/").filter(Boolean);
   const first = segments[0] || "";
   const lowerFirst = first.toLowerCase();
   const headers = requestHeaders(req);
+  headers.set("x-nonce", nonce);
+  headers.set("Content-Security-Policy", csp);
 
   let selectedLanguage = "";
   let stripped = pathname;
@@ -229,9 +335,13 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
         if (decision.status === 410 || decision.status === 451) {
           const title = decision.status === 410 ? "Content removed" : "Content unavailable";
           const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,follow"><title>${title}</title></head><body><main><h1>${title}</h1><p>This address is no longer available.</p></main></body></html>`;
-          return new NextResponse(html, { status: decision.status, headers: { "content-type": "text/html; charset=utf-8" } });
+          const response = new NextResponse(html, { status: decision.status, headers: { "content-type": "text/html; charset=utf-8" } });
+          return withCsp(response);
         }
-        if (decision.location) return NextResponse.redirect(decision.location, decision.status);
+        if (decision.location) {
+          const response = NextResponse.redirect(decision.location, decision.status);
+          return withCsp(response);
+        }
       }
     }
   }
@@ -243,14 +353,15 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
     const client = await prepareClient(req, headers);
     const response = NextResponse.rewrite(url, { request: { headers } });
     response.cookies.set(LANG_COOKIE, selectedLanguage, { path: "/", maxAge: 31536000, sameSite: "lax" });
-    return applyClientCookie(req, response, client);
+    return withCsp(applyClientCookie(req, response, client));
   }
 
   // No active-language prefix: the default language applies. Do not let the
   // cookie or a spoofed request header override this.
   headers.set("x-rm-path", pathname);
   const client = await prepareClient(req, headers);
-  return applyClientCookie(req, NextResponse.next({ request: { headers } }), client);
+  const response = applyClientCookie(req, NextResponse.next({ request: { headers } }), client);
+  return withCsp(response);
 }
 
 export const config = {
