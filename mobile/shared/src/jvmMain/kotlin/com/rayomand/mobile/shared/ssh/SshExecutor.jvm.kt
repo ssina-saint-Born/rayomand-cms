@@ -1,18 +1,26 @@
 package com.rayomand.mobile.shared.ssh
 
+import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
  * JVM SSH executor (used by the shared JVM tests). Mirrors the Android path so
- * the installer logic is testable on the desktop.
+ * the installer logic — including its failure detection — can be exercised on
+ * the desktop without an emulator.
  */
-class JvmSshExecutor : SshExecutor {
+class JvmSshExecutor(
+    private val timeoutMs: Long = 45 * 60 * 1000L,
+    private val connectTimeoutMs: Int = 25_000,
+) : SshExecutor {
+
     override suspend fun run(
         host: String,
         user: String,
@@ -21,62 +29,100 @@ class JvmSshExecutor : SshExecutor {
         script: String,
         onLine: (String) -> Unit,
     ): Int = withContext(Dispatchers.IO) {
-        val session = JSch().getSession(user, host, port).apply {
-            setPassword(password)
-            setConfig(java.util.Hashtable<String, String>().apply {
-                put("StrictHostKeyChecking", "no")
-                put("UserKnownHostsFile", "/dev/null")
-                put("PreferredAuthentications", "password,keyboard-interactive")
-            })
-            connect(25_000)
+        val session: Session = try {
+            JSch().getSession(user, host, port).apply {
+                setPassword(password)
+                setConfig(java.util.Hashtable<String, String>().apply {
+                    put("StrictHostKeyChecking", "no")
+                    put("UserKnownHostsFile", "/dev/null")
+                    put("PreferredAuthentications", "password,keyboard-interactive")
+                })
+                connect(connectTimeoutMs)
+            }
+        } catch (e: Exception) {
+            throw SshException("Could not connect to $host:$port (${e.message ?: "connection failed"})", e)
         }
+
         try {
-            val channel = session.openChannel("exec") as com.jcraft.jsch.ChannelExec
+            val channel: ChannelExec = try {
+                session.openChannel("exec") as ChannelExec
+            } catch (e: Exception) {
+                throw SshException("Could not open the SSH channel (${e.message ?: "channel failed"})", e)
+            }
+
             try {
                 channel.setCommand("bash -s")
-                channel.connect(25_000)
+                channel.connect(connectTimeoutMs)
 
-                thread(name = "ssh-writer", isDaemon = true) {
-                    try {
-                        channel.getOutputStream().write(script.toByteArray(Charsets.UTF_8))
-                        channel.getOutputStream().flush()
-                        channel.getOutputStream().close()
-                    } catch (_: Exception) { }
-                }
-
-                // Readers run to EOF naturally (readLine returns null at close);
-                // each line is collected into a shared thread-safe list.
                 val collected = CopyOnWriteArrayList<String>()
-                thread(name = "ssh-stdout", isDaemon = true) {
+                val writerError = AtomicReference<Throwable?>(null)
+
+                val writer = thread(name = "ssh-writer", isDaemon = true) {
                     try {
-                        val out = BufferedReader(InputStreamReader(channel.getInputStream(), Charsets.UTF_8))
-                        while (true) {
-                            val line = out.readLine() ?: break
-                            val t = line.trimEnd('\r', '\n').trim()
-                            if (t.isNotEmpty()) collected.add(t)
-                        }
-                    } catch (_: Exception) { }
-                }
-                thread(name = "ssh-stderr", isDaemon = true) {
-                    try {
-                        val err = BufferedReader(InputStreamReader(channel.getErrStream(), Charsets.UTF_8))
-                        while (true) {
-                            val line = err.readLine() ?: break
-                            val t = line.trimEnd('\r', '\n').trim()
-                            if (t.isNotEmpty()) collected.add(t)
-                        }
-                    } catch (_: Exception) { }
+                        val out = channel.outputStream
+                        out.write(script.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                        out.close()
+                    } catch (e: Throwable) {
+                        writerError.set(e)
+                    }
                 }
 
-                var attempts = 0
-                while (!channel.isClosed() && attempts < 600) {
-                    Thread.sleep(100)
-                    attempts++
+                val stdoutReader = thread(name = "ssh-stdout", isDaemon = true) {
+                    try {
+                        BufferedReader(InputStreamReader(channel.inputStream, Charsets.UTF_8)).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                val trimmed = line.trimEnd('\r', '\n').trim()
+                                if (trimmed.isNotEmpty()) {
+                                    collected.add(trimmed)
+                                    onLine(trimmed)
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) { /* best-effort; the channel close ends the wait */ }
                 }
-                Thread.sleep(300)
+
+                val stderrReader = thread(name = "ssh-stderr", isDaemon = true) {
+                    try {
+                        BufferedReader(InputStreamReader(channel.errStream, Charsets.UTF_8)).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                val trimmed = line.trimEnd('\r', '\n').trim()
+                                if (trimmed.isNotEmpty()) {
+                                    collected.add(trimmed)
+                                    onLine(trimmed)
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) { /* best-effort; the channel close ends the wait */ }
+                }
+
+                val deadline = System.currentTimeMillis() + timeoutMs
+                while (!channel.isClosed && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(100)
+                }
+                writer.join(2_000)
+                stdoutReader.join(2_000)
+                stderrReader.join(2_000)
+
+                val writeFailure = writerError.get()
+                if (writeFailure != null && collected.isEmpty()) {
+                    throw SshException(
+                        "The install script could not be sent to the server (${writeFailure.message ?: "stdin write failed"}).",
+                        writeFailure,
+                    )
+                }
+                if (!channel.isClosed) {
+                    throw SshException("The remote install did not finish within ${timeoutMs / 60000} minutes.")
+                }
                 val exit = channel.exitStatus
-                collected.forEach { onLine(it) }
-                channel.disconnect()
+                if (exit < 0) {
+                    throw SshException("The server closed the session without reporting an exit status.")
+                }
+                if (collected.isEmpty()) {
+                    throw SshException("The install script produced no output — it never ran on the server.")
+                }
                 exit
             } finally {
                 runCatching { channel.disconnect() }

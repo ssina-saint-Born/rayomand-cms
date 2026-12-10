@@ -107,10 +107,53 @@ if [ "$local_server_present" -eq 1 ] && [ "$local_admin_ready" -eq 0 ]; then
     exit 1
 fi
 
+# Install a PostgreSQL the CMS can use (14+) from the distro repository, or
+# from the PGDG repository when the distro is older than that (Ubuntu 20.04
+# ships 12, Debian 11 ships 13). The PGDG build is the standard way to get a
+# supported major on those releases; a fallback to the distro packages keeps
+# the old, clearer "upgrade PostgreSQL" error when the network is unavailable.
+install_postgresql_apt() {
+    "${SUDO[@]}" apt-get update
+    local candidate major codename=""
+    candidate=$(apt-cache policy postgresql 2>/dev/null | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*//p' | head -1)
+    major="${candidate%%+*}"
+    if [[ "$major" =~ ^[0-9]+$ ]] && [ "$major" -ge 14 ]; then
+        "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
+        return 0
+    fi
+    codename=$(. /etc/os-release 2>/dev/null && printf '%s' "${VERSION_CODENAME:-}")
+    [ -n "$codename" ] || codename=$(lsb_release -cs 2>/dev/null || true)
+    command -v curl >/dev/null 2>&1 || "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates
+    if [ -n "$codename" ] && command -v curl >/dev/null 2>&1 \
+        && "${SUDO[@]}" sh -c "echo 'deb http://apt.postgresql.org/pub/repos/apt ${codename}-pgdg main' > /etc/apt/sources.list.d/pgdg.list" \
+        && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | "${SUDO[@]}" tee /etc/apt/trusted.gpg.d/pgdg.asc >/dev/null; then
+        "${SUDO[@]}" apt-get update
+        "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-16 postgresql-contrib-16 || {
+            "${SUDO[@]}" rm -f /etc/apt/sources.list.d/pgdg.list /etc/apt/trusted.gpg.d/pgdg.asc
+            "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
+            return 0
+        }
+        # Older clusters keep their configured port even when stopped, so the
+        # modern cluster would land on 5433 and the health probe below would
+        # still find the old server. Stop and disable anything older and hand
+        # port 5432 to the modern major.
+        local v c
+        for v in $(ls /etc/postgresql 2>/dev/null); do
+            [ "$v" = "16" ] && continue
+            for c in $(ls /etc/postgresql/"$v" 2>/dev/null); do
+                "${SUDO[@]}" pg_ctlcluster "$v" "$c" stop >/dev/null 2>&1 || true
+                "${SUDO[@]}" systemctl disable postgresql@"$v"-"$c" >/dev/null 2>&1 || true
+            done
+        done
+        "${SUDO[@]}" pg_conftool 16 main set port 5432 >/dev/null 2>&1 || true
+        return 0
+    fi
+    "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
+}
+
 if [ "$local_admin_ready" -eq 0 ]; then
     if command -v apt-get >/dev/null 2>&1; then
-        "${SUDO[@]}" apt-get update
-        "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
+        install_postgresql_apt
         start_postgres
     elif command -v dnf >/dev/null 2>&1; then
         "${SUDO[@]}" dnf install -y postgresql-server postgresql-contrib

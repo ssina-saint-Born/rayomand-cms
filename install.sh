@@ -80,18 +80,53 @@ step "Rayomand CMS installer"
 # ── 1. Preflight ────────────────────────────────────────────────────────────
 step "1/6  Checking your system"
 
-if ! command -v node >/dev/null 2>&1; then
-    err "Node.js is not installed. Install Node 24.15 or newer, then rerun."
+node_ready() {
+    command -v node >/dev/null 2>&1 || return 1
+    local version major minor
+    version=$(node -p "process.versions.node" 2>/dev/null || printf '0')
+    major=${version%%.*}
+    minor=$(printf '%s' "$version" | cut -d. -f2)
+    [ "$major" -gt 24 ] || { [ "$major" -eq 24 ] && [ "$minor" -ge 15 ]; }
+}
+
+# A fresh server has no Node at all, and the mobile installer promises that
+# only an IP address and a password are needed, so install the current LTS
+# from the official tarball (distro-agnostic, no repository keys). Set
+# RAYOMAND_INSTALL_NODE=0 to keep the old "bring your own Node" behaviour.
+install_node() {
+    local arch tarball
+    case "$(uname -m)" in
+        x86_64) arch=x64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        armv7l) arch=armv7l ;;
+        *) err "Unsupported architecture $(uname -m) for the Node runtime."; return 1 ;;
+    esac
+    command -v curl >/dev/null 2>&1 || "${SUDO[@]}" apt-get install -y curl ca-certificates >/dev/null 2>&1 || true
+    tarball=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/ 2>/dev/null | grep -o "node-v24[0-9.]*-linux-$arch\.tar\.xz" | head -1 || true)
+    if [ -z "$tarball" ]; then
+        err "Could not resolve a Node 24 tarball for $arch; install Node 24.15+ yourself."
+        return 1
+    fi
+    ok "Installing Node ($tarball)…"
+    curl -fsSL "https://nodejs.org/dist/latest-v24.x/$tarball" | "${SUDO[@]}" tar -xJ --strip-components=1 -C /usr/local || {
+        err "Downloading or unpacking Node failed."
+        return 1
+    }
+    hash -r
+}
+
+if node_ready; then
+    ok "Node.js $(node -v)"
+elif [ "${RAYOMAND_INSTALL_NODE:-1}" = "0" ]; then
+    err "Node.js 24.15 or newer is required; RAYOMAND_INSTALL_NODE=0 skipped the automatic install."
+    exit 1
+elif install_node && node_ready; then
+    ok "Node.js $(node -v)"
+else
+    err "Node.js 24.15 or newer is required. Install it, then rerun."
     exit 1
 fi
 NODE_VERSION=$(node -p "process.versions.node")
-NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]")
-NODE_MINOR=$(node -p "process.versions.node.split('.')[1]")
-if [ "$NODE_MAJOR" -lt 24 ] || { [ "$NODE_MAJOR" -eq 24 ] && [ "$NODE_MINOR" -lt 15 ]; }; then
-    err "Node.js $NODE_VERSION is too old; install Node 24.15 or newer."
-    exit 1
-fi
-ok "Node.js $(node -v)"
 
 if command -v npm >/dev/null 2>&1; then ok "npm $(npm -v)"; else err "npm is missing"; exit 1; fi
 

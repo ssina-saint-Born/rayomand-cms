@@ -65,7 +65,9 @@ class RemoteInstaller(
             exitCode = exit,
             loginUrl = loginUrl,
             lastLines = lines.toList(),
-            succeeded = exit == 0,
+            // Exit 0 alone is not proof: a script that never ran can still exit
+            // 0, so the final login URL the script prints must be there too.
+            succeeded = exit == 0 && loginUrl.isNotEmpty(),
         )
     }
 }

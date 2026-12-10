@@ -10,7 +10,7 @@ package com.rayomand.mobile.shared
 object ProjectInfo {
     const val REPO_WEB = "https://github.com/ssina-saint-Born/rayomand-cms"
     const val REPO_HTTPS = "https://github.com/ssina-saint-Born/rayomand-cms.git"
-    const val APP_VERSION = "1.2.0"
+    const val APP_VERSION = "1.3.0"
 
     private val sshUserPattern = Regex("[A-Za-z0-9_][A-Za-z0-9._-]*")
     private val hostPattern = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.?")
@@ -38,23 +38,36 @@ object ProjectInfo {
         val port = normalizedPort(webPort)
         return buildString {
             appendLine("set -euo pipefail")
+            // First output line: the progress screen shows the script reached
+            // the server, and an empty run is treated as a failure, never a
+            // silent success.
+            appendLine("echo \"rayomand-installer: started on \\$(id -un)@\\$(hostname) for port \$web_port\"")
             appendLine("install_dir=$dir")
             appendLine("repo_url=$repo")
             appendLine("public_host=$publicHost")
             appendLine("web_port=$port")
+            appendLine("if ! command -v git >/dev/null 2>&1; then")
+            appendLine("  if command -v apt-get >/dev/null 2>&1; then sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y git >/dev/null 2>&1 || true; fi")
+            appendLine("  if command -v dnf >/dev/null 2>&1; then sudo dnf install -y git >/dev/null 2>&1 || true; fi")
+            appendLine("  if command -v yum >/dev/null 2>&1; then sudo yum install -y git >/dev/null 2>&1 || true; fi")
+            appendLine("  if command -v apk >/dev/null 2>&1; then sudo apk add --no-cache git >/dev/null 2>&1 || true; fi")
+            appendLine("fi")
             appendLine("if [ -d \"\$install_dir/.git\" ]; then")
             appendLine("  sudo git -C \"\$install_dir\" pull --ff-only")
+            appendLine("  echo \"rayomand-installer: repository updated\"")
             appendLine("else")
             appendLine("  if [ -e \"\$install_dir\" ]; then")
             appendLine("    printf '%s\\n' \"Refusing to overwrite non-git directory: \$install_dir\" >&2")
             appendLine("    exit 1")
             appendLine("  fi")
             appendLine("  sudo git clone -- \"\$repo_url\" \"\$install_dir\"")
+            appendLine("  echo \"rayomand-installer: repository cloned\"")
             appendLine("fi")
             appendLine("cd -- \"\$install_dir\"")
             appendLine("if [ ! -f .env ] || [ -z \"\$(cat .env 2>/dev/null | grep '^DATABASE_URL=')\" ]; then")
             appendLine("  sudo bash scripts/provision-postgres.sh")
             appendLine("fi")
+            appendLine("echo \"rayomand-installer: PostgreSQL ready\"")
             appendLine("if ! command -v redis-server >/dev/null 2>&1; then")
             appendLine("  if command -v apt-get >/dev/null 2>&1; then sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y redis-server >/dev/null 2>&1 || true; fi")
             appendLine("  if command -v dnf >/dev/null 2>&1; then sudo dnf install -y redis >/dev/null 2>&1 || true; fi")
@@ -65,8 +78,11 @@ object ProjectInfo {
             appendLine("if redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG && ! grep -q '^REDIS_URL=' .env 2>/dev/null; then")
             appendLine("  echo 'REDIS_URL=redis://127.0.0.1:6379' >> .env")
             appendLine("fi")
-            appendLine("echo 'PUBLIC_ORIGIN=http://\$public_host:\$web_port' >> .env")
-            appendLine("sudo env WEB_PORT='\$web_port' bash ./install.sh --yes >/dev/null 2>&1 || { echo \"Install URL:http://\$public_host:\$web_port\"; exit 1; }")
+            // Double quotes: these must expand on the server, not land literally
+            // in .env.
+            appendLine("echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env")
+            appendLine("echo \"rayomand-installer: installing the CMS (this takes several minutes)\"")
+            appendLine("sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Install URL:http://\$public_host:\$web_port\"; exit 1; }")
             appendLine("echo \"Install URL:http://\$public_host:\$web_port\"")
         }
     }
