@@ -31,11 +31,24 @@ object ProjectInfo {
      * final login link uses their real address. All secrets (database, Redis,
      * setup token, mail) are generated on the server; none is embedded here.
      */
-    fun installScript(host: String, webPort: String): String {
+    /**
+ * The remote script the app sends over SSH. `domain` is the owner's own domain
+ * for this server (for example cms.example.com); when it is set the site
+ * address — and the final login link shown to the owner — uses the domain
+ * instead of the server IP.
+ */
+fun installScript(host: String, webPort: String, domain: String = ""): String {
         val dir = shellQuote("/opt/rayomand")
         val repo = shellQuote(REPO_HTTPS)
-        val publicHost = shellQuote(host.ifBlank { PLACEHOLDER_HOST })
-        val port = normalizedPort(webPort)
+        val cleanDomain = domain.trim().removePrefix("http://").removePrefix("https://").trimEnd('/').substringBefore('/').trim()
+        // What the world should call this site: the owner's domain when given,
+        // otherwise the server address.
+        val publicHost = shellQuote(if (cleanDomain.isNotBlank()) cleanDomain else host.ifBlank { PLACEHOLDER_HOST })
+        val portValue = normalizedPort(webPort)
+        val port = shellQuote(portValue)
+        // The final link the owner opens: the domain's sign-in page, no IP.
+        val loginHost = if (cleanDomain.isNotBlank()) cleanDomain else host.ifBlank { PLACEHOLDER_HOST }
+        val loginLink = "http://$loginHost:$portValue/auth/sign-in"
         return buildString {
             appendLine("set -euo pipefail")
             appendLine("install_dir=$dir")
@@ -86,8 +99,8 @@ object ProjectInfo {
             appendLine("    # in .env.")
             appendLine("    echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env")
             appendLine("    echo \"rayomand-installer: installing the CMS (this takes several minutes)\"")
-            appendLine("    sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Install URL:http://\$public_host:\$web_port\"; exit 1; }")
-            appendLine("    echo \"Install URL:http://\$public_host:\$web_port\"")
+            appendLine("    sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("    echo \"Login URL:$loginLink\"")
             appendLine("    exit 0")
             appendLine("  fi")
             appendLine("  echo \"rayomand-installer: bare-metal provisioning failed, trying the bundled Docker stack\"")
@@ -133,8 +146,8 @@ object ProjectInfo {
             appendLine("  echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env")
             appendLine("  sudo env WEB_PORT=\"\$web_port\" bash scripts/configure-docker.sh --web-port \"\$web_port\"")
             appendLine("  echo \"rayomand-installer: building and starting the Docker stack (this takes several minutes)\"")
-            appendLine("  sudo docker compose up -d --build || { echo \"Install URL:http://\$public_host:\$web_port\"; exit 1; }")
-            appendLine("  echo \"Install URL:http://\$public_host:\$web_port\"")
+            appendLine("  sudo docker compose up -d --build || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("  echo \"Login URL:$loginLink\"")
             appendLine("  exit 0")
             appendLine("fi")
             appendLine("if [ ! -f .env ] || [ -z \"\$(cat .env 2>/dev/null | grep '^DATABASE_URL=')\" ]; then")
@@ -155,8 +168,8 @@ object ProjectInfo {
             // in .env.
             appendLine("echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env")
             appendLine("echo \"rayomand-installer: installing the CMS (this takes several minutes)\"")
-            appendLine("sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Install URL:http://\$public_host:\$web_port\"; exit 1; }")
-            appendLine("echo \"Install URL:http://\$public_host:\$web_port\"")
+            appendLine("sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("echo \"Login URL:$loginLink\"")
         }
     }
 
@@ -166,17 +179,22 @@ object ProjectInfo {
      * shows this to the owner at the end so they can open their own CMS.
      */
     fun extractLoginUrl(outputLines: List<String>): String {
-        for (line in outputLines) {
-            val t = line.trim()
-            val idx = t.indexOf("Install URL:")
-            if (idx >= 0) {
-                val rest = t.substring(idx + "Install URL:".length).trim()
-                return rest.trimEnd('/')
-            }
-            val site = t.indexOf("Site:")
-            if (site >= 0) {
-                val rest = t.substring(site + "Site:".length).trim()
-                rest.split(Regex("\\s+")).firstOrNull { it.startsWith("http://") || it.startsWith("https://") }?.let { return it.trimEnd('/') }
+        // The installer's own "Login URL:" line carries the owner's domain and
+        // is preferred; the server's own "Site:" line reports what it sees
+        // locally (http://localhost:…), which is useless on a phone.
+        val markers = listOf("Login URL:", "Install URL:", "Site:")
+        for (marker in markers) {
+            for (line in outputLines) {
+                val t = line.trim()
+                val idx = t.indexOf(marker)
+                if (idx < 0) continue
+                val rest = t.substring(idx + marker.length).trim()
+                val url = when (marker) {
+                    "Login URL:", "Install URL:" -> rest.takeWhile { !it.isWhitespace() }
+                    else -> rest.split(Regex("\\s+")).firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+                } ?: continue
+                val clean = url.trimEnd('/')
+                if (clean.isNotEmpty()) return clean
             }
         }
         return ""

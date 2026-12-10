@@ -31,11 +31,12 @@ import com.rayomand.mobile.shared.UiState
 fun InstallScreen(
     onBack: () -> Unit,
     state: UiState,
-    onInstall: (host: String, password: String) -> Unit,
+    onInstall: (host: String, password: String, domain: String) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     var host by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var domain by remember { mutableStateOf("") }
 
     // Reset the transient password field when the install finishes or fails.
     if (!state.installRunning && (state.installDone || state.installError != null) && password.isNotEmpty()) {
@@ -60,7 +61,7 @@ fun InstallScreen(
             Text("Deploy Rayomand CMS", fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Enter the IP address and password of your new server. The app installs the CMS, PostgreSQL and Redis for you.",
+                "Enter the server IP, its password, and the domain you already pointed at this server. The app installs the CMS and its database for you.",
                 fontSize = 13.sp, color = Color.Gray,
             )
 
@@ -94,12 +95,12 @@ fun InstallScreen(
                     Spacer(Modifier.height(12.dp))
                     Text("All done!", fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text("Your site is ready. Open it in any browser and create your owner account.", fontSize = 13.sp, color = Color.Gray)
+                    Text("Your site is ready. Open the link below in any browser and create your owner account.", fontSize = 13.sp, color = Color.Gray)
                     Spacer(Modifier.height(16.dp))
-                    val url = state.installLoginUrl.ifEmpty { "http://${host}:3131" }
+                    val url = state.installLoginUrl.ifEmpty { if (domain.isNotBlank()) "http://${domain.trim()}:3131/auth/sign-in" else "http://${host}:3131/auth/sign-in" }
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFEEF2FF))) {
                         Column(Modifier.padding(16.dp)) {
-                            Text("Your CMS link", fontSize = 12.sp, color = Color.Gray)
+                            Text("Your CMS login link", fontSize = 12.sp, color = Color.Gray)
                             Spacer(Modifier.height(4.dp))
                             Text(url, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                             Spacer(Modifier.height(10.dp))
@@ -111,7 +112,7 @@ fun InstallScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("The setup token printed during install creates your owner account the first time.", fontSize = 11.sp, color = Color.Gray)
+                    Text("The app already speaks to this site — go back and sign in with your username and password only.", fontSize = 11.sp, color = Color.Gray)
                 }
 
                 // ── Error ──────────────────────────────────────────────────
@@ -123,7 +124,7 @@ fun InstallScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(state.installError ?: "", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { onInstall(host, password) }, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = { onInstall(host, password, domain.trim()) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Try again")
                     }
                 }
@@ -150,10 +151,28 @@ fun InstallScreen(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = domain, onValueChange = { domain = it },
+                        label = { Text("Site address (domain)") },
+                        placeholder = { Text("e.g. cms.example.com") },
+                        singleLine = true,
+                        isError = domain.isNotEmpty() && !ProjectInfo.isValidHost(domain),
+                        supportingText = {
+                            if (domain.isNotEmpty() && !ProjectInfo.isValidHost(domain)) Text("Use a domain name that already points to this server.")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "The domain you already pointed to this server. The app installs over SSH with the IP and password, and at the end shows your login link on the domain — no IP anywhere.",
+                        fontSize = 11.sp, color = Color.Gray,
+                    )
+                    Spacer(Modifier.height(16.dp))
                     Button(
-                        onClick = { onInstall(host, password) },
-                        enabled = host.isNotBlank() && password.isNotBlank() && ProjectInfo.isValidHost(host),
+                        onClick = { onInstall(host, password, domain.trim()) },
+                        enabled = host.isNotBlank() && password.isNotBlank() && ProjectInfo.isValidHost(host) && (domain.isBlank() || ProjectInfo.isValidHost(domain.trim())),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(18.dp))

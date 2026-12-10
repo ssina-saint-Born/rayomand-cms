@@ -45,7 +45,9 @@
     "mcp": "node mcp/dist/index.js",
     "mcp:build": "npm --prefix mcp run build",
     "mcp:dev": "npm --prefix mcp run dev",
-    "test:mcp": "node --import tsx --test mcp/test/*.test.ts"
+    "test:mcp": "node --import tsx --test mcp/test/*.test.ts",
+    "test:vendor:flow": "node --import tsx --test scripts/vendor-theme-flow.test.mts",
+    "test:store": "npm --prefix store run test"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.3.0",

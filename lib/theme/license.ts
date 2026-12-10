@@ -7,8 +7,27 @@ import crypto from "node:crypto";
 // The signature covers the exact payload bytes, which are carried inside the
 // token — there is no separate certificate to fetch or expire.
 
-const PUBLIC_KEY_B64 =
+const EMBEDDED_PUBLIC_KEY_B64 =
     "LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUNvd0JRWURLMlZ3QXlFQUpkbnROSTArMllCNy81dmJoQUFjek4yU2JGb053TTRkTjBFV0dlWUVua1U9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=";
+
+/**
+ * The public key that verifies serial signatures. A storefront that mints its
+ * own serials ships the matching public key as RAYOMAND_THEME_PUBLIC_KEY (PEM
+ * text, or base64 PEM), so the operator's own vendor is the only signer.
+ * Without it the embedded key applies.
+ */
+function publicKeyPem(): string {
+    const configured = (process.env.RAYOMAND_THEME_PUBLIC_KEY || "").trim();
+    if (!configured) return Buffer.from(EMBEDDED_PUBLIC_KEY_B64, "base64").toString("utf8");
+    if (configured.includes("BEGIN PUBLIC KEY")) return configured;
+    try {
+        const decoded = Buffer.from(configured, "base64").toString("utf8");
+        return decoded.includes("BEGIN PUBLIC KEY") ? decoded : configured;
+    }
+    catch {
+        return configured;
+    }
+}
 
 export const SERIAL_PREFIX = "RM1";
 
@@ -72,7 +91,7 @@ export function verifyLicense(
 
     let publicKey: crypto.KeyObject;
     try {
-        publicKey = crypto.createPublicKey(Buffer.from(PUBLIC_KEY_B64, "base64").toString("utf8"));
+        publicKey = crypto.createPublicKey(publicKeyPem());
     }
     catch {
         return { ok: false, reason: "signature", message: "The license verifier is misconfigured." };

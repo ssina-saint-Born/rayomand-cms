@@ -144,12 +144,33 @@ class ProjectInfoTest {
         assertTrue(script.contains("docker compose up -d --build"), script)
         assertTrue(script.contains("configure-docker.sh --web-port"), script)
         assertTrue(script.contains("rayomand-installer: started on"), script)
-        assertTrue(script.contains("Install URL:http://\$public_host:\$web_port"), script)
+        assertTrue(script.contains("Login URL:http://203.0.113.10:3131/auth/sign-in"), script)
         assertTrue(script.contains("set -euo pipefail"), script)
         assertFalse(script.contains("DATABASE_URL=postgresql://"), "secrets must be generated on the server")
         assertFalse(script.contains("SETUP_TOKEN="), script)
         assertFalse(script.contains("MAIL_SESSION_SECRET="), script)
         assertFalse(script.contains("\\\"\\$"), "no stray backslash escaping of shell vars")
+    }
+
+    @Test
+    fun extractLoginUrlPrefersTheLoginUrlLineOverTheServersOwnSite() {
+        // The server prints its own localhost address; the owner's domain wins.
+        assertEquals(
+            "http://cms.example.com:3131/auth/sign-in",
+            ProjectInfo.extractLoginUrl(listOf("  Site:   http://localhost:3131", "Login URL:http://cms.example.com:3131/auth/sign-in")),
+        )
+        assertEquals(
+            "http://203.0.113.10:3131/auth/sign-in",
+            ProjectInfo.extractLoginUrl(listOf("Login URL:http://203.0.113.10:3131/auth/sign-in")),
+        )
+    }
+
+    @Test
+    fun installScriptUsesTheDomainsLoginLink() {
+        val script = ProjectInfo.installScript("203.0.113.10", "3131", "cms.example.com")
+        assertTrue(script.contains("public_host='cms.example.com'"), script)
+        assertTrue(script.contains("Login URL:http://cms.example.com:3131/auth/sign-in"), script)
+        assertFalse(script.contains("Login URL:http://203.0.113.10"), script)
     }
 
     @Test

@@ -1,0 +1,24 @@
+{
+  "name": "rayomand-theme-store",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reference vendor storefront for Rayomand CMS frontend packages: issues serials, activates them against one site, and serves the purchased package. This is the store side of the license contract the CMS consumer implements.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "node --import tsx src/index.ts --http",
+    "start": "node dist/index.js --http",
+    "issue": "node --import tsx src/cli.ts issue",
+    "revoke": "node --import tsx src/cli.ts revoke",
+    "list": "node --import tsx src/cli.ts list",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "5.4.5",
+    "@types/node": "^24.0.0"
+  }
+}

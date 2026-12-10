@@ -43,9 +43,10 @@ class RemoteInstaller(
         password: String,
         port: Int = 22,
         webPort: String = "3131",
+        domain: String = "",
         onProgress: (String) -> Unit = {},
     ): InstallResult {
-        val script = com.rayomand.mobile.shared.ProjectInfo.installScript(host, webPort)
+        val script = com.rayomand.mobile.shared.ProjectInfo.installScript(host, webPort, domain)
         val lines = mutableListOf<String>()
         val exit = executor.run(
             host = host,

@@ -149,7 +149,7 @@ class AppViewModel(
      * password. The password lives in this call's frame only; after the run it
      * is cleared from the UI state and never stored.
      */
-    fun installOnServer(host: String, password: String, webPort: String = "3131") {
+    fun installOnServer(host: String, password: String, webPort: String = "3131", domain: String = "") {
         resetInstall()
         _state.value = _state.value.copy(installRunning = true)
         scope.launch {
@@ -158,6 +158,7 @@ class AppViewModel(
                     host = host,
                     password = password,
                     webPort = webPort,
+                    domain = domain,
                     onProgress = { line ->
                         _state.value = _state.value.copy(
                             installProgress = _state.value.installProgress + line,
@@ -171,6 +172,12 @@ class AppViewModel(
                     installError = if (result.succeeded) null
                         else result.lastLines.lastOrNull() ?: "Install failed with exit ${result.exitCode}",
                 )
+                // The app now talks to the freshly installed site through the
+                // owner's domain, so sign-in needs only username and password.
+                if (result.succeeded) {
+                    val url = result.loginUrl.substringBeforeLast('/').takeIf { it.startsWith("http") } ?: store.baseUrl
+                    setBaseUrl(url)
+                }
             }
             catch (e: Exception) {
                 _state.value = _state.value.copy(
