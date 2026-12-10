@@ -160,9 +160,73 @@ install_postgresql_apt() {
     "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
 }
 
+# Build PostgreSQL from the official source tarball. This is the last resort
+# for hosts no package repository can serve: Ubuntu 20.04 ships PostgreSQL 12,
+# PGDG no longer publishes for the end-of-life focal release, and some hosts
+# cannot reach Docker's image registry at all. ftp.postgresql.org serves the
+# official source, and the CMS only needs a local server on 127.0.0.1.
+build_postgres_from_source() {
+    local version url tarball data_dir
+    version=$(curl -fsSL https://ftp.postgresql.org/pub/source/ 2>/dev/null | grep -oE 'v16\.[0-9]+' | sort -V | tail -1)
+    [ -n "$version" ] || version="v16.8"
+    version="${version#v}"
+    if ! command -v apt-get >/dev/null 2>&1; then
+        echo "Cannot build PostgreSQL from source on this system (no apt-get for the build dependencies)." >&2
+        return 1
+    fi
+    echo "Building PostgreSQL $version from source; this takes a few minutes." >&2
+    "${SUDO[@]}" apt-get install -y build-essential bison flex libreadline-dev zlib1g-dev >/dev/null 2>&1 || {
+        echo "Could not install the compiler toolchain for the PostgreSQL source build." >&2
+        return 1
+    }
+    url="https://ftp.postgresql.org/pub/source/v$version/postgresql-$version.tar.gz"
+    tarball="/tmp/postgresql-$version.tar.gz"
+    curl -fsSL "$url" -o "$tarball" || { echo "Downloading PostgreSQL $version failed." >&2; return 1; }
+    "${SUDO[@]}" rm -rf "/tmp/postgresql-$version-src"
+    "${SUDO[@]}" mkdir -p "/tmp/postgresql-$version-src"
+    "${SUDO[@]}" tar -xzf "$tarball" -C "/tmp/postgresql-$version-src"
+    ( cd "/tmp/postgresql-$version-src/postgresql-$version" \
+        && ./configure --prefix="/usr/local/pgsql-$version" --without-icu --without-openssl >/dev/null \
+        && make -j"$(nproc)" >/dev/null \
+        && "${SUDO[@]}" make install >/dev/null ) || {
+        echo "The PostgreSQL source build failed." >&2
+        return 1
+    }
+    if ! id postgres >/dev/null 2>&1; then
+        "${SUDO[@]}" useradd -r -m -d "/usr/local/pgsql-$version" postgres
+    fi
+    data_dir="/var/lib/pgsql-$version/data"
+    "${SUDO[@]}" mkdir -p "$data_dir"
+    "${SUDO[@]}" chown -R postgres:postgres "$data_dir" "/usr/local/pgsql-$version"
+    if [ ! -f "$data_dir/PG_VERSION" ]; then
+        run_as_postgres "/usr/local/pgsql-$version/bin/initdb" -D "$data_dir" -U postgres -A trust >/dev/null || return 1
+    fi
+    run_as_postgres "/usr/local/pgsql-$version/bin/pg_ctl" -D "$data_dir" -l "/tmp/pgsql-$version.log" -w start >/dev/null || {
+        cat "/tmp/pgsql-$version.log" >&2 2>/dev/null || true
+        return 1
+    }
+    "${SUDO[@]}" ln -sf "/usr/local/pgsql-$version/bin/psql" "/usr/local/bin/psql" 2>/dev/null || true
+    # Older distro clusters keep the port in their configuration even while
+    # stopped; the freshly built server owns 5432 now, so retire them.
+    local v c
+    for v in $(ls /etc/postgresql 2>/dev/null); do
+        for c in $(ls /etc/postgresql/"$v" 2>/dev/null); do
+            "${SUDO[@]}" pg_ctlcluster "$v" "$c" stop >/dev/null 2>&1 || true
+            "${SUDO[@]}" systemctl disable postgresql@"$v"-"$c" >/dev/null 2>&1 || true
+        done
+    done
+    return 0
+}
+
 if [ "$local_admin_ready" -eq 0 ]; then
     if command -v apt-get >/dev/null 2>&1; then
         install_postgresql_apt
+        # The apt path runs even on distros whose packages are too old (12);
+        # the version guard below decides whether the source build is needed.
+        if ! postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SELECT 1" >/dev/null 2>&1 \
+            || [ "$(postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SHOW server_version" 2>/dev/null | grep -oE '^[0-9]+' | head -1)" -lt 14 ]; then
+            build_postgres_from_source || true
+        fi
         start_postgres
     elif command -v dnf >/dev/null 2>&1; then
         "${SUDO[@]}" dnf install -y postgresql-server postgresql-contrib
