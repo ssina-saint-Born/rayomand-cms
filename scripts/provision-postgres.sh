@@ -127,7 +127,16 @@ install_postgresql_apt() {
     if [ -n "$codename" ] && command -v curl >/dev/null 2>&1 \
         && "${SUDO[@]}" sh -c "echo 'deb http://apt.postgresql.org/pub/repos/apt ${codename}-pgdg main' > /etc/apt/sources.list.d/pgdg.list" \
         && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | "${SUDO[@]}" tee /etc/apt/trusted.gpg.d/pgdg.asc >/dev/null; then
-        "${SUDO[@]}" apt-get update
+        # PGDG drops end-of-life distros (Ubuntu 20.04's focal is gone), so the
+        # repository we just added may have no Release file at all. A broken
+        # source poisons every later apt-get update on the host, so it is
+        # removed and the distro packages are used instead.
+        if ! "${SUDO[@]}" apt-get update 2>/dev/null; then
+            "${SUDO[@]}" rm -f /etc/apt/sources.list.d/pgdg.list /etc/apt/trusted.gpg.d/pgdg.asc
+            "${SUDO[@]}" apt-get update
+            "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
+            return 0
+        fi
         "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-16 postgresql-contrib-16 || {
             "${SUDO[@]}" rm -f /etc/apt/sources.list.d/pgdg.list /etc/apt/trusted.gpg.d/pgdg.asc
             "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
