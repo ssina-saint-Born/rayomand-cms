@@ -113,6 +113,7 @@ const NAV: NavItem[] = [
         children: [
             { label: "Settings", href: "/studio/access/settings" },
             { label: "Blocked identifiers", href: "/studio/access/blocks" },
+            { label: "Sign-up questions", href: "/studio/access/profile-fields" },
         ],
     },
     {

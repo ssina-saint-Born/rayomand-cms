@@ -7,6 +7,7 @@ import { ok, fail, readBody } from "@/lib/api";
 import { slugify } from "@/lib/format";
 import { withTransaction, getDb } from "@/lib/db";
 import { attributeReferral } from "@/lib/shop/referral";
+import { isObject, listRegisterFields, saveFieldValues, validateFieldValues } from "@/lib/access/profile-fields/core";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
@@ -30,6 +31,15 @@ export async function POST(req: Request) {
         return fail("Username already exists", 409);
     if (await getDb().one("SELECT id FROM users WHERE lower(email)=lower($1)", email))
         return fail("Email already exists", 409);
+    // The owner's own questions on top of username/email/password. Answers are
+    // validated against the live definitions, so a form built for an older
+    // field list cannot smuggle in values that are no longer offered.
+    const fields = await listRegisterFields();
+    const answers = isObject(body.profile) ? (body.profile as Record<string, string>) : {};
+    const problems = validateFieldValues(fields, answers);
+    if (problems._unknown) return fail("Some submitted fields are no longer offered.", 400);
+    for (const [key, message] of Object.entries(problems))
+        if (key !== "_unknown") return fail(message, 400);
     let id: number;
     let referrerId: number | null = null;
     try {
@@ -54,6 +64,7 @@ export async function POST(req: Request) {
             return fail("Username or email already exists", 409);
         return fail(error.message || "Registration failed", error.message === "Username already exists" || error.message === "Email already exists" ? 409 : 400);
     }
+    if (fields.length) await saveFieldValues(id, fields, answers);
     if (referrerId) {
         await emitNotification({
             userId: referrerId,

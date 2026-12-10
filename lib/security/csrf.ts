@@ -94,9 +94,10 @@ export async function csrfGuard(req: Request): Promise<Response | null> {
   if (req.headers.get("x-rm-discovery-proof") || req.headers.get("x-rm-internal")) return null;
 
   // Public auth flows prove identity with the request itself (password, OTP,
-  // reset codes) and have no session to protect yet.
+  // reset codes) and have no session to protect yet. Mobile sign-in is the
+  // same shape: a native client with no cookie proving identity with a password.
   const PUBLIC_AUTH = [
-    "/api/auth/", "/api/csrf", "/api/public/", "/api/content/contact",
+    "/api/auth/", "/api/mobile/auth", "/api/csrf", "/api/public/", "/api/content/contact",
     "/api/access/authenticate", "/api/access/login/", "/api/access/auth/forgot/",
   ];
   const pathname = new URL(req.url).pathname;

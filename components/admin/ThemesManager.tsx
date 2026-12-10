@@ -201,6 +201,8 @@ function InstallTab({ reload, flash }: {
     const [progress, setProgress] = useState<string>("");
     const [pendingT3, setPendingT3] = useState<{ serial: string; message: string } | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
+    const [activeFrontend, setActiveFrontend] = useState("");
+    const [installedFrontends, setInstalledFrontends] = useState<{ slug: string; entry: string | null }[]>([]);
 
     async function loadVendor() {
         try {
@@ -213,7 +215,43 @@ function InstallTab({ reload, flash }: {
             flash({ type: "error", text: e.message });
         }
     }
-    useEffect(() => { loadVendor(); }, []);
+
+    async function loadFrontends() {
+        try {
+            const data = await api<{ active: string; installed: { slug: string; entry: string | null }[] }>("/api/content/themes/frontend");
+            setActiveFrontend(data.active || "");
+            setInstalledFrontends(data.installed || []);
+        }
+        catch { /* the front-end control is optional */ }
+    }
+
+    /** One click back to the built-in public site. */
+    async function useBuiltinSite() {
+        setBusy(true);
+        try {
+            await api<any>("/api/content/themes/frontend", { method: "POST", body: JSON.stringify({ slug: "" }) });
+            setActiveFrontend("");
+            flash({ type: "success", text: "The built-in site is serving your website again." });
+        }
+        catch (e: any) {
+            flash({ type: "error", text: e.message });
+        }
+        setBusy(false);
+    }
+
+    async function switchFrontend(slug: string) {
+        setBusy(true);
+        try {
+            await api<any>("/api/content/themes/frontend", { method: "POST", body: JSON.stringify({ slug }) });
+            setActiveFrontend(slug);
+            flash({ type: "success", text: `Front-end "${slug}" is now serving your website.` });
+        }
+        catch (e: any) {
+            flash({ type: "error", text: e.message });
+        }
+        setBusy(false);
+    }
+    useEffect(() => { loadVendor(); loadFrontends(); }, []);
 
     async function saveVendor() {
         setBusy(true);
@@ -249,6 +287,7 @@ function InstallTab({ reload, flash }: {
                 setProgress("");
                 await reload();
                 await loadVendor();
+                await loadFrontends();
             }
         }
         catch (e: any) {
@@ -267,10 +306,10 @@ function InstallTab({ reload, flash }: {
         try {
             const fd = new FormData();
             fd.append("file", file);
-            const res = await fetch("/api/content/themes/upload", { method: "POST", body: fd });
-            const data = await res.json();
-            if (!res.ok || data?.ok === false)
-                throw new Error(data?.message || data?.error || "Upload failed.");
+            // `api` attaches the CSRF token, which the mutating guard requires.
+            const data = await api<any>("/api/content/themes/upload", { method: "POST", body: fd });
+            if (data?.ok === false)
+                throw new Error(data?.message || "Upload failed.");
             if (data?.needs_confirmation) {
                 flash({ type: "error", text: data.message });
             }
@@ -278,6 +317,7 @@ function InstallTab({ reload, flash }: {
                 flash({ type: "success", text: data.message || "Installed." });
                 await reload();
                 await loadVendor();
+                await loadFrontends();
             }
         }
         catch (e: any) {
@@ -321,6 +361,37 @@ function InstallTab({ reload, flash }: {
           <input ref={fileRef} type="file" accept=".zip" className="rm-input flex-1 text-xs"/>
           <button className="rm-btn rm-btn-secondary" onClick={upload} disabled={busy}>{tr("Upload & install")}</button>
         </div>
+      </div>
+
+      <div className="rm-admin-card p-5">
+        <h3 className="font-semibold text-rm-dark text-sm mb-1">{tr("What your visitors see")}</h3>
+        <p className="text-xs text-rm-muted mb-3">
+          {activeFrontend
+            ? tr("A front-end you uploaded is serving your website. Visitors see it instead of the built-in site.")
+            : tr("The built-in public site is serving your website. Upload a front-end package above, or activate a theme in the Themes tab.")}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rm-badge bg-rm-surface text-rm-dark" dir="ltr">
+            {activeFrontend ? `/frontends/${activeFrontend}/` : "built-in site"}
+          </span>
+          {activeFrontend && (
+            <button className="rm-btn rm-btn-secondary" onClick={useBuiltinSite} disabled={busy}>
+              {tr("Use the built-in site instead")}
+            </button>
+          )}
+        </div>
+        {installedFrontends.length > 1 && (
+          <div className="mt-4">
+            <p className="text-xs text-rm-muted mb-2">{tr("Switch to another uploaded front-end:")}</p>
+            <div className="flex flex-wrap gap-2">
+              {installedFrontends.filter((item) => item.slug !== activeFrontend).map((item) => (
+                <button key={item.slug} className="rm-btn rm-btn-secondary text-xs" onClick={() => switchFrontend(item.slug)} disabled={busy} dir="ltr">
+                  {item.slug}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="rm-admin-card">

@@ -22,8 +22,12 @@ export async function GET(req: Request) {
     const curriculum = await listCurriculum(Number(course.id));
     return ok({ course, curriculum, canManage: await canManageCourse(viewer, course) });
   }
+  const requested = url.searchParams.get("status");
+  // A list is read by anonymous visitors and by uploading front-ends too, so an
+  // unspecified status means "published" unless the caller may manage courses.
+  const mayManage = viewer.admin || viewer.instructor;
   const result = await listCourses({
-    status: url.searchParams.get("status") || undefined,
+    status: requested || (mayManage ? undefined : "published"),
     categoryId: Number(url.searchParams.get("categoryId")) || undefined,
     instructorId: Number(url.searchParams.get("instructorId")) || undefined,
     search: url.searchParams.get("q") || undefined,

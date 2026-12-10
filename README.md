@@ -423,6 +423,9 @@ mobile/         Kotlin Multiplatform app (androidMain / iosMain / commonMain)
 vendor/         Reference license server + packaging tools (no private key)
 public/         Brand assets (built frontends are gitignored)
 scripts/        Installer helpers, mail daemon, smoke tests
+package-frontend.cjs   Builds a front-end ZIP the CMS can install (no coding needed)
+FRONTEND-PACKAGE-SPEC.md       What a front-end must contain — give this to an AI or developer
+FRONTEND-INTEGRATION.md        Full API and data contract for a front-end
 install.sh      Bare-metal installer
 compose.yaml    Standalone Docker stack (bundled PostgreSQL, host web + mail ports)
 compose.coolify.yaml        Coolify Docker Compose stack (no host web/mail ports)

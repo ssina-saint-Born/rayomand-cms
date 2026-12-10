@@ -1,0 +1,2 @@
+"rayomand" "md5password_hash_here"
+"admin" "md5admin_hash_here"

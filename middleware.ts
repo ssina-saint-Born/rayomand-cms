@@ -5,6 +5,7 @@ import { signDiscoveryInternalBody } from "@/lib/discovery/internal";
 import { csrfGuard } from "@/lib/security/csrf";
 import { applyCors, isPreflight, preflightResponse } from "@/lib/security/cors";
 import { consumeRateToken, isRateLimitExempt, rateBucketFor, rateLimitIdentity, type RateBucket } from "@/lib/security/rate-limit";
+import { activeFrontend, frontendTarget } from "@/lib/theme/frontend-route";
 
 function generateCspNonce(): string {
   const bytes = new Uint8Array(16);
@@ -48,6 +49,31 @@ function cspFor(nonce: string, isApi: boolean, isAdmin: boolean): string {
     if (isAdmin) directives["script-src"] = `${script}`;
   }
   return Object.entries(directives).map(([k, v]) => (v ? `${k} ${v}` : k)).join("; ");
+}
+
+/**
+ * Policy for a page served from an installed front-end package.
+ *
+ * `strict-dynamic` is deliberately absent: it disables `'self'` for scripts, and
+ * an uploaded bundle is a plain set of files whose own `<script src>` tags carry
+ * no nonce. Everything else stays closed, so inline injection from a third party
+ * is still refused — the owner's own scripts simply run.
+ */
+function cspForFrontend(): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "upgrade-insecure-requests",
+  ].join("; ");
 }
 
 // Multilingual URL routing. Language prefixes select the content language;
@@ -246,8 +272,12 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
   const isApi = pathname === "/api/" || pathname.startsWith("/api/");
   const isStaticAsset = pathname.startsWith("/_next/") || pathname.startsWith("/uploads/") || pathname.startsWith("/rayomand-");
   const csp = cspFor(nonce, isApi, pathname.startsWith("/studio"));
+  // Set when the response is produced by an installed front-end package, either
+  // directly or through the rewrite below.
+  let servingFrontend = pathname.startsWith("/frontends/");
   const withCsp = (response: Response): Response => {
-    if (!isStaticAsset) response.headers.set("Content-Security-Policy", csp);
+    if (!isStaticAsset && !servingFrontend) response.headers.set("Content-Security-Policy", csp);
+    else if (servingFrontend) response.headers.set("Content-Security-Policy", cspForFrontend());
     response.headers.set("x-nonce", nonce);
     if (!isApi) return response;
     // Priority 9 — the reflected origin is only valid for this caller, so API
@@ -274,9 +304,10 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
     if (isRateLimitExempt(req)) {
       req.headers.set("x-rm-rate-bucket", "exempt");
     } else {
-      const bucket: RateBucket = rateBucketFor(req);
-      const decision = consumeRateToken(rateLimitIdentity(req), bucket);
-      req.headers.set("x-rm-rate-bucket", bucket);
+      const identity = rateLimitIdentity(req);
+      const bucketName = rateBucketFor(req);
+      const decision = consumeRateToken(identity, bucketName);
+      req.headers.set("x-rm-rate-bucket", bucketName);
       if (!decision.allowed) {
         return withCsp(NextResponse.json(
           { error: "Too many requests. Please slow down.", code: 429 },
@@ -286,13 +317,27 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
               "retry-after": String(decision.resetSeconds),
               "x-ratelimit-limit": String(decision.limit),
               "x-ratelimit-remaining": "0",
-              "x-ratelimit-reset": String(decision.resetSeconds),
+              "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + decision.resetSeconds),
             },
           },
         ));
       }
       req.headers.set("x-rm-rate-limit", String(decision.limit));
       req.headers.set("x-rm-rate-remaining", String(decision.remaining));
+      req.headers.set("x-ratelimit-reset", String(Math.ceil(Date.now() / 1000) + decision.resetSeconds));
+    }
+  }
+  // An installed prebuilt front-end takes over the public site. This runs
+  // before the language and discovery blocks so the site the visitor sees is
+  // the owner's, not the built-in one.
+  if (!isStaticAsset && !pathname.startsWith("/api/")) {
+    const frontend = await activeFrontend(req);
+    const target = frontendTarget(pathname, frontend);
+    if (target) {
+      const url = req.nextUrl.clone();
+      url.pathname = target;
+      servingFrontend = true;
+      return withCsp(NextResponse.rewrite(url));
     }
   }
   if (pathname === "/sitemap.xml") {

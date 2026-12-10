@@ -14,6 +14,8 @@ import { MCP_MIGRATIONS } from "./mcp/migration";
 import { ACCESS_KEY_MIGRATIONS } from "./access/jwt-keys";
 import { AUDIT_MIGRATIONS } from "./security/audit-log";
 import { TWO_FACTOR_MIGRATIONS } from "./security/two-factor";
+import { HIGH_TRAFFIC_INDEXES } from "./db/migrations/high-traffic-indexes";
+import { PROFILE_FIELD_MIGRATIONS } from "./access/profile-fields/migration";
 types.setTypeParser(20, Number);
 types.setTypeParser(1700, Number);
 const state = globalThis as unknown as {
@@ -1081,7 +1083,7 @@ async function initialize(): Promise<void> {
                     `);
                     await client.query("INSERT INTO schema_migrations (version) VALUES (31)");
                 }
-                for (const migration of [...DISCOVERY_MIGRATIONS, ...POST_PASSWORD_MIGRATIONS, ...IMAGE_MIGRATIONS, ...ASSEMBLY_MIGRATIONS, ...LEARNING_MIGRATIONS, ...SOCIAL_FEED_MIGRATIONS, ...CHATDESK_MIGRATIONS, ...MCP_MIGRATIONS, ...ACCESS_KEY_MIGRATIONS, ...AUDIT_MIGRATIONS, ...TWO_FACTOR_MIGRATIONS]) {
+                for (const migration of [...DISCOVERY_MIGRATIONS, ...POST_PASSWORD_MIGRATIONS, ...IMAGE_MIGRATIONS, ...ASSEMBLY_MIGRATIONS, ...LEARNING_MIGRATIONS, ...SOCIAL_FEED_MIGRATIONS, ...CHATDESK_MIGRATIONS, ...MCP_MIGRATIONS, ...ACCESS_KEY_MIGRATIONS, ...AUDIT_MIGRATIONS, ...TWO_FACTOR_MIGRATIONS, ...PROFILE_FIELD_MIGRATIONS, ...HIGH_TRAFFIC_INDEXES]) {
                     const discovered = await client.query("SELECT version FROM schema_migrations WHERE version=$1", [migration.version]);
                     if (!discovered.rowCount) {
                         await client.query(migration.sql);

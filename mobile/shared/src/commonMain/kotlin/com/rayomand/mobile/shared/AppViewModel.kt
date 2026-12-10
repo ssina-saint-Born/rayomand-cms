@@ -1,5 +1,6 @@
 package com.rayomand.mobile.shared
 
+import com.rayomand.mobile.shared.ssh.RemoteInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,12 @@ data class UiState(
     val comments: List<Comment> = emptyList(),
     val error: String? = null,
     val baseUrl: String = "",
+    // Install flow state — the password is never stored here.
+    val installRunning: Boolean = false,
+    val installProgress: List<String> = emptyList(),
+    val installDone: Boolean = false,
+    val installLoginUrl: String = "",
+    val installError: String? = null,
 )
 
 class AppViewModel(
@@ -33,6 +40,7 @@ class AppViewModel(
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private val api = ApiClient(store.baseUrl)
+    private val installer = RemoteInstaller()
 
     init {
         api.setToken(store.token)
@@ -48,7 +56,6 @@ class AppViewModel(
         scope.launch {
             _state.value = _state.value.copy(loading = true, error = null)
             try {
-                // Rebuild the client if the base URL changed since launch.
                 val client = ApiClient(store.baseUrl)
                 val auth = client.login(username, password, store.deviceId, platform, appVersion)
                 store.token = auth.token
@@ -123,5 +130,58 @@ class AppViewModel(
     fun signOut() {
         store.clear()
         _state.value = UiState(baseUrl = store.baseUrl)
+    }
+
+    // ── One-click install ─────────────────────────────────────────────────────
+    fun resetInstall() {
+        installer.reset()
+        _state.value = _state.value.copy(
+            installRunning = false,
+            installProgress = emptyList(),
+            installDone = false,
+            installLoginUrl = "",
+            installError = null,
+        )
+    }
+
+    /**
+     * Install the CMS on the owner's server. Takes only the host IP and the SSH
+     * password. The password lives in this call's frame only; after the run it
+     * is cleared from the UI state and never stored.
+     */
+    fun installOnServer(host: String, password: String, webPort: String = "3131") {
+        resetInstall()
+        _state.value = _state.value.copy(installRunning = true)
+        scope.launch {
+            try {
+                val result = installer.run(
+                    host = host,
+                    password = password,
+                    webPort = webPort,
+                    onProgress = { line ->
+                        _state.value = _state.value.copy(
+                            installProgress = _state.value.installProgress + line,
+                        )
+                    },
+                )
+                _state.value = _state.value.copy(
+                    installRunning = false,
+                    installDone = result.succeeded,
+                    installLoginUrl = result.loginUrl,
+                    installError = if (result.succeeded) null
+                        else result.lastLines.lastOrNull() ?: "Install failed with exit ${result.exitCode}",
+                )
+            }
+            catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    installRunning = false,
+                    installDone = false,
+                    installError = e.message ?: "Could not reach the server over SSH",
+                )
+            }
+            finally {
+                // The password is a local parameter; never store it in state.
+            }
+        }
     }
 }

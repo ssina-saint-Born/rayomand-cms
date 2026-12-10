@@ -1,0 +1,23 @@
+# Rayomand MCP agent bridge — build the TypeScript server into a lean runtime
+# image so compose does not depend on host paths (Coolify runs Compose from an
+# artifacts directory where repository-relative mounts may not exist).
+
+FROM node:24-alpine AS deps
+WORKDIR /app/mcp
+COPY mcp/package.json mcp/package-lock.json ./
+RUN npm ci --omit=dev
+
+FROM node:24-alpine AS build
+WORKDIR /app/mcp
+COPY mcp/package.json mcp/package-lock.json ./
+RUN npm ci
+COPY mcp/tsconfig.json ./
+COPY mcp/src ./src
+RUN npm run build
+
+FROM node:24-alpine
+WORKDIR /app/mcp
+ENV NODE_ENV=production
+COPY --from=deps /app/mcp/node_modules ./node_modules
+COPY --from=build /app/mcp/dist ./dist
+COPY --from=build /app/mcp/package.json ./package.json

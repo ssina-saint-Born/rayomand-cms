@@ -8,60 +8,83 @@ which are implemented and tested in the CMS. Shared networking, models, and
 screen state live in `:shared`; the Compose UI in `:composeApp` runs on both
 platforms.
 
-It also ships a **server-install helper**: from the sign-in screen, "Install the
-CMS on your server" builds the exact command that clones the official repository
-and runs the installer over SSH (Docker or bare metal). The repository URL lives
-in [`ProjectInfo.kt`](shared/src/commonMain/kotlin/com/rayomand/mobile/shared/ProjectInfo.kt).
+It also ships an **automatic server installer**: from the sign-in screen,
+"Install the CMS on your server" takes only the server **IP address** and the
+**SSH password**, runs the whole install itself over SSH (clone the official
+repo → install PostgreSQL and Redis → build and start the CMS), shows a live
+progress screen, and finishes by showing the public login URL. The password is
+used only to open the SSH session and is never stored in the app.
+
+> The app runs the install over SSH as `root`. Some hardened servers disable
+> `PermitRootLogin`; temporarily allow it (or use a key) when using this
+> installer, then re-lock the server afterwards.
+
+The repository URL lives in
+[`ProjectInfo.kt`](shared/src/commonMain/kotlin/com/rayomand/mobile/shared/ProjectInfo.kt).
 
 Prebuilt Android APKs are published on the repository's **Releases** page when a
-build is produced; the installer changes described here are in source (`1.2.0`),
-so build the app from this tree if no matching artifact is available yet.
+build is produced; the automatic installer described here is in source
+(`1.3.0`), so build the app from this tree if no matching artifact is available.
 
 ---
 
-## Server-install helper (in-app, version 1.2.0)
+## Automatic installer (in-app, version 1.3.0)
 
-The Install screen collects a server address, SSH user, install directory
-(default `/opt/rayomand`) and web port, then produces **one command** containing a
-quoted remote payload: `ssh` receives a fixed `bash -s` command and the script
-arrives through a quoted `REMOTE` heredoc. Paste the command into your local
-terminal. The app never opens the SSH connection or embeds a password/token.
+From the sign-in screen, **Install the CMS on your server** asks for exactly
+two things:
 
-The remote payload starts with `set -euo pipefail`, validates and shell-quotes
-operator inputs, uses `git clone --`, and refuses to overwrite a non-git
-directory. Existing git checkouts use `git pull --ff-only`. Database and setup
-secrets are generated remotely and never appear in the copied command.
+1. **Server IP address** (or hostname)
+2. **SSH password**
 
-**Docker**
+Then a single **Install now** button does the rest. No SSH user, directory or
+port — the app uses `root@<ip>:22` and `/opt/rayomand:3131`.
 
-The server must have **Docker Engine installed and running** plus the
-**Docker Compose v2 plugin**. The payload checks `docker info` and
-`docker compose version` before changing the checkout. It uses passwordless
-`sudo` for Git, setup scripts, and Docker, then runs
-`scripts/configure-docker.sh --web-port <port>` and
-`docker compose up -d --build`.
+### What the app does
 
-`configure-docker.sh` writes one `DATABASE_URL` and generates two independent
-secrets (`SETUP_TOKEN`, `MAIL_SESSION_SECRET`). The stack bundles PostgreSQL.
+`RemoteInstaller` builds one self-contained shell script with
+`ProjectInfo.installScript(host, webPort)` and executes it over SSH through
+`SshExecutor` (JSch on Android/JVM). While it runs the screen streams progress
+lines; when it finishes it shows the public login URL. The script:
 
-**Bare metal**
+1. Clones the official repository into `/opt/rayomand`
+   (`git clone --`; an existing checkout gets `git pull --ff-only`; a non-git
+   directory is refused, never overwritten).
+2. Installs **PostgreSQL** with `scripts/provision-postgres.sh` — writes one
+   `DATABASE_URL` into the private `.env`, creates the `rayomand` role and
+   database, and re-authenticates before running the installer.
+3. Installs **Redis** from the distro package (apt/dnf/yum/apk), starts it via
+   the service manager or a daemonised process, and writes
+   `REDIS_URL=redis://127.0.0.1:6379`.
+4. Writes `PUBLIC_ORIGIN=http://<your-host>:<web-port>` so the same-origin
+   setup guard and the login link use the owner's real address.
+5. Runs `install.sh --yes` (dependencies, production build, systemd unit) and
+   prints the login URL.
 
-The payload runs `scripts/provision-postgres.sh` before `install.sh --yes`.
-Provisioning authenticates an existing `DATABASE_URL` with `SELECT 1`, or probes
-local PostgreSQL readiness and administrative credentials, before deciding to
-install anything. A present but broken server fails safely instead of being
-replaced. When provisioning is needed, apt, dnf, yum or apk installs PostgreSQL
-14+, then the dedicated `rayomand` role/database and private `.env` are created.
-Node 24.15.0+ remains a prerequisite for the CMS itself.
+**Secrets never travel through the phone.** `SETUP_TOKEN`,
+`MAIL_SESSION_SECRET` and the database password are generated on the server.
 
-Invalid ports are rejected by the screen; the shared generator falls back to
-3131 for non-UI callers. SSH users and hosts reject option/control injection,
-and install directories must be absolute paths without control characters. The
-displayed setup-token lookup uses the same shell quoting, including paths that
-contain spaces or quote characters.
+**The password is not stored.** It exists only as a local parameter for the
+duration of the SSH session; the UI also discards the field value when the run
+ends. Nothing is written to disk.
 
-The helper source is updated in this repository; the version is reported by
-`ProjectInfo.APP_VERSION`.
+### Requirements on the server
+
+- A Linux server (Debian/Ubuntu, RHEL/CentOS/rocky, or Alpine) with Node 24.15+
+  or permission for the installer to install it.
+- ` PermitRootLogin yes` (or password auth for the account you use) for the SSH
+  connection; installers run privileged steps with `sudo`.
+- Port 22 reachable from the phone, and the web port (3131 by default) open.
+
+### Where the logic lives
+
+| File | Role |
+|------|------|
+| `shared/.../ssh/SshExecutor.kt` | interface + `expect`; runs a script on a host and streams lines |
+| `.../ssh/SshExecutor.android.kt` | JSch implementation for Android |
+| `.../ssh/SshExecutor.jvm.kt` | same implementation for the JVM (shared unit tests) |
+| `.../ssh/RemoteInstaller.kt` | drives the run, tracks status, extracts the login URL |
+| `.../ProjectInfo.kt` | `installScript` (the remote payload) + `extractLoginUrl` |
+| `composeApp/.../InstallScreen.kt` | the two-field UI, progress and done screen |
 
 ---
 

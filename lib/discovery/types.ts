@@ -290,6 +290,8 @@ export interface DiscoverySettings {
   schema_aggregation_enabled: boolean;
   news_enabled: boolean;
   video_enabled: boolean;
+  /** Exclude the shop section from the sitemap and its public URLs. */
+  shop_in_sitemap: boolean;
   inspector_enabled: boolean;
   indexnow_enabled: boolean;
   indexnow_key: string;
@@ -368,6 +370,7 @@ export const DISCOVERY_SETTINGS_DEFAULTS: DiscoverySettings = {
   schema_aggregation_enabled: false,
   news_enabled: true,
   video_enabled: true,
+  shop_in_sitemap: true,
   inspector_enabled: false,
   indexnow_enabled: true,
   indexnow_key: "",

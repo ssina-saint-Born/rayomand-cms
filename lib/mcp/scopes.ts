@@ -35,7 +35,7 @@ export const MCP_SCOPE_CATALOG: ScopeDefinition[] = [
 
 export const MCP_DEFAULT_SCOPES = ["content:read", "content:write", "media:read", "system:read"];
 
-const SCOPE_PATTERN = /^[a-z][a-z0-9_]*(\*|:(\*|[a-z][a-z0-9_]*))?$/;
+const SCOPE_PATTERN = /^(\*|[a-z][a-z0-9_]*(\*|:(\*|[a-z][a-z0-9_]*))?)$/;
 
 export function isValidScope(value: string): boolean {
     return SCOPE_PATTERN.test(value);

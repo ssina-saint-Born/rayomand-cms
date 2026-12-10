@@ -33,6 +33,24 @@ export interface StoredLicense {
 
 export type EngineMode = "declarative" | "coded" | "headless";
 
+// Which prebuilt front-end package serves the public site. Empty means the
+// built-in public site answers, which is how an install starts and what one
+// click restores. Kept as an option so it survives deploys and backups.
+const ACTIVE_FRONTEND_OPTION = "active_frontend";
+
+export async function getActiveFrontend(): Promise<string> {
+    const slug = (await getOption(ACTIVE_FRONTEND_OPTION, "")) || "";
+    return /^[a-z0-9][a-z0-9-]{1,63}$/.test(slug) ? slug : "";
+}
+
+export async function setActiveFrontend(slug: string): Promise<void> {
+    await setOption(ACTIVE_FRONTEND_OPTION, String(slug || "").trim().toLowerCase());
+}
+
+export async function clearActiveFrontend(): Promise<void> {
+    await setOption(ACTIVE_FRONTEND_OPTION, "");
+}
+
 export async function getActiveSlug(): Promise<string> {
     return canonicalThemeSlug((await getOption("theme", "meadow")) || "meadow");
 }

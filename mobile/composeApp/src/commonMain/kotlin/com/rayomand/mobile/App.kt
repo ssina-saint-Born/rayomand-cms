@@ -31,7 +31,11 @@ fun RayomandApp2(vm: AppViewModel) {
     var showInstall by remember { mutableStateOf(false) }
     MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF1F2937))) {
         when {
-            showInstall -> InstallScreen(onBack = { showInstall = false })
+            showInstall -> InstallScreen(
+                onBack = { showInstall = false; vm.resetInstall() },
+                state = state,
+                onInstall = { host, password -> vm.installOnServer(host, password) },
+            )
             !state.signedIn -> SignInScreen(
                 state,
                 onSetUrl = vm::setBaseUrl,

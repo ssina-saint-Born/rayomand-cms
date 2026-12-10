@@ -210,6 +210,8 @@ export async function getDiscoveryCatalog(): Promise<DiscoveryCatalog> {
   const profiles = await getProfiles(entities);
   const representations = await listRepresentations();
   const shop = await getShopSettings();
+  // An owner who does not run a shop keeps it out of the sitemap entirely.
+  const shopInSitemap = discovery.shop_in_sitemap !== false;
   const allowed = (kind: DiscoveryEntityKind, id: number, taxonomy = "") => {
     const profile = profiles.get(`${kind}:${id}`) || null;
     return effectiveIndexPolicy(profile, defaultKindFor(kind, taxonomy), discovery).index;
@@ -236,7 +238,7 @@ export async function getDiscoveryCatalog(): Promise<DiscoveryCatalog> {
       entries.push({ key: `${kind}:${row.id}`, kind, id: Number(row.id), title: profile?.seo_title || row.title, description: profile?.meta_description || plain(row.excerpt), url: canonical, path, locale: row.lang || defaultLang, modified: latestDate(row.updated_at, row.published_at, row.created_at, profile?.updated_at), published: isoDate(row.published_at, row.created_at), images, alternates, blocks });
     }
   }
-  for (const row of productRows) {
+  for (const row of shopInSitemap ? productRows : []) {
     const profile = profiles.get(`product:${row.id}`);
     const path = link(`/collection/items/${row.slug}`);
     const canonical = profile?.canonical_url?.trim() ? absoluteUrl(origin, profile.canonical_url.trim()) : path;
@@ -293,7 +295,7 @@ export async function getDiscoveryCatalog(): Promise<DiscoveryCatalog> {
   const defaultImage = mediaUrl(origin, site.default_og_image);
   entries.unshift(
     { key: "static:/", kind: "static", id: 0, title: site.site_title || "Rayomand CMS", description: site.tagline || "", url: link("/"), path: "/", locale: defaultLang, modified: staticModified, images: defaultImage ? [{ url: defaultImage }] : [], alternates: staticAlternates("/"), blocks: [] },
-    { key: "static:/collection", kind: "static", id: 0, title: "Collection", description: "", url: link("/collection"), path: "/collection", locale: defaultLang, modified: staticModified, images: [], alternates: staticAlternates("/collection"), blocks: [] },
+    ...(shopInSitemap ? ([{ key: "static:/collection", kind: "static", id: 0, title: "Collection", description: "", url: link("/collection"), path: "/collection", locale: defaultLang, modified: staticModified, images: [], alternates: staticAlternates("/collection"), blocks: [] }] as DiscoveryIndexEntry[]) : []),
   );
   return { origin, entries, settings: discovery, siteTitle: site.site_title || "Rayomand CMS", profiles, representations };
 }

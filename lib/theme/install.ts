@@ -78,7 +78,14 @@ export async function installPackage(pkg: ParsedPackage, opts: InstallOptions = 
         const next = existing ? packs.map((p) => (p.slug === theme.slug ? stored : p)) : [...packs, stored];
         await savePacks(next);
         await recordInstalled(pkg, "installed", `Declarative pack ${theme.slug} installed.`);
-        return { ...base, ok: true, status: "installed", message: `Theme "${stored.name}" installed. Open Appearance → Themes to activate it.` };
+        // An uploaded declarative theme is the site's front-end the moment it
+        // lands, so it is activated rather than left for a second click.
+        const { activateTheme } = await import("./resolve");
+        const activated = await activateTheme(theme.slug);
+        const suffix = activated.ok
+            ? " It is now the active theme."
+            : ` Open Appearance → Themes to activate it.`;
+        return { ...base, ok: true, status: "installed", message: `Theme "${stored.name}" installed.${suffix}` };
     }
 
     if (manifest.install_class === "t2") {
@@ -110,7 +117,11 @@ export async function installPackage(pkg: ParsedPackage, opts: InstallOptions = 
             return { ...base, ok: false, status: "rejected", message: `Static install failed: ${error?.message || error}` };
         }
         await recordInstalled(pkg, "installed", `Static frontend at /frontends/${manifest.slug}/${manifest.entry}`);
-        return { ...base, ok: true, status: "installed", message: `Static frontend installed at /frontends/${manifest.slug}/.` };
+        // Uploading a front-end is the operator saying "this is my site now",
+        // so it is made live immediately rather than waiting for a second click.
+        const { setActiveFrontend } = await import("./store");
+        await setActiveFrontend(manifest.slug);
+        return { ...base, ok: true, status: "installed", message: `Static frontend installed and now serving your site from /frontends/${manifest.slug}/.` };
     }
 
     // t3 — server-rendered. Executes third-party Node code, so it needs an

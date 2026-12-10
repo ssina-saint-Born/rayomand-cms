@@ -1,0 +1,71 @@
+package com.rayomand.mobile.shared.ssh
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Drives the fully-automatic install on the owner's server. It builds the one-
+ * shot remote script (clone the official repo + run the auto-installer) and
+ * executes it over SSH, streaming output lines for a live progress view.
+ *
+ * The password is used only to open the session; the caller clears it from the
+ * UI state as soon as [run] returns, and no reference to it survives here.
+ */
+class RemoteInstaller(
+    private val executor: SshExecutor = createSshExecutor(),
+) {
+    data class InstallResult(
+        val exitCode: Int,
+        val loginUrl: String,
+        val lastLines: List<String>,
+        val succeeded: Boolean,
+    )
+
+    private val _status = MutableStateFlow<String?>(null)
+    val status: StateFlow<String?> = _status.asStateFlow()
+
+    private val _lastLines = MutableStateFlow<List<String>>(emptyList())
+    val lastLines: StateFlow<List<String>> = _lastLines.asStateFlow()
+
+    fun reset() {
+        _status.value = null
+        _lastLines.value = emptyList()
+    }
+
+    /**
+     * Run the install. `onProgress` is called with each trimmed output line for
+     * a live loading screen; the password is consumed here and must be cleared
+     * by the caller afterwards.
+     */
+    suspend fun run(
+        host: String,
+        password: String,
+        port: Int = 22,
+        webPort: String = "3131",
+        onProgress: (String) -> Unit = {},
+    ): InstallResult {
+        val script = com.rayomand.mobile.shared.ProjectInfo.installScript(host, webPort)
+        val lines = mutableListOf<String>()
+        val exit = executor.run(
+            host = host,
+            user = "root",
+            password = password,
+            port = port,
+            script = script,
+            onLine = { line ->
+                lines.add(line)
+                if (lines.size > 200) lines.removeAt(0)
+                _lastLines.value = lines.toList()
+                onProgress(line)
+            },
+        )
+        val loginUrl = com.rayomand.mobile.shared.ProjectInfo.extractLoginUrl(lines)
+        return InstallResult(
+            exitCode = exit,
+            loginUrl = loginUrl,
+            lastLines = lines.toList(),
+            succeeded = exit == 0,
+        )
+    }
+}

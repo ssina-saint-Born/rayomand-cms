@@ -52,6 +52,29 @@ postgres_psql() {
     run_as_postgres psql "$@"
 }
 
+# Start PostgreSQL: prefer the service manager; fall back to starting the
+# cluster directly on hosts without systemd (containers, minimal images).
+start_postgres() {
+    if command -v systemctl >/dev/null 2>&1; then
+        "${SUDO[@]}" systemctl enable --now postgresql >/dev/null 2>&1 && return 0
+    fi
+    if command -v pg_ctlcluster >/dev/null 2>&1; then
+        for v in $(ls /etc/postgresql 2>/dev/null); do
+            for c in $(ls /etc/postgresql/"$v" 2>/dev/null); do
+                "${SUDO[@]}" pg_ctlcluster "$v" "$c" start >/dev/null 2>&1 || true
+            done
+        done
+    fi
+    if command -v pg_ctl >/dev/null 2>&1 && [ -d /var/lib/postgresql/data ]; then
+        "${SUDO[@]}" install -d -o postgres -g postgres /var/run/postgresql >/dev/null 2>&1 || true
+        "${SUDO[@]}" su -s /bin/sh postgres -c "pg_ctl -D /var/lib/postgresql/data -l /tmp/pg.log start" >/dev/null 2>&1 || true
+    fi
+    if command -v rc-service >/dev/null 2>&1; then
+        "${SUDO[@]}" rc-service postgresql start >/dev/null 2>&1 || true
+    fi
+    return 0
+}
+
 run_as_postgres() {
     if [ "$(id -u)" -eq 0 ]; then
         if command -v runuser >/dev/null 2>&1; then
@@ -88,15 +111,15 @@ if [ "$local_admin_ready" -eq 0 ]; then
     if command -v apt-get >/dev/null 2>&1; then
         "${SUDO[@]}" apt-get update
         "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib
-        "${SUDO[@]}" systemctl enable --now postgresql
+        start_postgres
     elif command -v dnf >/dev/null 2>&1; then
         "${SUDO[@]}" dnf install -y postgresql-server postgresql-contrib
         if [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then "${SUDO[@]}" postgresql-setup --initdb; fi
-        "${SUDO[@]}" systemctl enable --now postgresql
+        start_postgres
     elif command -v yum >/dev/null 2>&1; then
         "${SUDO[@]}" yum install -y postgresql-server postgresql-contrib
         if [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then "${SUDO[@]}" postgresql-setup --initdb; fi
-        "${SUDO[@]}" systemctl enable --now postgresql
+        start_postgres
     elif command -v apk >/dev/null 2>&1; then
         "${SUDO[@]}" apk add --no-cache postgresql postgresql-contrib su-exec
         if [ ! -f /var/lib/postgresql/data/PG_VERSION ]; then run_as_postgres initdb -D /var/lib/postgresql/data; fi

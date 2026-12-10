@@ -1,4 +1,5 @@
-# Rayomand CMS with bundled PostgreSQL. The only database setting is DATABASE_URL.
+# Rayomand CMS with bundled PostgreSQL and Redis.
+# The only database setting is DATABASE_URL.
 #
 #   cp .env.example .env
 #   ./scripts/configure-docker.sh
@@ -17,6 +18,8 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     environment:
       NODE_ENV: production
@@ -44,6 +47,11 @@ services:
       MAIL_IMAPS_PORT: ${MAIL_IMAPS_PORT:-993}
       MAIL_POP3_PORT: ${MAIL_POP3_PORT:-110}
       MAIL_POP3S_PORT: ${MAIL_POP3S_PORT:-995}
+      # Redis for caching and rate limiting
+      REDIS_URL: redis://redis:6379
+      # Redis cache settings
+      REDIS_TLS: "false"
+      REDIS_CLUSTER: "false"
     ports:
       - "${WEB_PORT:-3131}:3131"
       - "${MAIL_SMTP_HOST_PORT:-25}:${MAIL_SMTP_PORT:-25}"
@@ -74,12 +82,19 @@ services:
   # MCP agent bridge (Streamable HTTP). Bound to the host loopback by default;
   # put it behind Nginx/Caddy with TLS before exposing it to the internet.
   mcp:
-    image: node:24-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    image: rayomandcms-mcp
     working_dir: /app/mcp
     command: ["node", "dist/index.js", "--http", "--host", "0.0.0.0", "--port", "8077"]
     environment:
       NODE_ENV: production
       RAYOMAND_URL: http://app:3131
+      # The bundled stack speaks plain HTTP inside its own Docker network and
+      # binds 127.0.0.1:8077, which is a trusted network; operators exposing
+      # the bridge publicly behind TLS can set this to "0".
+      MCP_ALLOW_INSECURE: ${MCP_ALLOW_INSECURE:-1}
       MCP_HOST: 0.0.0.0
       MCP_PORT: "8077"
       RAYOMAND_TOKEN: ${RAYOMAND_MCP_TOKEN:-}
@@ -129,6 +144,27 @@ services:
       timeout: 5s
       retries: 10
 
+  # Redis for caching, rate limiting, and sessions
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    ports:
+      - "6379:6379"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
 volumes:
   postgres-init:
   pgdata:
@@ -136,3 +172,4 @@ volumes:
   uploads:
   downloads:
   appdata:
+  redis-data:

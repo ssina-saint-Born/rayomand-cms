@@ -127,4 +127,34 @@ class ProjectInfoTest {
         assertFalse(ProjectInfo.isValidSshUser("root -oProxyCommand=id"))
         assertTrue(ProjectInfo.isValidHost("[2001:db8::1]"))
     }
+
+    @Test
+    fun installScriptClonesOfficialRepoAndRunsSelfContainedInstaller() {
+        val script = ProjectInfo.installScript("203.0.113.10", "3131")
+        assertTrue(script.contains("git clone --"), script)
+        assertTrue(script.contains("provision-postgres.sh"), script)
+        assertTrue(script.contains("install.sh --yes"), script)
+        assertTrue(script.contains("redis-server"), "must install Redis")
+        assertTrue(script.contains("REDIS_URL=redis://127.0.0.1:6379"), script)
+        assertTrue(script.contains("PUBLIC_ORIGIN=http://\$public_host:\$web_port"), script)
+        assertTrue(script.contains("Install URL:http://\$public_host:\$web_port"), script)
+        assertTrue(script.contains("set -euo pipefail"), script)
+        assertFalse(script.contains("DATABASE_URL=postgresql://"), "secrets must be generated on the server")
+        assertFalse(script.contains("SETUP_TOKEN="), script)
+        assertFalse(script.contains("MAIL_SESSION_SECRET="), script)
+        assertFalse(script.contains("\\\"\\$"), "no stray backslash escaping of shell vars")
+    }
+
+    @Test
+    fun extractLoginUrlParsesThePublicSiteLine() {
+        assertEquals(
+            "http://203.0.113.10:3131",
+            ProjectInfo.extractLoginUrl(listOf("Install URL:http://203.0.113.10:3131")),
+        )
+        assertEquals(
+            "http://203.0.113.10:3131",
+            ProjectInfo.extractLoginUrl(listOf("  Site:   http://203.0.113.10:3131", "Login: create owner")),
+        )
+        assertEquals("", ProjectInfo.extractLoginUrl(listOf("no url here")))
+    }
 }

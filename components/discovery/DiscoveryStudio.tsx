@@ -28,6 +28,7 @@ interface SettingsData extends Dict {
   schema_aggregation_enabled: boolean;
   news_enabled: boolean;
   video_enabled: boolean;
+  shop_in_sitemap: boolean;
   inspector_enabled: boolean;
   indexnow_enabled: boolean;
   indexnow_key: string;
@@ -54,6 +55,7 @@ const INITIAL_SETTINGS: SettingsData = {
   schema_aggregation_enabled: false,
   news_enabled: true,
   video_enabled: true,
+  shop_in_sitemap: true,
   inspector_enabled: false,
   indexnow_enabled: true,
   indexnow_key: "",
@@ -179,6 +181,7 @@ function parseSettings(value: unknown): SettingsData {
     schema_aggregation_enabled: body.schema_aggregation_enabled === true,
     news_enabled: body.news_enabled !== false,
     video_enabled: body.video_enabled !== false,
+    shop_in_sitemap: body.shop_in_sitemap !== false,
     inspector_enabled: body.inspector_enabled === true,
     indexnow_enabled: body.indexnow_enabled === true,
     indexnow_key: text(body.indexnow_key),
@@ -1473,6 +1476,7 @@ function DefaultsTab() {
     ["schema_aggregation_enabled", t("Enable schema aggregation")],
     ["news_enabled", t("Enable news sitemap")],
     ["video_enabled", t("Enable video sitemap")],
+    ["shop_in_sitemap", t("Include the shop in the sitemap")],
     ["inspector_enabled", t("Enable public inspector")],
     ["indexnow_enabled", t("Enable IndexNow")],
   ];

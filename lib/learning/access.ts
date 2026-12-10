@@ -47,6 +47,9 @@ export async function isEnrolled(userId: number | undefined, courseId: number): 
 export async function canViewCourse(viewer: LearningViewer, course: any): Promise<boolean> {
   if (!course) return false;
   if (viewer.admin || await canManageCourse(viewer, course)) return true;
+  // Publication comes before visibility: an unfinished course is not public
+  // however its visibility is set, or a draft world-readable by ID.
+  if (String(course.status || "") !== "published") return false;
   const visibility = String(course.visibility || "public");
   if (visibility === "public") return true;
   if (visibility === "registered") return !!viewer.user;

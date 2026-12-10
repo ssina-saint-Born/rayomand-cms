@@ -41,11 +41,13 @@ kotlin {
         val jvmMain by getting {
             dependencies {
                 implementation(libs.ktor.client.okhttp)
+                implementation(libs.jsch)
             }
         }
         val androidMain by getting {
             dependencies {
                 implementation(libs.ktor.client.okhttp)
+                implementation(libs.jsch)
             }
         }
         // iOS source sets only exist on machines that can build Kotlin/Native
