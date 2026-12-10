@@ -19,7 +19,27 @@ function generateCspNonce(): string {
  * renders, so `strict-dynamic` keeps inline bootstrap working with no
  * `unsafe-inline` and no `unsafe-eval` anywhere.
  */
-function cspFor(nonce: string, isApi: boolean, isAdmin: boolean): string {
+/**
+ * Whether this install actually serves over HTTPS. `upgrade-insecure-requests`
+ * must stay off a plain-HTTP site: browsers treat every subresource on an
+ * untrustworthy origin (a public IP without TLS) as upgradable, so the
+ * directive turns every stylesheet and script into an https:// request the
+ * server cannot answer and the page renders unstyled.
+ */
+function siteIsSecure(req: NextRequest): boolean {
+  if (req.nextUrl.protocol === "https:") return true;
+  const configured = process.env.PUBLIC_ORIGIN?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function cspFor(nonce: string, isApi: boolean, isAdmin: boolean, secure: boolean): string {
   // `next dev` injects the react-refresh runtime, which evaluates code with
   // `new Function` to keep Fast Refresh working. Production builds do not
   // contain that runtime, so the relaxed source is limited to development.
@@ -40,7 +60,7 @@ function cspFor(nonce: string, isApi: boolean, isAdmin: boolean): string {
     "object-src": "'none'",
     "base-uri": "'self'",
     "form-action": "'self'",
-    "upgrade-insecure-requests": "",
+    ...(secure ? { "upgrade-insecure-requests": "" } : {}),
   };
   if (isApi || isAdmin) {
     // JSON responses and the admin tooling need a little more room to talk to
@@ -59,7 +79,7 @@ function cspFor(nonce: string, isApi: boolean, isAdmin: boolean): string {
  * no nonce. Everything else stays closed, so inline injection from a third party
  * is still refused — the owner's own scripts simply run.
  */
-function cspForFrontend(): string {
+function cspForFrontend(secure: boolean): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -72,7 +92,7 @@ function cspForFrontend(): string {
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    "upgrade-insecure-requests",
+    ...(secure ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
 }
 
@@ -271,13 +291,14 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
   const nonce = generateCspNonce();
   const isApi = pathname === "/api/" || pathname.startsWith("/api/");
   const isStaticAsset = pathname.startsWith("/_next/") || pathname.startsWith("/uploads/") || pathname.startsWith("/rayomand-");
-  const csp = cspFor(nonce, isApi, pathname.startsWith("/studio"));
+  const secure = siteIsSecure(req);
+  const csp = cspFor(nonce, isApi, pathname.startsWith("/studio"), secure);
   // Set when the response is produced by an installed front-end package, either
   // directly or through the rewrite below.
   let servingFrontend = pathname.startsWith("/frontends/");
   const withCsp = (response: Response): Response => {
     if (!isStaticAsset && !servingFrontend) response.headers.set("Content-Security-Policy", csp);
-    else if (servingFrontend) response.headers.set("Content-Security-Policy", cspForFrontend());
+    else if (servingFrontend) response.headers.set("Content-Security-Policy", cspForFrontend(secure));
     response.headers.set("x-nonce", nonce);
     if (!isApi) return response;
     // Priority 9 — the reflected origin is only valid for this caller, so API
