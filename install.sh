@@ -151,7 +151,7 @@ check_port() {
     fi
     return 0
 }
-WEB_PORT=$(ask "Web port" "${WEB_PORT:-3131}")
+WEB_PORT=$(ask "Web port" "${WEB_PORT:-80}")
 case "$WEB_PORT" in *[!0-9]*) err "Web port must be a number from 1 to 65535."; exit 1 ;; esac
 WEB_PORT=$((10#$WEB_PORT))
 if [ "$WEB_PORT" -lt 1 ] || [ "$WEB_PORT" -gt 65535 ]; then err "Web port must be a number from 1 to 65535."; exit 1; fi
@@ -268,7 +268,8 @@ step "6/6  Installing the service"
 if ! command -v systemctl >/dev/null 2>&1; then
     warn "systemctl not found. Start the app with: npm start"
     echo
-    echo "${BOLD}Then open http://localhost:$WEB_PORT and paste your setup token.${RESET}"
+    web_display="http://localhost$([ "$WEB_PORT" = 80 ] || echo ":$WEB_PORT")"
+    echo "${BOLD}Then open $web_display and paste your setup token."
     exit 0
 fi
 

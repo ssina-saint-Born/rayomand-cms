@@ -78,13 +78,13 @@ class ProjectInfoTest {
         assertTrue(cmd.contains("pull --ff-only"), cmd)
         assertTrue(cmd.contains("'root@<your-server-ip>'"), cmd)
         assertTrue(cmd.contains("/opt/rayomand"), cmd)
-        assertTrue(cmd.contains("3131"), cmd)
+        assertTrue(cmd.contains("80"), cmd)
     }
 
     @Test
     fun invalidPortFallsBackAndIsRejectedByValidation() {
         val cmd = ProjectInfo.dockerCommand("/opt/rayomand", "99999", "deploy", host)
-        assertTrue(cmd.contains("--web-port '3131'"), cmd)
+        assertTrue(cmd.contains("--web-port '80'"), cmd)
         assertFalse(ProjectInfo.isValidPort("0"), "zero must be rejected")
         assertFalse(ProjectInfo.isValidPort("65536"), "65536 must be rejected")
         assertFalse(ProjectInfo.isValidPort("abc"), "text must be rejected")
@@ -136,7 +136,8 @@ class ProjectInfoTest {
         assertTrue(script.contains("install.sh --yes"), script)
         assertTrue(script.contains("redis-server"), "must install Redis")
         assertTrue(script.contains("REDIS_URL=redis://127.0.0.1:6379"), script)
-        assertTrue(script.contains("echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env"), script)
+        assertTrue(script.contains("web_suffix"), "the port is omitted when it is the default 80")
+        assertTrue(script.contains("echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env"), script)
         assertTrue(script.contains("sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes"), script)
         assertTrue(script.contains("apt-get install -y git"), script)
         assertTrue(script.contains("download.docker.com/linux/static/stable"), script)
@@ -184,5 +185,16 @@ class ProjectInfoTest {
             ProjectInfo.extractLoginUrl(listOf("  Site:   http://203.0.113.10:3131", "Login: create owner")),
         )
         assertEquals("", ProjectInfo.extractLoginUrl(listOf("no url here")))
+    }
+
+    @Test
+    fun loginLinkCarriesNoPortOnTheDefaultHttpPort() {
+        // The default web port is 80: a normal address has no port at all.
+        val script = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com")
+        assertTrue(script.contains("Login URL:http://cms.example.com/auth/sign-in"), script)
+        assertFalse(script.contains("Login URL:http://cms.example.com:80"), script)
+        // A non-default port still appears, so a custom port keeps working.
+        val custom = ProjectInfo.installScript("203.0.113.10", "8080", "cms.example.com")
+        assertTrue(custom.contains("Login URL:http://cms.example.com:8080/auth/sign-in"), custom)
     }
 }

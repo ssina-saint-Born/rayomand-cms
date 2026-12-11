@@ -46,9 +46,12 @@ fun installScript(host: String, webPort: String, domain: String = ""): String {
         val publicHost = shellQuote(if (cleanDomain.isNotBlank()) cleanDomain else host.ifBlank { PLACEHOLDER_HOST })
         val portValue = normalizedPort(webPort)
         val port = shellQuote(portValue)
+        // The web port only appears in addresses when it is not the default
+        // HTTP port; a normal address has none.
+        val portSuffix = if (portValue == "80") "" else ":$portValue"
         // The final link the owner opens: the domain's sign-in page, no IP.
         val loginHost = if (cleanDomain.isNotBlank()) cleanDomain else host.ifBlank { PLACEHOLDER_HOST }
-        val loginLink = "http://$loginHost:$portValue/auth/sign-in"
+        val loginLink = "http://$loginHost$portSuffix/auth/sign-in"
         return buildString {
             appendLine("set -euo pipefail")
             appendLine("install_dir=$dir")
@@ -93,6 +96,9 @@ fun installScript(host: String, webPort: String, domain: String = ""): String {
             appendLine("repo_url=$repo")
             appendLine("public_host=$publicHost")
             appendLine("web_port=$port")
+            // A normal HTTP address carries no port; only a non-default port does.
+            appendLine("web_suffix=\"\"")
+            appendLine("[ \"\$web_port\" = 80 ] || web_suffix=\":\$web_port\"")
             // First output line: the progress screen shows the script reached
             // the server, and an empty run is treated as a failure, never a
             // silent success. It must come after the assignments above,
@@ -164,7 +170,7 @@ fun installScript(host: String, webPort: String, domain: String = ""): String {
             appendLine("    fi")
             appendLine("    # Double quotes: these must expand on the server, not land literally")
             appendLine("    # in .env.")
-            appendLine("    echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env")
+            appendLine("    echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env")
             appendLine("    echo \"rayomand-installer: installing the CMS (this takes several minutes)\"")
             appendLine("    sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
             appendLine("    echo \"Login URL:$loginLink\"")
@@ -239,7 +245,7 @@ fun installScript(host: String, webPort: String, domain: String = ""): String {
             appendLine("  sudo docker compose version >/dev/null 2>&1 || { echo \"The Docker Compose plugin is required.\" >&2; exit 1; }")
             appendLine("  use_docker_registry_mirror_if_blocked")
             appendLine("  use_npm_mirror_if_blocked")
-            appendLine("  echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env")
+            appendLine("  echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env")
             appendLine("  sudo env WEB_PORT=\"\$web_port\" bash scripts/configure-docker.sh --web-port \"\$web_port\"")
             appendLine("  echo \"rayomand-installer: building and starting the Docker stack (this takes several minutes)\"")
             appendLine("  sudo docker compose up -d --build || { echo \"Login URL:$loginLink\"; exit 1; }")
@@ -262,7 +268,7 @@ fun installScript(host: String, webPort: String, domain: String = ""): String {
             appendLine("fi")
             // Double quotes: these must expand on the server, not land literally
             // in .env.
-            appendLine("echo \"PUBLIC_ORIGIN=http://\$public_host:\$web_port\" >> .env")
+            appendLine("echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env")
             appendLine("echo \"rayomand-installer: installing the CMS (this takes several minutes)\"")
             appendLine("sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
             appendLine("echo \"Login URL:$loginLink\"")
@@ -297,7 +303,7 @@ fun installScript(host: String, webPort: String, domain: String = ""): String {
     }
 
     private fun normalizedPort(value: String): String =
-        value.toIntOrNull()?.takeIf { it in 1..65535 }?.toString() ?: "3131"
+        value.toIntOrNull()?.takeIf { it in 1..65535 }?.toString() ?: "80"
 
     // ── Legacy command builders (kept for the shared unit tests) ─────────────
     private fun sshTarget(sshUser: String, host: String): String {

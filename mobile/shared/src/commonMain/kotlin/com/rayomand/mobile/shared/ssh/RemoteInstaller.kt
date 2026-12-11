@@ -42,7 +42,7 @@ class RemoteInstaller(
         host: String,
         password: String,
         port: Int = 22,
-        webPort: String = "3131",
+        webPort: String = "80",
         domain: String = "",
         onProgress: (String) -> Unit = {},
     ): InstallResult {

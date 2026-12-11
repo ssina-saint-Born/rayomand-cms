@@ -149,7 +149,7 @@ class AppViewModel(
      * password. The password lives in this call's frame only; after the run it
      * is cleared from the UI state and never stored.
      */
-    fun installOnServer(host: String, password: String, webPort: String = "3131", domain: String = "") {
+    fun installOnServer(host: String, password: String, webPort: String = "80", domain: String = "") {
         resetInstall()
         _state.value = _state.value.copy(installRunning = true)
         scope.launch {
