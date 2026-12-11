@@ -175,14 +175,19 @@ install_postgresql_apt() {
 # cannot reach Docker's image registry at all. ftp.postgresql.org serves the
 # official source, and the CMS only needs a local server on 127.0.0.1.
 build_postgres_from_source() {
-    local version url tarball data_dir
+    local version url tarball data_dir needs_build=1
     version=$(curl -fsSL https://ftp.postgresql.org/pub/source/ 2>/dev/null | grep -oE 'v16\.[0-9]+' | sort -V | tail -1)
     [ -n "$version" ] || version="v16.8"
     version="${version#v}"
-    if ! command -v apt-get >/dev/null 2>&1; then
+    # A previous run may already have built this major: the binaries are
+    # reusable, only the cluster start below still has to happen.
+    if [ -x "/usr/local/pgsql-$version/bin/postgres" ]; then
+        needs_build=0
+    elif ! command -v apt-get >/dev/null 2>&1; then
         echo "Cannot build PostgreSQL from source on this system (no apt-get for the build dependencies)." >&2
         return 1
     fi
+    if [ "$needs_build" -eq 1 ]; then
     echo "Building PostgreSQL $version from source; this takes a few minutes." >&2
     "${SUDO[@]}" apt-get install -y build-essential bison flex libreadline-dev zlib1g-dev >/dev/null 2>&1 || {
         echo "Could not install the compiler toolchain for the PostgreSQL source build." >&2
@@ -201,6 +206,7 @@ build_postgres_from_source() {
         echo "The PostgreSQL source build failed." >&2
         return 1
     }
+    fi
     if ! id postgres >/dev/null 2>&1; then
         "${SUDO[@]}" useradd -r -m -d "/usr/local/pgsql-$version" postgres
     fi
