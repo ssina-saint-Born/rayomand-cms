@@ -172,11 +172,17 @@ class AppViewModel(
                     installError = if (result.succeeded) null
                         else result.lastLines.lastOrNull() ?: "Install failed with exit ${result.exitCode}",
                 )
-                // The app now talks to the freshly installed site through the
-                // owner's domain, so sign-in needs only username and password.
+                // The app now talks to the freshly installed site through the owner's
+                // domain, so sign-in needs only username and password. Only the
+                // origin belongs in the stored base URL; the page path
+                // (/auth/sign-in) would break every later /api call.
                 if (result.succeeded) {
-                    val url = result.loginUrl.substringBeforeLast('/').takeIf { it.startsWith("http") } ?: store.baseUrl
-                    setBaseUrl(url)
+                    val stored = result.loginUrl.takeIf { it.startsWith("http") }?.let { link ->
+                        val schemeEnd = link.indexOf("://") + 3
+                        val pathStart = link.indexOf('/', schemeEnd)
+                        if (pathStart < 0) link else link.substring(0, pathStart)
+                    } ?: store.baseUrl
+                    setBaseUrl(stored)
                 }
             }
             catch (e: Exception) {
