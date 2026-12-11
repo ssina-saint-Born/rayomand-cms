@@ -94,17 +94,26 @@ run_as_postgres() {
 # or reconfigure it.
 local_server_present=0
 local_admin_ready=0
+local_server_major=""
 if command -v pg_isready >/dev/null 2>&1 && pg_isready -q; then
     local_server_present=1
 fi
 if command -v psql >/dev/null 2>&1 && postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SELECT 1" >/dev/null 2>&1; then
     local_server_present=1
     local_admin_ready=1
+    local_server_major=$(postgres_psql -X -w -v ON_ERROR_STOP=1 -tAc "SHOW server_version" 2>/dev/null | grep -oE '^[0-9]+' | head -1)
 fi
 if [ "$local_server_present" -eq 1 ] && [ "$local_admin_ready" -eq 0 ]; then
     echo "A local PostgreSQL server is present, but its health/administrative credential check failed." >&2
     echo "Repair access or set a working DATABASE_URL; no packages or database settings were changed." >&2
     exit 1
+fi
+# A running server the CMS can use (14+) is left untouched — it may hold the
+# operator's data. A running server that is too old (an earlier partial
+# install left PostgreSQL 12 on 5432) is not usable and is replaced instead.
+if [ "$local_admin_ready" -eq 1 ] && [ "${local_server_major:-0}" -lt 14 ]; then
+    echo "A local PostgreSQL $local_server_major is running but the CMS needs 14+; replacing it." >&2
+    local_admin_ready=0
 fi
 
 # Install a PostgreSQL the CMS can use (14+) from the distro repository, or
@@ -201,13 +210,9 @@ build_postgres_from_source() {
     if [ ! -f "$data_dir/PG_VERSION" ]; then
         run_as_postgres "/usr/local/pgsql-$version/bin/initdb" -D "$data_dir" -U postgres -A trust >/dev/null || return 1
     fi
-    run_as_postgres "/usr/local/pgsql-$version/bin/pg_ctl" -D "$data_dir" -l "/tmp/pgsql-$version.log" -w start >/dev/null || {
-        cat "/tmp/pgsql-$version.log" >&2 2>/dev/null || true
-        return 1
-    }
-    "${SUDO[@]}" ln -sf "/usr/local/pgsql-$version/bin/psql" "/usr/local/bin/psql" 2>/dev/null || true
-    # Older distro clusters keep the port in their configuration even while
-    # stopped; the freshly built server owns 5432 now, so retire them.
+    # Retire older distro clusters BEFORE starting: an apt install starts its
+    # own cluster on 5432, and the freshly built server cannot bind the port
+    # while it runs.
     local v c
     for v in $(ls /etc/postgresql 2>/dev/null); do
         for c in $(ls /etc/postgresql/"$v" 2>/dev/null); do
@@ -215,6 +220,11 @@ build_postgres_from_source() {
             "${SUDO[@]}" systemctl disable postgresql@"$v"-"$c" >/dev/null 2>&1 || true
         done
     done
+    run_as_postgres "/usr/local/pgsql-$version/bin/pg_ctl" -D "$data_dir" -l "/tmp/pgsql-$version.log" -w start >/dev/null || {
+        cat "/tmp/pgsql-$version.log" >&2 2>/dev/null || true
+        return 1
+    }
+    "${SUDO[@]}" ln -sf "/usr/local/pgsql-$version/bin/psql" "/usr/local/bin/psql" 2>/dev/null || true
     return 0
 }
 
