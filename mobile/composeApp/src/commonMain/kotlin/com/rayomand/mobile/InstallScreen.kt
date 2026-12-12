@@ -20,7 +20,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rayomand.mobile.shared.ProjectInfo
+import com.rayomand.mobile.shared.ServerMode
 import com.rayomand.mobile.shared.UiState
+import com.rayomand.mobile.shared.decideMode
 
 // One-click server install. The owner only supplies the server IP and the SSH
 // password. The app runs the whole install over SSH (with a live progress
@@ -31,7 +33,8 @@ import com.rayomand.mobile.shared.UiState
 fun InstallScreen(
     onBack: () -> Unit,
     state: UiState,
-    onInstall: (host: String, password: String, domain: String) -> Unit,
+    onInstall: (host: String, password: String, domain: String, mode: String) -> Unit,
+    onCheck: (host: String, password: String) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     var host by remember { mutableStateOf("") }
@@ -124,7 +127,7 @@ fun InstallScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(state.installError ?: "", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { onInstall(host, password, domain.trim()) }, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = { onInstall(host, password, domain.trim(), state.serverMode) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Try again")
                     }
                 }
@@ -170,14 +173,58 @@ fun InstallScreen(
                         fontSize = 11.sp, color = Color.Gray,
                     )
                     Spacer(Modifier.height(16.dp))
+                    // What the server already has: the probe decides whether
+                    // this is a fresh install, a cleanup of leftovers, or a
+                    // repair of a live site.
+                    if (state.probeRunning) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        Text("Checking the server…", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    state.probeError?.let { message ->
+                        Text(message, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    state.serverProbe?.let { probe ->
+                        val mode = probe.decideMode()
+                        val summary = when (mode) {
+                            ServerMode.FRESH -> "Server is clean — a fresh install can start."
+                            ServerMode.CLEAN -> "An unfinished install was found (leftover files). They will be removed first, then the install starts clean."
+                            ServerMode.REPAIR -> "A working CMS with data is installed. It will be repaired (updated and restarted) — your data is kept."
+                        }
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFEEF2FF)),
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("Server check", fontSize = 11.sp, color = Color.Gray)
+                                Text(summary, fontSize = 13.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    OutlinedButton(
+                        onClick = { onCheck(host, password) },
+                        enabled = !state.probeRunning && host.isNotBlank() && password.isNotBlank() && ProjectInfo.isValidHost(host),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (state.serverProbe == null) "Check the server first" else "Check again")
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Button(
-                        onClick = { onInstall(host, password, domain.trim()) },
+                        onClick = { onInstall(host, password, domain.trim(), state.serverMode) },
                         enabled = host.isNotBlank() && password.isNotBlank() && ProjectInfo.isValidHost(host) && (domain.isBlank() || ProjectInfo.isValidHost(domain.trim())),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Install now")
+                        Text(
+                            when (state.serverMode) {
+                                "clean" -> "Clean and install"
+                                "repair" -> "Repair installation"
+                                else -> "Install now"
+                            },
+                        )
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(

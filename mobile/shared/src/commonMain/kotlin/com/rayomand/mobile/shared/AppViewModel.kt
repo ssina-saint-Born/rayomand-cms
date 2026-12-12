@@ -29,6 +29,12 @@ data class UiState(
     val installDone: Boolean = false,
     val installLoginUrl: String = "",
     val installError: String? = null,
+    // What the read-only probe found on the server, and the install mode it
+    // implies; the probe is null until it has run.
+    val serverProbe: ServerProbe? = null,
+    val serverMode: String = "fresh",
+    val probeRunning: Boolean = false,
+    val probeError: String? = null,
 )
 
 class AppViewModel(
@@ -145,13 +151,43 @@ class AppViewModel(
     }
 
     /**
+     * Read-only probe of the server before installing: is it clean, does it
+     * hold the leftovers of an unfinished attempt, or is it a live site?
+     * Nothing is changed; the answer picks the install mode.
+     */
+    fun checkServer(host: String, password: String) {
+        _state.value = _state.value.copy(probeRunning = true, probeError = null, serverProbe = null)
+        scope.launch {
+            try {
+                val probe = installer.inspect(host, password)
+                val mode = probe.decideMode()
+                _state.value = _state.value.copy(
+                    probeRunning = false,
+                    serverProbe = probe,
+                    serverMode = when (mode) {
+                        ServerMode.FRESH -> "fresh"
+                        ServerMode.CLEAN -> "clean"
+                        ServerMode.REPAIR -> "repair"
+                    },
+                )
+            }
+            catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    probeRunning = false,
+                    probeError = e.message ?: "Could not check the server. Check the IP and password.",
+                )
+            }
+        }
+    }
+
+    /**
      * Install the CMS on the owner's server. Takes only the host IP and the SSH
      * password. The password lives in this call's frame only; after the run it
      * is cleared from the UI state and never stored.
      */
-    fun installOnServer(host: String, password: String, webPort: String = "80", domain: String = "") {
+    fun installOnServer(host: String, password: String, webPort: String = "80", domain: String = "", mode: String = "fresh") {
         resetInstall()
-        _state.value = _state.value.copy(installRunning = true)
+        _state.value = _state.value.copy(installRunning = true, serverMode = mode)
         scope.launch {
             try {
                 val result = installer.run(
@@ -159,6 +195,7 @@ class AppViewModel(
                     password = password,
                     webPort = webPort,
                     domain = domain,
+                    mode = mode,
                     onProgress = { line ->
                         _state.value = _state.value.copy(
                             installProgress = _state.value.installProgress + line,

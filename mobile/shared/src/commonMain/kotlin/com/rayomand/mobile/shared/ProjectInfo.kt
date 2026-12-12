@@ -37,7 +37,35 @@ object ProjectInfo {
  * address — and the final login link shown to the owner — uses the domain
  * instead of the server IP.
  */
-fun installScript(host: String, webPort: String, domain: String = ""): String {
+/**
+     * Read-only probe the app runs first: what does the server already have?
+     * It prints RYOMAND_INSPECT key=value lines, never changes anything, and
+     * lets the app choose between a fresh install, a clean one (wiping the
+     * leftovers of an unfinished attempt), and a repair of a live site.
+     */
+    fun inspectScript(): String = buildString {
+        appendLine("set -uo pipefail")
+        appendLine("emit() { echo \"RYOMAND_INSPECT:\$1\"; }")
+        appendLine("repo=no; [ -d /opt/rayomand/.git ] && repo=yes")
+        appendLine("service=no; systemctl is-active --quiet rayomand 2>/dev/null && service=yes")
+        appendLine("postgres=no; if command -v pg_isready >/dev/null 2>&1 && pg_isready -q 2>/dev/null; then postgres=yes; elif timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5432' 2>/dev/null; then postgres=yes; fi")
+        appendLine("db_url=no; [ -f /opt/rayomand/.env ] && grep -q '^DATABASE_URL=' /opt/rayomand/.env 2>/dev/null && db_url=yes")
+        appendLine("apt_locked=no")
+        appendLine("ps -eo comm= | grep -qE '^(apt-get|dpkg)\$' && apt_locked=yes")
+        appendLine("command -v fuser >/dev/null 2>&1 && fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 && apt_locked=yes")
+        appendLine("source_build=no; ls -d /usr/local/pgsql-* /var/lib/pgsql-* /tmp/postgresql-* >/dev/null 2>&1 && source_build=yes")
+        appendLine("users=unknown; posts=unknown")
+        appendLine("if [ \"\$db_url\" = yes ] && command -v psql >/dev/null 2>&1; then")
+        appendLine("  url=\$(grep '^DATABASE_URL=' /opt/rayomand/.env | head -1 | cut -d= -f2- | tr -d '\"')")
+        appendLine("  if [ -n \"\$url\" ]; then")
+        appendLine("    users=\$(psql \"\$url\" -X -w -tAc 'SELECT COUNT(*) FROM users' 2>/dev/null || echo unknown)")
+        appendLine("    posts=\$(psql \"\$url\" -X -w -tAc 'SELECT COUNT(*) FROM posts' 2>/dev/null || echo unknown)")
+        appendLine("  fi")
+        appendLine("fi")
+        appendLine("emit \"repo=\$repo service=\$service postgres=\$postgres db_url=\$db_url users=\$users posts=\$posts apt_locked=\$apt_locked source_build=\$source_build\"")
+    }
+
+    fun installScript(host: String, webPort: String, domain: String = "", mode: String = "fresh"): String {
         val dir = shellQuote("/opt/rayomand")
         val repo = shellQuote(REPO_HTTPS)
         val cleanDomain = domain.trim().removePrefix("http://").removePrefix("https://").trimEnd('/').substringBefore('/').trim()
@@ -54,7 +82,46 @@ fun installScript(host: String, webPort: String, domain: String = ""): String {
         val loginLink = "http://$loginHost$portSuffix/auth/sign-in"
         return buildString {
             appendLine("set -euo pipefail")
+            appendLine("INSTALL_MODE=${mode}")
             appendLine("install_dir=$dir")
+            // Pre-flight: a previous failed attempt can leave the package
+            // system locked — a hung apt-get on a debconf prompt holds the
+            // dpkg lock and every later install then fails. Freeing it is
+            // safe and idempotent, so it runs in every mode.
+            appendLine("free_apt_locks() {")
+            appendLine("  ps -eo pid=,comm= | awk '\$2==\"apt-get\" || \$2==\"dpkg\" {print \$1}' | while read -r pid; do kill -9 \"\$pid\" 2>/dev/null || true; done")
+            appendLine("  pkill -9 -f 'debconf/frontend' 2>/dev/null || true")
+            appendLine("  DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true")
+            appendLine("}")
+            appendLine("free_apt_locks")
+            // Repair: an existing installation with data is updated, never wiped.
+            appendLine("if [ \"\$INSTALL_MODE\" = repair ]; then")
+            appendLine("  if [ -d \"\$install_dir/.git\" ]; then")
+            appendLine("    pull_repo || { echo \"Could not update the existing installation.\" >&2; exit 1; }")
+            appendLine("    echo \"rayomand-installer: repairing the existing installation (your data stays)\"")
+            appendLine("    sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("    echo \"Login URL:$loginLink\"")
+            appendLine("    exit 0")
+            appendLine("  fi")
+            appendLine("  echo \"rayomand-installer: nothing to repair; installing fresh\"")
+            appendLine("fi")
+            // Clean: remove exactly what an unfinished install leaves behind.
+            appendLine("if [ \"\$INSTALL_MODE\" = clean ]; then")
+            appendLine("  echo \"rayomand-installer: removing leftovers from an unfinished install\"")
+            appendLine("  systemctl stop rayomand >/dev/null 2>&1 || true")
+            appendLine("  systemctl disable rayomand >/dev/null 2>&1 || true")
+            appendLine("  rm -f /etc/systemd/system/rayomand.service")
+            appendLine("  systemctl daemon-reload >/dev/null 2>&1 || true")
+            appendLine("  for ctl in /usr/local/pgsql-*/bin/pg_ctl /usr/lib/postgresql/*/bin/pg_ctl; do")
+            appendLine("    [ -x \"\$ctl\" ] || continue")
+            appendLine("    for data in /var/lib/pgsql-*/data /var/lib/postgresql/*/main; do")
+            appendLine("      [ -d \"\$data\" ] || continue")
+            appendLine("      runuser -u postgres -- \"\$ctl\" -D \"\$data\" stop -m fast >/dev/null 2>&1 || true")
+            appendLine("    done")
+            appendLine("  done")
+            appendLine("  rm -rf /opt/rayomand /usr/local/pgsql-* /var/lib/pgsql-* /var/lib/postgresql /etc/postgresql /usr/local/bin/psql /tmp/postgresql-* /tmp/pgsql-*.log")
+            appendLine("  echo \"rayomand-installer: leftovers removed; installing fresh\"")
+            appendLine("fi")
             appendLine("# Sanctioned hosts often have a poisoned local resolver that cannot see GitHub at all")
             appendLine("# while public resolvers can. Adding one public nameserver is the smallest fix; everything")
             appendLine("# else keeps working.")

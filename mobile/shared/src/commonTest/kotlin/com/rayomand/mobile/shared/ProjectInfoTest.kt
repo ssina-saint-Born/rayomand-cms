@@ -197,4 +197,35 @@ class ProjectInfoTest {
         val custom = ProjectInfo.installScript("203.0.113.10", "8080", "cms.example.com")
         assertTrue(custom.contains("Login URL:http://cms.example.com:8080/auth/sign-in"), custom)
     }
+
+    @Test
+    fun probeScriptIsReadOnlyAndReportsServerState() {
+        val script = ProjectInfo.inspectScript()
+        assertTrue(script.contains("RYOMAND_INSPECT:"), script)
+        assertTrue(script.contains("repo="), script)
+        assertTrue(script.contains("users="), script)
+        assertTrue(script.contains("apt_locked="), script)
+        assertFalse(script.contains("apt-get install"), "the probe must not change anything")
+        assertFalse(script.contains("rm -rf"), "the probe must not delete anything")
+    }
+
+    @Test
+    fun installScriptCarriesTheChosenModeAndItsCleanup() {
+        val clean = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com", "clean")
+        assertTrue(clean.contains("INSTALL_MODE=clean"), clean)
+        assertTrue(clean.contains("removing leftovers from an unfinished install"), clean)
+        assertTrue(clean.contains("rm -rf /opt/rayomand"), "leftovers are removed before a fresh install")
+        assertTrue(clean.contains("free_apt_locks"), "a stuck package lock is freed in every mode")
+
+        val repair = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com", "repair")
+        assertTrue(repair.contains("repairing the existing installation"), repair)
+        assertTrue(repair.contains("your data stays"), repair)
+        // The wipe lives only inside the clean branch: the repair branch exits
+        // before it, so a live site is never wiped.
+        val cleanGuard = repair.indexOf("if [ \"\$INSTALL_MODE\" = clean ]")
+        val wipe = repair.indexOf("rm -rf /opt/rayomand")
+        val repairExit = repair.indexOf("exit 0", repair.indexOf("repairing the existing installation"))
+        assertTrue(cleanGuard in 0 until wipe, "the wipe sits inside the clean branch only")
+        assertTrue(repairExit in 0 until cleanGuard, "a repair exits before the clean branch can run")
+    }
 }

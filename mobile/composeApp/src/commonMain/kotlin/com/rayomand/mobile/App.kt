@@ -34,7 +34,8 @@ fun RayomandApp2(vm: AppViewModel) {
             showInstall -> InstallScreen(
                 onBack = { showInstall = false; vm.resetInstall() },
                 state = state,
-                onInstall = { host, password, domain -> vm.installOnServer(host, password, domain = domain) },
+                onInstall = { host, password, domain, mode -> vm.installOnServer(host, password, domain = domain, mode = mode) },
+                onCheck = { host, password -> vm.checkServer(host, password) },
             )
             !state.signedIn -> SignInScreen(
                 state,

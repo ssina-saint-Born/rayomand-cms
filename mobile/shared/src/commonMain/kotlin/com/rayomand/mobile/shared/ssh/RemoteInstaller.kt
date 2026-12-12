@@ -1,5 +1,7 @@
 package com.rayomand.mobile.shared.ssh
 
+import com.rayomand.mobile.shared.ServerProbe
+import com.rayomand.mobile.shared.parseProbe
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,9 +46,10 @@ class RemoteInstaller(
         port: Int = 22,
         webPort: String = "80",
         domain: String = "",
+        mode: String = "fresh",
         onProgress: (String) -> Unit = {},
     ): InstallResult {
-        val script = com.rayomand.mobile.shared.ProjectInfo.installScript(host, webPort, domain)
+        val script = com.rayomand.mobile.shared.ProjectInfo.installScript(host, webPort, domain, mode)
         val lines = mutableListOf<String>()
         val exit = executor.run(
             host = host,
@@ -70,5 +73,23 @@ class RemoteInstaller(
             // 0, so the final login URL the script prints must be there too.
             succeeded = exit == 0 && loginUrl.isNotEmpty(),
         )
+    }
+
+    /**
+     * Read-only probe: what is already on this server? Nothing is changed;
+     * the result tells the app whether a fresh, clean or repair install is
+     * the safe choice.
+     */
+    suspend fun inspect(host: String, password: String, port: Int = 22): ServerProbe {
+        val lines = mutableListOf<String>()
+        executor.run(
+            host = host,
+            user = "root",
+            password = password,
+            port = port,
+            script = com.rayomand.mobile.shared.ProjectInfo.inspectScript(),
+            onLine = { line -> lines.add(line) },
+        )
+        return parseProbe(lines)
     }
 }

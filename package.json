@@ -41,7 +41,7 @@
     "mail:tls": "tsx scripts/mail-tls.ts",
     "theme:mint": "tsx vendor/scripts/mint-license.ts",
     "vendor": "tsx vendor/server.ts",
-    "test:vendor": "tsx vendor/smoke.ts",
+    "test:vendor": "node --import tsx --test scripts/vendor-theme-flow.test.mts",
     "mcp": "node mcp/dist/index.js",
     "mcp:build": "npm --prefix mcp run build",
     "mcp:dev": "npm --prefix mcp run dev",

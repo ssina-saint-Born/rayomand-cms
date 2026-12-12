@@ -16,12 +16,22 @@ import { activateSerial } from "../lib/theme/vendor";
 import { setVendorBase, getVendorConfig } from "../lib/theme/vendor";
 
 // The DB is only needed to store the vendor base URL, exactly like the CMS
-// does when the owner saves it in Studio.
+// does when the owner saves it in Studio. When it is not reachable the test
+// skips instead of hanging on the connection pool.
 if (!process.env.DATABASE_URL) {
     const line = fs.readFileSync(".env", "utf8").split(/\r?\n/).find((item) => item.startsWith("DATABASE_URL="));
     if (line) process.env.DATABASE_URL = line.slice("DATABASE_URL=".length).replace(/^"|"$/g, "");
 }
-const hasDatabase = Boolean(process.env.DATABASE_URL);
+async function databaseReachable(): Promise<boolean> {
+    if (!process.env.DATABASE_URL) return false;
+    const net = await import("node:net");
+    return new Promise((resolve) => {
+        const url = new URL(process.env.DATABASE_URL);
+        const socket = net.connect(Number(url.port || 5432), url.hostname, () => { socket.destroy(); resolve(true); });
+        socket.on("error", () => resolve(false));
+        socket.setTimeout(3000, () => { socket.destroy(); resolve(false); });
+    });
+}
 
 function testKeyPair() {
     const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
@@ -135,8 +145,8 @@ test("package: a tampered file breaks hash verification", () => {
 
 // ── 3. Mock vendor + the CMS consumer path ─────────────────────────────────────
 test("vendor: activate then download a package over the mock storefront", async (t) => {
-    if (!hasDatabase) {
-        t.skip("DATABASE_URL is not available; run against a test database");
+    if (!(await databaseReachable())) {
+        t.skip("no reachable database; start PostgreSQL and rerun");
         return;
     }
     const { privateKeyPem } = testKeyPair();
