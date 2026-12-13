@@ -77,9 +77,31 @@ object ProjectInfo {
         // The web port only appears in addresses when it is not the default
         // HTTP port; a normal address has none.
         val portSuffix = if (portValue == "80") "" else ":$portValue"
+        val hasDomain = cleanDomain.isNotBlank()
         // The final link the owner opens: the domain's sign-in page, no IP.
-        val loginHost = if (cleanDomain.isNotBlank()) cleanDomain else host.ifBlank { PLACEHOLDER_HOST }
-        val loginLink = "http://$loginHost$portSuffix/auth/sign-in"
+        // A domain is served over HTTPS by Caddy on 80/443 regardless of the
+        // requested webPort (3131/80 stay internal behind the proxy), so the
+        // link carries no port.
+        val loginHost = if (hasDomain) cleanDomain else host.ifBlank { PLACEHOLDER_HOST }
+        val loginLink = if (hasDomain) "https://$cleanDomain/auth/sign-in" else "http://$loginHost$portSuffix/auth/sign-in"
+        // Server-side values. With a domain, install.sh activates
+        // PROXY_MODE=1 (Caddy on 80/443, app internal on 3131) via
+        // RAYOMAND_DOMAIN, so do not force the public-looking WEB_PORT="80".
+        val internalPort = if (hasDomain) "3131" else portValue
+        val domainEnv = if (hasDomain) " RAYOMAND_DOMAIN=${shellQuote(cleanDomain)}" else ""
+        val installEnv = "WEB_PORT=${shellQuote(internalPort)}$domainEnv"
+        val publicOriginLine = if (hasDomain) {
+            "echo \"PUBLIC_ORIGIN=https://\$public_host\" >> .env"
+        } else {
+            "echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env"
+        }
+        // Docker fallback: with a domain Caddy owns 80/443 and the app stays
+        // internal on 3131, so --web-port 80 must not be passed.
+        val dockerConfigureLine = if (hasDomain) {
+            "sudo env WEB_PORT=${shellQuote(internalPort)}$domainEnv bash scripts/configure-docker.sh --domain ${shellQuote(cleanDomain)}"
+        } else {
+            "sudo env WEB_PORT=\"\$web_port\" bash scripts/configure-docker.sh --web-port \"\$web_port\""
+        }
         return buildString {
             appendLine("set -euo pipefail")
             appendLine("INSTALL_MODE=${mode}")
@@ -99,7 +121,7 @@ object ProjectInfo {
             appendLine("  if [ -d \"\$install_dir/.git\" ]; then")
             appendLine("    pull_repo || { echo \"Could not update the existing installation.\" >&2; exit 1; }")
             appendLine("    echo \"rayomand-installer: repairing the existing installation (your data stays)\"")
-            appendLine("    sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("    sudo env $installEnv bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
             appendLine("    echo \"Login URL:$loginLink\"")
             appendLine("    exit 0")
             appendLine("  fi")
@@ -237,9 +259,9 @@ object ProjectInfo {
             appendLine("    fi")
             appendLine("    # Double quotes: these must expand on the server, not land literally")
             appendLine("    # in .env.")
-            appendLine("    echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env")
+            appendLine("    $publicOriginLine")
             appendLine("    echo \"rayomand-installer: installing the CMS (this takes several minutes)\"")
-            appendLine("    sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("    sudo env $installEnv bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
             appendLine("    echo \"Login URL:$loginLink\"")
             appendLine("    exit 0")
             appendLine("  fi")
@@ -312,8 +334,8 @@ object ProjectInfo {
             appendLine("  sudo docker compose version >/dev/null 2>&1 || { echo \"The Docker Compose plugin is required.\" >&2; exit 1; }")
             appendLine("  use_docker_registry_mirror_if_blocked")
             appendLine("  use_npm_mirror_if_blocked")
-            appendLine("  echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env")
-            appendLine("  sudo env WEB_PORT=\"\$web_port\" bash scripts/configure-docker.sh --web-port \"\$web_port\"")
+            appendLine("  $publicOriginLine")
+            appendLine("  $dockerConfigureLine")
             appendLine("  echo \"rayomand-installer: building and starting the Docker stack (this takes several minutes)\"")
             appendLine("  sudo docker compose up -d --build || { echo \"Login URL:$loginLink\"; exit 1; }")
             appendLine("  echo \"Login URL:$loginLink\"")
@@ -335,9 +357,9 @@ object ProjectInfo {
             appendLine("fi")
             // Double quotes: these must expand on the server, not land literally
             // in .env.
-            appendLine("echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env")
+            appendLine(publicOriginLine)
             appendLine("echo \"rayomand-installer: installing the CMS (this takes several minutes)\"")
-            appendLine("sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("sudo env $installEnv bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
             appendLine("echo \"Login URL:$loginLink\"")
         }
     }

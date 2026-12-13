@@ -11,8 +11,16 @@
 #   3. Installs dependencies and builds the app
 #   4. Checks the database; migrations run on first request
 #   5. Writes a systemd unit that runs `npm start` (web + mail under one parent)
+#   6. Installs Caddy as the reverse proxy on 80/443 in front of the app:
+#      https://<domain> with automatic Let's Encrypt for a domain (direct
+#      DNS, or Cloudflare-proxied on Full / Full (Strict)), custom
+#      certificates from /etc/rayomand/tls when fullchain.pem + key.pem are
+#      present, or plain HTTP on :80 for IP-only installs. Next.js itself
+#      keeps listening on 127.0.0.1:$WEB_PORT (default 3131) behind it.
 #
 # Use scripts/provision-postgres.sh first if the server needs PostgreSQL too.
+# Set RAYOMAND_DOMAIN=<domain> (or PUBLIC_ORIGIN=https://<domain>) for HTTPS.
+# Set RAYOMAND_NO_CADDY=1 to skip the proxy step entirely (direct HTTP).
 
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -151,11 +159,66 @@ check_port() {
     fi
     return 0
 }
-WEB_PORT=$(ask "Web port" "${WEB_PORT:-80}")
+# With Caddy in front, Next.js binds loopback on the internal port and the
+# proxy owns the public 80/443. WEB_PORT remains the internal port; the
+# mobile installer drives it as 80 for legacy direct mode only when
+# RAYOMAND_NO_CADDY=1 is not set... in proxy mode the ask default is 3131.
+PROXY_DOMAIN=$(printf '%s' "${RAYOMAND_DOMAIN:-}" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#/.*$##; s#^[^/@]*@##; s/\.$//' | tr '[:upper:]' '[:lower:]')
+if [ -z "$PROXY_DOMAIN" ] && [ -n "${PUBLIC_ORIGIN:-}" ]; then
+    PROXY_DOMAIN=$(printf '%s' "$PUBLIC_ORIGIN" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#/.*$##; s#^[^/@]*@##; s/\.$//' | tr '[:upper:]' '[:lower:]')
+fi
+if ! printf '%s' "$PROXY_DOMAIN" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' 2>/dev/null \
+    || printf '%s' "$PROXY_DOMAIN" | grep -Eq '^[0-9]+(\.[0-9]+){3}$' 2>/dev/null; then
+    PROXY_DOMAIN=""
+fi
+# No explicit domain: reuse a domain PUBLIC_ORIGIN already in .env.
+if [ -z "$PROXY_DOMAIN" ] && [ -f .env ]; then
+    _env_domain=$(env_get PUBLIC_ORIGIN .env | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#/.*$##; s#^[^/@]*@##; s/\.$//' | tr '[:upper:]' '[:lower:]')
+    if printf '%s' "$_env_domain" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' 2>/dev/null \
+        && ! printf '%s' "$_env_domain" | grep -Eq '^[0-9]+(\.[0-9]+){3}$' 2>/dev/null; then
+        PROXY_DOMAIN="$_env_domain"
+    fi
+fi
+# Proxy mode (default): app on loopback 3131, Caddy on public 80/443.
+# Direct mode (RAYOMAND_NO_CADDY=1): app on the asked WEB_PORT as before.
+# An explicit WEB_PORT=80 with no domain and no opt-out keeps the historic
+# direct-on-80 shape for operators who manage their own proxy.
+if [ "${RAYOMAND_NO_CADDY:-0}" = "1" ]; then
+    WEB_PORT=$(ask "Web port" "${WEB_PORT:-80}")
+    PROXY_MODE=0
+elif [ -n "$PROXY_DOMAIN" ]; then
+    WEB_PORT=$(ask "Web port (internal, behind Caddy)" "${WEB_PORT:-3131}")
+    PROXY_MODE=1
+elif [ -n "${WEB_PORT:-}" ] && [ "$WEB_PORT" != "80" ]; then
+    # An explicit non-80 port means the operator already runs (or wants) a
+    # proxy in front; keep Caddy on 80/443 -> that internal port.
+    WEB_PORT=$(ask "Web port (internal, behind Caddy)" "${WEB_PORT:-3131}")
+    PROXY_MODE=1
+elif [ -n "${WEB_PORT:-}" ] && [ "$WEB_PORT" = "80" ]; then
+    # Explicit 80: historic direct mode unless Caddy was asked for.
+    WEB_PORT=$(ask "Web port" "${WEB_PORT:-80}")
+    PROXY_MODE=0
+else
+    # Nothing said at all: proxy mode on the internal port (IP-only HTTP
+    # through Caddy on :80, HTTPS the moment a domain is configured).
+    WEB_PORT=$(ask "Web port (internal, behind Caddy)" "${WEB_PORT:-3131}")
+    PROXY_MODE=1
+fi
 case "$WEB_PORT" in *[!0-9]*) err "Web port must be a number from 1 to 65535."; exit 1 ;; esac
 WEB_PORT=$((10#$WEB_PORT))
 if [ "$WEB_PORT" -lt 1 ] || [ "$WEB_PORT" -gt 65535 ]; then err "Web port must be a number from 1 to 65535."; exit 1; fi
+# ponytail: in proxy mode the app listens on the internal port only; a
+# WEB_PORT of 80/443 would collide with Caddy. An explicit domain normally
+# arrives with the requested (public) port, so keep the internal shape.
+if [ "$PROXY_MODE" = 1 ] && { [ "$WEB_PORT" = 80 ] || [ "$WEB_PORT" = 443 ]; }; then
+    warn "WEB_PORT=$WEB_PORT would collide with Caddy in proxy mode; using internal port 3131."
+    WEB_PORT=3131
+fi
 check_port "$WEB_PORT" "web" && ok "Port $WEB_PORT is free"
+if [ "$PROXY_MODE" = 1 ]; then
+    check_port 80 "web (Caddy HTTP)" || warn "Port 80 is already in use. Caddy needs it for HTTP and certificate challenges; free it or set RAYOMAND_NO_CADDY=1."
+    check_port 443 "web (Caddy HTTPS)" || warn "Port 443 is already in use. Caddy needs it for HTTPS; free it or set RAYOMAND_NO_CADDY=1."
+fi
 check_port 25 "SMTP inbound" || warn "Port 25 is already owned by another service. The site will still run; inbound mail stays with the existing server unless you intentionally move it."
 
 echo
@@ -200,11 +263,27 @@ mail_secret=$(env_get MAIL_SESSION_SECRET .env)
 [ -n "$setup_token" ] || setup_token=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 [ -n "$mail_secret" ] || mail_secret=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 
-if ! env_write .env \
-    "DATABASE_URL=$database_url" \
-    "SETUP_TOKEN=$setup_token" \
-    "MAIL_SESSION_SECRET=$mail_secret" \
-    "WEB_PORT=$WEB_PORT"; then
+# PUBLIC_ORIGIN: https for a domain (never rewrite a preserved https origin
+# back to http), http for IP-only installs. Compute the one to write:
+# an already-preserved PUBLIC_ORIGIN wins verbatim; otherwise derive from
+# the proxy domain, falling back to a loopback http origin for local runs.
+public_origin=$(env_get PUBLIC_ORIGIN .env)
+# A domain explicitly given this run upgrades a preserved http origin (e.g.
+# an IP-only install being repaired with a domain) to https; otherwise a
+# preserved origin wins verbatim.
+if [ "$PROXY_MODE" = 1 ] && [ -n "$PROXY_DOMAIN" ]; then
+    public_origin="https://$PROXY_DOMAIN"
+fi
+if [ -z "$public_origin" ]; then
+    public_origin="http://127.0.0.1:$WEB_PORT"
+fi
+trusted_proxies=$(env_get RAYOMAND_TRUSTED_PROXIES .env)
+[ -n "$trusted_proxies" ] || trusted_proxies="127.0.0.1/32"
+env_entries=("DATABASE_URL=$database_url" "SETUP_TOKEN=$setup_token" "MAIL_SESSION_SECRET=$mail_secret" "WEB_PORT=$WEB_PORT" "PUBLIC_ORIGIN=$public_origin" "RAYOMAND_TRUSTED_PROXIES=$trusted_proxies")
+if [ -n "$PROXY_DOMAIN" ]; then
+    env_entries+=("RAYOMAND_DOMAIN=$PROXY_DOMAIN")
+fi
+if ! env_write .env "${env_entries[@]}"; then
     err "Could not write .env"
     exit 1
 fi
@@ -365,9 +444,57 @@ EOF
     fi
 fi
 
+# ── 6b. Reverse proxy ───────────────────────────────────────────────────────
+# With PROXY_MODE=1, Caddy owns public 80/443 and proxies to the app on
+# loopback $WEB_PORT. RAYOMAND_NO_CADDY=1 (PROXY_MODE=0) keeps direct HTTP.
+if [ "$PROXY_MODE" = 1 ]; then
+    step "Installing the Caddy reverse proxy"
+    if ! command -v caddy >/dev/null 2>&1; then
+        if command -v apt-get >/dev/null 2>&1; then
+            "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
+            if ! "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y caddy >/dev/null 2>&1; then
+                warn "caddy is not in the distro repositories; using the official Caddy apt repo."
+                "${SUDO[@]}" apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl >/dev/null 2>&1 || true
+                curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | "${SUDO[@]}" gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg || warn "Could not add the Caddy repo key."
+                curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/deb.deb.txt' | "${SUDO[@]}" tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null || warn "Could not add the Caddy repo."
+                "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
+                "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y caddy >/dev/null 2>&1 || warn "Caddy install failed; the app still runs directly on port $WEB_PORT."
+            fi
+        elif command -v dnf >/dev/null 2>&1; then
+            "${SUDO[@]}" dnf install -y caddy >/dev/null 2>&1 || warn "Caddy install failed; the app still runs directly on port $WEB_PORT."
+        elif command -v yum >/dev/null 2>&1; then
+            "${SUDO[@]}" yum install -y caddy >/dev/null 2>&1 || warn "Caddy install failed; the app still runs directly on port $WEB_PORT."
+        elif command -v apk >/dev/null 2>&1; then
+            "${SUDO[@]}" apk add --no-cache caddy >/dev/null 2>&1 || warn "Caddy install failed; the app still runs directly on port $WEB_PORT."
+        else
+            warn "No supported package manager found; install Caddy manually to enable the proxy."
+        fi
+    fi
+    if command -v caddy >/dev/null 2>&1; then
+        if [ -f scripts/configure-caddy.sh ]; then
+            "${SUDO[@]}" bash scripts/configure-caddy.sh --domain "$PROXY_DOMAIN" --upstream "127.0.0.1:$WEB_PORT" --output /etc/caddy/Caddyfile --tls-dir /etc/rayomand/tls \
+                && ok "Caddy configured for $public_origin" \
+                || warn "Caddy configuration failed; the app still runs directly on port $WEB_PORT."
+        else
+            warn "scripts/configure-caddy.sh not found; skipping Caddy configuration."
+        fi
+        if command -v systemctl >/dev/null 2>&1; then
+            "${SUDO[@]}" systemctl enable caddy >/dev/null 2>&1 || warn "Could not enable the caddy service."
+            "${SUDO[@]}" systemctl reload-or-restart caddy >/dev/null 2>&1 || "${SUDO[@]}" systemctl restart caddy >/dev/null 2>&1 || warn "Caddy did not reload; check: sudo journalctl -u caddy -n 50"
+            if systemctl is-active --quiet caddy; then
+                ok "Caddy running"
+            else
+                warn "Caddy did not start; check: sudo journalctl -u caddy -n 50"
+            fi
+        fi
+    else
+        warn "Caddy is not installed; the app stays reachable directly on port $WEB_PORT."
+    fi
+fi
+
 echo
 echo "${BOLD}Done.${RESET}"
-echo "  Site:        http://localhost:$WEB_PORT"
+echo "  Site:        $public_origin"
 echo "  Setup:       paste the setup token from .env"
 echo "  Logs:        sudo journalctl -u $SERVICE_NAME -f"
 if [ "$WITH_MCP" = 1 ] && [ -f mcp/dist/index.js ]; then

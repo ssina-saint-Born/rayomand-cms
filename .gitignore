@@ -37,3 +37,7 @@ _source/
 *-source/
 source-*/
 *.sbipkg
+
+# Local tooling config and TLS material (never commit)
+.kilo/
+tls/

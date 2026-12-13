@@ -171,6 +171,7 @@ function runConfigure(dir, args = []) {
     fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
     fs.copyFileSync(path.join(import.meta.dirname, "env-file.sh"), path.join(dir, "scripts", "env-file.sh"));
     fs.copyFileSync(path.join(import.meta.dirname, "configure-docker.sh"), path.join(dir, "scripts", "configure-docker.sh"));
+    fs.copyFileSync(path.join(import.meta.dirname, "configure-caddy.sh"), path.join(dir, "scripts", "configure-caddy.sh"));
     return spawnSync("bash", ["scripts/configure-docker.sh", ...args], {
         cwd: dir,
         encoding: "utf8",
@@ -540,7 +541,7 @@ for (const file of ["compose.yaml", "compose.coolify.yaml", "compose.external-db
         const text = fs.readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
         assert.match(text, /MAIL_SECRET_KEY:\s*\$\{MAIL_SECRET_KEY:-\}/, `${file} must forward the optional mail encryption key`);
         assert.match(text, /RAYOMAND_INTERNAL_ORIGIN:\s*\$\{RAYOMAND_INTERNAL_ORIGIN:-\}/, `${file} must forward the internal origin`);
-        assert.match(text, /RAYOMAND_TRUSTED_PROXIES:\s*\$\{RAYOMAND_TRUSTED_PROXIES:-\}/, `${file} must forward trusted proxies`);
+        assert.match(text, /RAYOMAND_TRUSTED_PROXIES:\s*\$\{RAYOMAND_TRUSTED_PROXIES:-[^}]*\}/, `${file} must forward trusted proxies`);
         for (const name of ["SMTP", "SUBMISSION", "SMTPS", "IMAP", "IMAPS", "POP3", "POP3S"]) {
             assert.match(text, new RegExp(`MAIL_${name}_PORT:\\s*\\$\\{MAIL_${name}_PORT:-\\d+\\}`), `${file} must honor MAIL_${name}_PORT`);
         }
@@ -576,6 +577,45 @@ for (const file of ["compose.yaml", "compose.coolify.yaml"]) {
         assert.match(text, /PGDATA:\s*\/var\/lib\/postgresql\/data\/pgdata/, `${file} must use a stable cluster path`);
     });
 }
+
+for (const file of ["compose.yaml", "compose.coolify.yaml", "compose.external-db.yaml"]) {
+    test(`${file} uses no host-relative bind mounts`, () => {
+        const text = fs.readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
+        const binds = text.split(/\r?\n/).filter((line) => /^\s*-\s*\.\//.test(line));
+        assert.deepEqual(binds, [], `${file} must not use host-relative bind mounts: ${binds.join(", ")}`);
+    });
+}
+
+for (const file of ["compose.yaml", "compose.external-db.yaml"]) {
+    test(`${file} runs Caddy from a named volume`, () => {
+        const text = fs.readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
+        assert.match(text, /\n {2}caddy:\n/, `${file} must declare the caddy service`);
+        assert.match(text, /caddy_etc:\/etc\/caddy/, `${file} must render the Caddyfile into the caddy_etc volume`);
+        assert.match(text, /exec caddy run --config \/etc\/caddy\/Caddyfile/, `${file} must run Caddy with the rendered config`);
+        assert.match(text, /reverse_proxy app:3131/, `${file} must proxy to the app`);
+    });
+}
+
+test("Docker configuration with --domain writes an https PUBLIC_ORIGIN and Caddyfile", () => {
+    const dir = tempDir();
+    const result = runConfigure(dir, ["--domain", "cms.example.com"]);
+    assert.equal(result.status, 0, result.stderr);
+    const values = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
+    assert.equal(values.get("PUBLIC_ORIGIN"), "https://cms.example.com");
+    assert.equal(values.get("RAYOMAND_DOMAIN"), "cms.example.com");
+    assert.equal(values.get("WEB_PORT"), "3131");
+    const caddyfile = fs.readFileSync(path.join(dir, "Caddyfile"), "utf8");
+    assert.match(caddyfile, /cms\.example\.com \{/);
+    assert.match(caddyfile, /reverse_proxy app:3131/);
+});
+
+test("Docker configuration without a domain keeps plain HTTP on :80", () => {
+    const dir = tempDir();
+    const result = runConfigure(dir);
+    assert.equal(result.status, 0, result.stderr);
+    const caddyfile = fs.readFileSync(path.join(dir, "Caddyfile"), "utf8");
+    assert.match(caddyfile, /^:80 \{/m);
+});
 
 test("Dockerfile.init copies both bootstrap modules and runs it", () => {
     const text = fs.readFileSync(path.join(import.meta.dirname, "..", "Dockerfile.init"), "utf8");

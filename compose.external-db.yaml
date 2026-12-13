@@ -1,8 +1,13 @@
-# App-only Docker Compose for an existing PostgreSQL server.
+# App-only Docker Compose for an existing PostgreSQL server, behind the same
+# Caddy reverse proxy as compose.yaml (host 80/443 -> app:3131).
 # Use with: docker compose -f compose.external-db.yaml up -d --build
 # The app only reads DATABASE_URL; do not add split POSTGRES_* credentials.
 # Host mail ports are configurable with MAIL_*_HOST_PORT. Move an occupied host
 # port in .env instead of leaving a conflicting fixed mapping in this file.
+# The caddy entrypoint renders its Caddyfile into the caddy_etc volume from
+# RAYOMAND_DOMAIN (written by configure-docker.sh): a domain gets automatic
+# Let's Encrypt, or the custom pair in /etc/rayomand/tls when present; no
+# domain means plain HTTP on :80.
 
 services:
   app:
@@ -13,10 +18,12 @@ services:
       PORT: 3131
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       SETUP_TOKEN: ${SETUP_TOKEN:?set SETUP_TOKEN in .env}
-      # Public address of the site; used by the setup endpoint's same-origin
-      # check when the reverse proxy rewrites Host and drops X-Forwarded-Host.
+      # The site's public address for the setup endpoint's same-origin check.
+      # configure-docker.sh writes https://<domain> when a domain is set and
+      # http://<host> for IP-only installs.
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       RAYOMAND_INTERNAL_ORIGIN: ${RAYOMAND_INTERNAL_ORIGIN:-}
+      # Caddy is reached over the Docker bridge (172.16.0.0/12).
       RAYOMAND_TRUSTED_PROXIES: ${RAYOMAND_TRUSTED_PROXIES:-}
       MAIL_SESSION_SECRET: ${MAIL_SESSION_SECRET:?set MAIL_SESSION_SECRET in .env}
       MAIL_SECRET_KEY: ${MAIL_SECRET_KEY:-}
@@ -28,8 +35,11 @@ services:
       MAIL_IMAPS_PORT: ${MAIL_IMAPS_PORT:-993}
       MAIL_POP3_PORT: ${MAIL_POP3_PORT:-110}
       MAIL_POP3S_PORT: ${MAIL_POP3S_PORT:-995}
+    # No host web port: only the `caddy` service publishes 80/443 and proxies
+    # to app:3131.
+    expose:
+      - "3131"
     ports:
-      - "${WEB_PORT:-3131}:3131"
       - "${MAIL_SMTP_HOST_PORT:-25}:${MAIL_SMTP_PORT:-25}"
       - "${MAIL_SUBMISSION_HOST_PORT:-587}:${MAIL_SUBMISSION_PORT:-587}"
       - "${MAIL_SMTPS_HOST_PORT:-465}:${MAIL_SMTPS_PORT:-465}"
@@ -51,8 +61,60 @@ services:
       - downloads:/app/public/downloads
       - appdata:/app/data
 
+  # Reverse proxy and TLS terminator (see compose.yaml). Publishes 80/443,
+  # proxies to app:3131 with Host/X-Forwarded-* headers, and persists its
+  # certificates in caddy_data. Custom certificates are read read-only from
+  # /etc/rayomand/tls when both fullchain.pem and key.pem are present.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      RAYOMAND_DOMAIN: ${RAYOMAND_DOMAIN:-}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        {
+          if [ -n "$$RAYOMAND_DOMAIN" ]; then
+            printf '%s {\n' "$$RAYOMAND_DOMAIN"
+            if [ -s /etc/rayomand/tls/fullchain.pem ] && [ -s /etc/rayomand/tls/key.pem ]; then
+              printf '    tls /etc/rayomand/tls/fullchain.pem /etc/rayomand/tls/key.pem\n'
+            fi
+          else
+            printf ':80 {\n'
+          fi
+          printf '    encode zstd gzip\n'
+          printf '    reverse_proxy app:3131 {\n'
+          printf '        header_up Host {host}\n'
+          printf '        header_up X-Real-IP {remote_host}\n'
+          printf '        header_up X-Forwarded-For {remote_host}\n'
+          printf '        header_up X-Forwarded-Host {host}\n'
+          if [ -n "$$RAYOMAND_DOMAIN" ]; then
+            printf '        header_up X-Forwarded-Proto {scheme}\n'
+          else
+            printf '        header_up X-Forwarded-Proto http\n'
+          fi
+          printf '    }\n'
+          printf '}\n'
+        } > /etc/caddy/Caddyfile
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_etc:/etc/caddy
+      - /etc/rayomand/tls:/etc/rayomand/tls:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   frontends:
   uploads:
   downloads:
   appdata:
+  caddy_data:
+  caddy_config:
+  caddy_etc:
