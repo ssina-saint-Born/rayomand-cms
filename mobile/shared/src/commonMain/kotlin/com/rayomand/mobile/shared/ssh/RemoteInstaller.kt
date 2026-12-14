@@ -15,9 +15,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * UI state as soon as [run] returns, and no reference to it survives here.
  */
 class RemoteInstaller(
-    private val executor: SshExecutor = createSshExecutor(),
     private val androidContext: Any? = null,
 ) {
+    private val executor: SshExecutor by lazy { createSshExecutor(androidContext) }
     data class InstallResult(
         val exitCode: Int,
         val loginUrl: String,
