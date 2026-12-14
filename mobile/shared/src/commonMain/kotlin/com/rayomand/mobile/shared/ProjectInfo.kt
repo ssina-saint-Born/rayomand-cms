@@ -106,6 +106,12 @@ object ProjectInfo {
             appendLine("set -euo pipefail")
             appendLine("INSTALL_MODE=${mode}")
             appendLine("install_dir=$dir")
+            appendLine("repo_url=$repo")
+            appendLine("public_host=$publicHost")
+            appendLine("web_port=$port")
+            // A normal HTTP address carries no port; only a non-default port does.
+            appendLine("web_suffix=\"\"")
+            appendLine("[ \"\$web_port\" = 80 ] || web_suffix=\":\$web_port\"")
             // Pre-flight: a previous failed attempt can leave the package
             // system locked — a hung apt-get on a debconf prompt holds the
             // dpkg lock and every later install then fails. Freeing it is
@@ -116,34 +122,6 @@ object ProjectInfo {
             appendLine("  DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true")
             appendLine("}")
             appendLine("free_apt_locks")
-            // Repair: an existing installation with data is updated, never wiped.
-            appendLine("if [ \"\$INSTALL_MODE\" = repair ]; then")
-            appendLine("  if [ -d \"\$install_dir/.git\" ]; then")
-            appendLine("    pull_repo || { echo \"Could not update the existing installation.\" >&2; exit 1; }")
-            appendLine("    echo \"rayomand-installer: repairing the existing installation (your data stays)\"")
-            appendLine("    sudo env $installEnv bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
-            appendLine("    echo \"Login URL:$loginLink\"")
-            appendLine("    exit 0")
-            appendLine("  fi")
-            appendLine("  echo \"rayomand-installer: nothing to repair; installing fresh\"")
-            appendLine("fi")
-            // Clean: remove exactly what an unfinished install leaves behind.
-            appendLine("if [ \"\$INSTALL_MODE\" = clean ]; then")
-            appendLine("  echo \"rayomand-installer: removing leftovers from an unfinished install\"")
-            appendLine("  systemctl stop rayomand >/dev/null 2>&1 || true")
-            appendLine("  systemctl disable rayomand >/dev/null 2>&1 || true")
-            appendLine("  rm -f /etc/systemd/system/rayomand.service")
-            appendLine("  systemctl daemon-reload >/dev/null 2>&1 || true")
-            appendLine("  for ctl in /usr/local/pgsql-*/bin/pg_ctl /usr/lib/postgresql/*/bin/pg_ctl; do")
-            appendLine("    [ -x \"\$ctl\" ] || continue")
-            appendLine("    for data in /var/lib/pgsql-*/data /var/lib/postgresql/*/main; do")
-            appendLine("      [ -d \"\$data\" ] || continue")
-            appendLine("      runuser -u postgres -- \"\$ctl\" -D \"\$data\" stop -m fast >/dev/null 2>&1 || true")
-            appendLine("    done")
-            appendLine("  done")
-            appendLine("  rm -rf /opt/rayomand /usr/local/pgsql-* /var/lib/pgsql-* /var/lib/postgresql /etc/postgresql /usr/local/bin/psql /tmp/postgresql-* /tmp/pgsql-*.log")
-            appendLine("  echo \"rayomand-installer: leftovers removed; installing fresh\"")
-            appendLine("fi")
             appendLine("# Sanctioned hosts often have a poisoned local resolver that cannot see GitHub at all")
             appendLine("# while public resolvers can. Adding one public nameserver is the smallest fix; everything")
             appendLine("# else keeps working.")
@@ -182,12 +160,6 @@ object ProjectInfo {
             appendLine("  sudo mkdir -p /etc/docker")
             appendLine("  sudo sh -c \"printf '{\\n  \\\"registry-mirrors\\\": [\\n    \\\"https://docker-mirror.liara.ir\\\"\\n  ]\\n}\\n' > /etc/docker/daemon.json\"")
             appendLine("}")
-            appendLine("repo_url=$repo")
-            appendLine("public_host=$publicHost")
-            appendLine("web_port=$port")
-            // A normal HTTP address carries no port; only a non-default port does.
-            appendLine("web_suffix=\"\"")
-            appendLine("[ \"\$web_port\" = 80 ] || web_suffix=\":\$web_port\"")
             // First output line: the progress screen shows the script reached
             // the server, and an empty run is treated as a failure, never a
             // silent success. It must come after the assignments above,
@@ -227,6 +199,43 @@ object ProjectInfo {
             appendLine("  done")
             appendLine("  return 1")
             appendLine("}")
+            // The two mode branches run only after every function above has been
+            // defined: a piped bash reads its script sequentially, so a function
+            // defined below the dispatch does not exist yet when the repair
+            // branch calls it — that is what made every repair fail with
+            // "pull_repo: command not found" and a useless last-line error.
+            // Repair: an existing installation with data is updated, never wiped.
+            appendLine("if [ \"\$INSTALL_MODE\" = repair ]; then")
+            appendLine("  if [ -d \"\$install_dir/.git\" ]; then")
+            appendLine("    pull_repo || { echo \"Could not update the existing installation.\" >&2; exit 1; }")
+            // install.sh is invoked as ./install.sh, so the checkout must be
+            // the working directory first; the repair branch exits before the
+            // shared cd further down would ever run.
+            appendLine("    cd -- \"\$install_dir\"")
+            appendLine("    echo \"rayomand-installer: repairing the existing installation (your data stays)\"")
+            appendLine("    sudo env $installEnv bash ./install.sh --yes || { echo \"Login URL:$loginLink\"; exit 1; }")
+            appendLine("    echo \"Login URL:$loginLink\"")
+            appendLine("    exit 0")
+            appendLine("  fi")
+            appendLine("  echo \"rayomand-installer: nothing to repair; installing fresh\"")
+            appendLine("fi")
+            // Clean: remove exactly what an unfinished install leaves behind.
+            appendLine("if [ \"\$INSTALL_MODE\" = clean ]; then")
+            appendLine("  echo \"rayomand-installer: removing leftovers from an unfinished install\"")
+            appendLine("  systemctl stop rayomand >/dev/null 2>&1 || true")
+            appendLine("  systemctl disable rayomand >/dev/null 2>&1 || true")
+            appendLine("  rm -f /etc/systemd/system/rayomand.service")
+            appendLine("  systemctl daemon-reload >/dev/null 2>&1 || true")
+            appendLine("  for ctl in /usr/local/pgsql-*/bin/pg_ctl /usr/lib/postgresql/*/bin/pg_ctl; do")
+            appendLine("    [ -x \"\$ctl\" ] || continue")
+            appendLine("    for data in /var/lib/pgsql-*/data /var/lib/postgresql/*/main; do")
+            appendLine("      [ -d \"\$data\" ] || continue")
+            appendLine("      runuser -u postgres -- \"\$ctl\" -D \"\$data\" stop -m fast >/dev/null 2>&1 || true")
+            appendLine("    done")
+            appendLine("  done")
+            appendLine("  rm -rf /opt/rayomand /usr/local/pgsql-* /var/lib/pgsql-* /var/lib/postgresql /etc/postgresql /usr/local/bin/psql /tmp/postgresql-* /tmp/pgsql-*.log")
+            appendLine("  echo \"rayomand-installer: leftovers removed; installing fresh\"")
+            appendLine("fi")
             appendLine("if [ -d \"\$install_dir/.git\" ]; then")
             appendLine("  pull_repo || { echo \"Could not update the repository from GitHub.\" >&2; exit 1; }")
             appendLine("  echo \"rayomand-installer: repository updated\"")
@@ -390,6 +399,28 @@ object ProjectInfo {
             }
         }
         return ""
+    }
+
+    /**
+     * Summarize a failed run for the error card. The piped script prints the
+     * real reason ("fatal: ...", "command not found", "Could not resolve
+     * host: github.com") on earlier lines and a polite one-line summary last,
+     * so showing only the final line hides the cause. Keep the last few lines
+     * that actually carry an error signal.
+     */
+    fun installErrorMessage(lines: List<String>): String {
+        val cleaned = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return ""
+        val hints = listOf(
+            "error", "fatal", "could not", "cannot", "can't", "failed", "refused",
+            "denied", "not found", "no such", "timed out", "timeout",
+            "unreachable", "locked", "unable",
+        )
+        val signal = cleaned.filter { line ->
+            !line.startsWith("Login URL:") && hints.any { line.contains(it, ignoreCase = true) }
+        }
+        val chosen = (if (signal.isNotEmpty()) signal else cleaned).takeLast(4)
+        return chosen.joinToString("\n").take(700)
     }
 
     private fun normalizedPort(value: String): String =

@@ -138,7 +138,7 @@ class ProjectInfoTest {
         assertTrue(script.contains("REDIS_URL=redis://127.0.0.1:6379"), script)
         assertTrue(script.contains("web_suffix"), "the port is omitted when it is the default 80")
         assertTrue(script.contains("echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env"), script)
-        assertTrue(script.contains("sudo env WEB_PORT=\"\$web_port\" bash ./install.sh --yes"), script)
+        assertTrue(script.contains("sudo env WEB_PORT='3131' bash ./install.sh --yes"), script)
         assertTrue(script.contains("apt-get install -y git"), script)
         assertTrue(script.contains("download.docker.com/linux/static/stable"), script)
         assertTrue(script.contains("docker-compose-linux-"), script)
@@ -170,7 +170,9 @@ class ProjectInfoTest {
     fun installScriptUsesTheDomainsLoginLink() {
         val script = ProjectInfo.installScript("203.0.113.10", "3131", "cms.example.com")
         assertTrue(script.contains("public_host='cms.example.com'"), script)
-        assertTrue(script.contains("Login URL:http://cms.example.com:3131/auth/sign-in"), script)
+        // A domain is served over HTTPS by Caddy on 80/443, so the link uses
+        // the domain scheme and never the internal port.
+        assertTrue(script.contains("Login URL:https://cms.example.com/auth/sign-in"), script)
         assertFalse(script.contains("Login URL:http://203.0.113.10"), script)
     }
 
@@ -191,11 +193,14 @@ class ProjectInfoTest {
     fun loginLinkCarriesNoPortOnTheDefaultHttpPort() {
         // The default web port is 80: a normal address has no port at all.
         val script = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com")
-        assertTrue(script.contains("Login URL:http://cms.example.com/auth/sign-in"), script)
-        assertFalse(script.contains("Login URL:http://cms.example.com:80"), script)
-        // A non-default port still appears, so a custom port keeps working.
+        assertTrue(script.contains("Login URL:https://cms.example.com/auth/sign-in"), script)
+        assertFalse(script.contains("Login URL:https://cms.example.com:80"), script)
+        assertFalse(script.contains("Login URL:http://"), script)
+        // With a domain the app stays internal on 3131 behind Caddy, so even a
+        // custom requested port leaves the public link port-less.
         val custom = ProjectInfo.installScript("203.0.113.10", "8080", "cms.example.com")
-        assertTrue(custom.contains("Login URL:http://cms.example.com:8080/auth/sign-in"), custom)
+        assertTrue(custom.contains("Login URL:https://cms.example.com/auth/sign-in"), custom)
+        assertFalse(custom.contains("Login URL:https://cms.example.com:8080"), custom)
     }
 
     @Test
@@ -227,5 +232,57 @@ class ProjectInfoTest {
         val repairExit = repair.indexOf("exit 0", repair.indexOf("repairing the existing installation"))
         assertTrue(cleanGuard in 0 until wipe, "the wipe sits inside the clean branch only")
         assertTrue(repairExit in 0 until cleanGuard, "a repair exits before the clean branch can run")
+    }
+
+    @Test
+    fun functionsAreDefinedBeforeTheModeDispatchThatCallsThem() {
+        // A piped bash reads its script sequentially: a function defined below
+        // the dispatch does not exist yet when the repair branch calls it, so
+        // every definition must precede every call site in the generated text.
+        for (mode in listOf("fresh", "clean", "repair")) {
+            val script = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com", mode)
+            val pullDef = script.indexOf("pull_repo() {")
+            val pullCall = script.indexOf("pull_repo || {")
+            assertTrue(pullDef >= 0 && pullCall > pullDef, "$mode: pull_repo must be defined before it is called")
+            val cloneDef = script.indexOf("clone_repo() {")
+            val cloneCall = script.indexOf("clone_repo || {")
+            assertTrue(cloneDef >= 0 && cloneCall > cloneDef, "$mode: clone_repo must be defined before it is called")
+            val aptDef = script.indexOf("free_apt_locks() {")
+            val aptCall = script.indexOf("\nfree_apt_locks\n")
+            assertTrue(aptDef >= 0 && aptCall > aptDef, "$mode: free_apt_locks must be defined before it is called")
+            val dnsDef = script.indexOf("ensure_github_dns() {")
+            val dnsCall = script.indexOf("ensure_github_dns ||")
+            assertTrue(dnsDef >= 0 && dnsCall > dnsDef, "$mode: ensure_github_dns must be defined before it is called")
+        }
+    }
+
+    @Test
+    fun repairRunsTheInstallerFromInsideTheCheckout() {
+        // The repair branch exits before the shared `cd` further down would
+        // ever run, so it must enter the checkout itself before calling
+        // ./install.sh.
+        val repair = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com", "repair")
+        val pullCall = repair.indexOf("pull_repo || {")
+        assertTrue(pullCall >= 0, repair)
+        val cd = repair.indexOf("cd -- \"\$install_dir\"", pullCall)
+        val installCall = repair.indexOf("bash ./install.sh --yes", pullCall)
+        assertTrue(cd >= 0, "the repair branch must enter the checkout")
+        assertTrue(installCall > cd, "install.sh must run from inside the checkout")
+    }
+
+    @Test
+    fun failedRunsSurfaceTheRealReasonNotOnlyTheLastLine() {
+        val lines = listOf(
+            "rayomand-installer: started on root@host for port 80",
+            "fatal: unable to access 'https://github.com/x': Could not resolve host: github.com",
+            "Could not update the existing installation.",
+        )
+        val message = ProjectInfo.installErrorMessage(lines)
+        assertTrue(message.contains("Could not resolve host"), message)
+        // The polite last line stays, but never on its own.
+        assertTrue(message.contains("Could not update the existing installation."), message)
+        // Output with no recognizable error still reports something.
+        assertTrue(ProjectInfo.installErrorMessage(listOf("a", "b", "c")).isNotEmpty())
+        assertEquals("", ProjectInfo.installErrorMessage(emptyList()))
     }
 }

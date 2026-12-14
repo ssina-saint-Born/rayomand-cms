@@ -207,7 +207,8 @@ class AppViewModel(
                     installDone = result.succeeded,
                     installLoginUrl = result.loginUrl,
                     installError = if (result.succeeded) null
-                        else result.lastLines.lastOrNull() ?: "Install failed with exit ${result.exitCode}",
+                        else com.rayomand.mobile.shared.ProjectInfo.installErrorMessage(result.lastLines)
+                            .ifEmpty { "Install failed with exit ${result.exitCode}" },
                 )
                 // The app now talks to the freshly installed site through the owner's
                 // domain, so sign-in needs only username and password. Only the
