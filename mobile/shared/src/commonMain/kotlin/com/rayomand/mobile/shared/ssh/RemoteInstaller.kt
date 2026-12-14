@@ -54,6 +54,12 @@ class RemoteInstaller(
     ): InstallResult {
         val script = com.rayomand.mobile.shared.ProjectInfo.installScript(host, webPort, domain, mode)
         val lines = mutableListOf<String>()
+        // The installer prints the setup token early, long before the build
+        // finishes, while the kept window is only the last 200 lines — so the
+        // token is captured as it streams past, never reconstructed from the
+        // tail.
+        var tokenLabelSeen = false
+        var streamedSetupToken = ""
         val exit = executor.run(
             host = host,
             user = "root",
@@ -63,13 +69,25 @@ class RemoteInstaller(
             onLine = { line ->
                 lines.add(line)
                 if (lines.size > 200) lines.removeAt(0)
+                if (streamedSetupToken.isEmpty()) {
+                    if (line.contains("setup token", ignoreCase = true)) {
+                        tokenLabelSeen = true
+                        val inline = com.rayomand.mobile.shared.ProjectInfo.setupTokenFromLine(line)
+                        if (inline.isNotEmpty()) streamedSetupToken = inline
+                    } else if (tokenLabelSeen) {
+                        tokenLabelSeen = false
+                        streamedSetupToken = com.rayomand.mobile.shared.ProjectInfo.setupTokenFromLine(line)
+                    }
+                }
                 _lastLines.value = lines.toList()
                 onProgress(line)
             },
             context = androidContext,
         )
         val loginUrl = com.rayomand.mobile.shared.ProjectInfo.extractLoginUrl(lines)
-        val setupToken = com.rayomand.mobile.shared.ProjectInfo.extractSetupToken(lines)
+        val setupToken = streamedSetupToken.ifEmpty {
+            com.rayomand.mobile.shared.ProjectInfo.extractSetupToken(lines)
+        }
         return InstallResult(
             exitCode = exit,
             loginUrl = loginUrl,

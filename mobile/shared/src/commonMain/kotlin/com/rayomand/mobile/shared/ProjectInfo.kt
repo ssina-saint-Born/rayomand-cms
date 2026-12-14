@@ -430,6 +430,21 @@ object ProjectInfo {
         return ""
     }
 
+    /**
+     * The token carried by a single streamed line, or "" when the line only
+     * carries a label or prose. Used while the install runs, because the token
+     * is printed early and the retained line window is small.
+     */
+    fun setupTokenFromLine(line: String): String {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return ""
+        // A label line ends with a colon (or ANSI reset); never a token itself.
+        val afterColon = trimmed.substringAfter(":", "").trim()
+        if (afterColon.isNotEmpty() && isPlausibleToken(afterColon)) return afterColon
+        val bare = trimmed
+        return if (isPlausibleToken(bare)) bare else ""
+    }
+
     private fun isPlausibleToken(value: String): Boolean {
         val clean = value.trim().trimEnd('.', ',', ';')
         // A token is one opaque run of 8..128 hex or alphanumeric characters;

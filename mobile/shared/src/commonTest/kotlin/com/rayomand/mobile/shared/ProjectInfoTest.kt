@@ -317,4 +317,19 @@ class ProjectInfoTest {
         // A URL on the label line must not be mistaken for a token.
         assertEquals("", ProjectInfo.extractSetupToken(listOf("setup token: https://example.com/x")))
     }
+    @Test
+    fun setupTokenFromLineHandlesTheStreamedShapes() {
+        val token = "f4075c634844a406ca4306728d81c7bd6516779f6eb13b7d559ae0b3766ed326"
+        // A bare token line, indented as the installer prints it.
+        assertEquals(token, ProjectInfo.setupTokenFromLine("  $token"))
+        // A label with the token after the colon.
+        assertEquals("abc123def456", ProjectInfo.setupTokenFromLine("Setup token: abc123def456"))
+        // A label alone carries no token, ANSI reset included.
+        assertEquals("", ProjectInfo.setupTokenFromLine("Your setup token (keep it private):"))
+        assertEquals("", ProjectInfo.setupTokenFromLine("[1mYour setup token (keep it private):[0m"))
+        // Prose is never a token.
+        assertEquals("", ProjectInfo.setupTokenFromLine("It only creates the first owner; it is not a login token."))
+        assertEquals("", ProjectInfo.setupTokenFromLine("Login URL:https://cms.example.com/auth/sign-in"))
+        assertEquals("", ProjectInfo.setupTokenFromLine(""))
+    }
 }
