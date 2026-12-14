@@ -176,4 +176,4 @@ class JvmSshExecutor(
     }
 }
 
-actual fun createSshExecutor(context: Any?): SshExecutor = JvmSshExecutor()
+actual fun createSshExecutor(context: Any? = null): SshExecutor = JvmSshExecutor()

@@ -39,7 +39,7 @@ class AndroidSshExecutor(
         port: Int,
         script: String,
         onLine: (String) -> Unit,
-        context: Any? = null,
+        context: Any?,
     ): Int = withContext(Dispatchers.IO) {
         val jsch = JSch()
         // Load known hosts (TOFU persistence)
@@ -192,4 +192,4 @@ class AndroidSshExecutor(
 }
 
 /** Creates the Android executor with the application context. */
-actual fun createSshExecutor(context: Context): SshExecutor = AndroidSshExecutor(context = context)
+actual fun createSshExecutor(context: Any?): SshExecutor = AndroidSshExecutor(context = context as Context)
