@@ -45,8 +45,8 @@ function successfulChannels(value: string): string[] {
 }
 
 export async function generateCode(): Promise<number> {
-    const n = Number(await getAccessOption("advanced.code_length", 4));
-    const len = [4, 5, 6].includes(n) ? n : 4;
+    const n = Number(await getAccessOption("advanced.code_length", 6));
+    const len = n >= 6 ? n : 6;
     const min = Number("1" + "0".repeat(len - 1));
     const max = Number("9".repeat(len));
     return randomInt(min, max + 1);

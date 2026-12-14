@@ -10,13 +10,20 @@ const ALLOWED_PREFIXES = [
     "/media-care/", "/modeling/", "/downloads/", "/storefront/",
 ];
 
-const BLOCKED_SEGMENTS = ["/api/mcp/tokens", "/api/auth/", "/api/access/", "/auth/", "/api/mobile/auth"];
+// Sensitive administrative/security/payment/auth endpoints that the escape hatch must NEVER reach.
+const BLOCKED_SEGMENTS = [
+    "/api/mcp/tokens", "/api/auth/", "/api/access/", "/auth/", "/api/mobile/auth",
+    "/api/admin/", "/api/security/", "/api/mcp/", "/api/access/settings/", "/api/storefront/payments/", "/api/webmail/",
+];
+
+/** Minimum scope required to use the escape hatch. '*' is explicitly disallowed. */
+const REQUIRED_SCOPE = "api:request";
 
 export function registerPassthroughTools(registry: ToolRegistry): void {
     registry.register({
         name: "api.request", title: "Direct API request",
-        description: "Call any CMS REST endpoint directly. Requires a token with the * scope. Use it for anything the curated tools do not cover yet.",
-        scope: "*",
+        description: "Call CMS REST endpoints directly. Requires a token with the 'api:request' scope. Only the explicitly allowed routes below are reachable; sensitive admin/security/payment/auth endpoints are blocked.",
+        scope: REQUIRED_SCOPE,
         inputSchema: {
             method: z.enum(["GET", "POST", "PATCH", "DELETE"]),
             path: z.string().min(1).describe("Absolute path, for example /commerce/products."),
@@ -32,8 +39,14 @@ export function registerPassthroughTools(registry: ToolRegistry): void {
             if (!path.startsWith("/") || path.startsWith("//")) {
                 throw new ToolError("INVALID_ARGUMENTS", 400, "path must be an absolute path starting with a single slash, for example /commerce/products.");
             }
-            if (args.method !== "GET" && !ALLOWED_PREFIXES.some((prefix) => path === prefix.replace(/\/$/, "") || path.startsWith(prefix) || path.startsWith(`/api${prefix}`))) {
-                throw new ToolError("INVALID_ARGUMENTS", 403, `api.request may only write to known CMS routes. ${path} is outside the allowlist.`);
+            // GET is allowed on all routes (read-only). Mutating calls only on allowlist.
+            if (args.method !== "GET") {
+                const allowed = ALLOWED_PREFIXES.some(
+                    (prefix) => path === prefix.replace(/\/$/, "") || path.startsWith(prefix) || path.startsWith(`/api${prefix}`),
+                );
+                if (!allowed) {
+                    throw new ToolError("INVALID_ARGUMENTS", 403, `api.request may only write to known CMS routes. ${path} is outside the allowlist.`);
+                }
             }
             if (BLOCKED_SEGMENTS.some((segment) => path.startsWith(segment))) {
                 throw new ToolError("INVALID_ARGUMENTS", 403, `${path} is not reachable through the MCP escape hatch.`);

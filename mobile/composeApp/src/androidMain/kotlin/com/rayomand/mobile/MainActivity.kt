@@ -11,7 +11,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = SessionStore()
-        val vm = AppViewModel(store, lifecycleScope, platform = "android")
+        // Pass application context for TOFU known_hosts storage in SSH executor.
+        val vm = AppViewModel(store, lifecycleScope, platform = "android", androidContext = applicationContext)
         setContent {
             RayomandApp2(vm)
         }

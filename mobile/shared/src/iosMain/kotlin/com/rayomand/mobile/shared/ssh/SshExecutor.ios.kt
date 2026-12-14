@@ -14,9 +14,10 @@ class IosSshExecutor : SshExecutor {
         port: Int,
         script: String,
         onLine: (String) -> Unit,
+        context: Any? = null,
     ): Int {
         throw NotImplementedError("iOS SSH install helper requires a native SSH client; build the Android APK for installs.")
     }
 }
 
-actual fun createSshExecutor(): SshExecutor = IosSshExecutor()
+actual fun createSshExecutor(context: Any? = null): SshExecutor = IosSshExecutor()

@@ -41,12 +41,13 @@ class AppViewModel(
     private val store: SessionStore,
     private val scope: CoroutineScope,
     private val platform: String,
+    private val androidContext: Any? = null,
 ) {
     private val _state = MutableStateFlow(UiState(baseUrl = store.baseUrl))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private val api = ApiClient(store.baseUrl)
-    private val installer = RemoteInstaller()
+    private val installer = RemoteInstaller(androidContext = androidContext)
 
     init {
         api.setToken(store.token)

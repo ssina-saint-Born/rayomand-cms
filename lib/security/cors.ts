@@ -1,13 +1,19 @@
 /**
  * Cross-origin resource sharing policy (Priority 9).
  *
- * The API answers only for origins the operator has named. A wildcard is never
- * emitted: with cookie-based sessions a `*` would let any page on the internet
- * read authenticated responses. Unknown origins get no CORS header at all, so
- * the browser blocks the call for us.
+ * The API answers only for origins the operator has explicitly named.
+ * A wildcard is never emitted: with cookie-based sessions a `*` would let
+ * any page on the internet read authenticated responses. Unknown origins
+ * get no CORS header at all, so the browser blocks the call for us.
  *
- * Same-origin traffic is unaffected — browsers do not enforce CORS on it — and
- * requests without an `Origin` header (server-to-server, mobile) are left alone.
+ * Same-origin traffic is unaffected — browsers do not enforce CORS on it —
+ * and requests without an `Origin` header (server-to-server, mobile) are
+ * left alone.
+ *
+ * IMPORTANT: We do NOT reflect the request's own origin (requestOrigin)
+ * into the allowed set. That would allow an attacker to bounce credentials
+ * off any page that happens to hit the API. Only explicitly configured
+ * origins are permitted.
  */
 
 const ALLOWED_METHODS = "GET, POST, PATCH, PUT, DELETE, OPTIONS";
@@ -31,25 +37,13 @@ function configuredOrigins(): Set<string> {
   return out;
 }
 
-/**
- * The origin this deployment considers its own. Next.js knows it from the
- * request, which stays correct behind a proxy that rewrites the Host header.
- */
-function requestOrigin(req: Request): string {
-  try {
-    return new URL(req.url).origin.toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
 /** Returns the value to echo back, or null when the caller may not read it. */
 export function corsOriginFor(req: Request): string | null {
   const origin = (req.headers.get("origin") || "").trim();
   if (!origin) return null;
   const normalized = origin.replace(/\/+$/, "").toLowerCase();
   const allowed = configuredOrigins();
-  allowed.add(requestOrigin(req));
+  // Do NOT add requestOrigin(req) — only explicitly configured origins are allowed.
   if (!allowed.has(normalized)) return null;
   return origin;
 }

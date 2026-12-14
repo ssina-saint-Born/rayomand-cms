@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class RemoteInstaller(
     private val executor: SshExecutor = createSshExecutor(),
+    private val androidContext: Any? = null,
 ) {
     data class InstallResult(
         val exitCode: Int,
@@ -63,6 +64,7 @@ class RemoteInstaller(
                 _lastLines.value = lines.toList()
                 onProgress(line)
             },
+            context = androidContext,
         )
         val loginUrl = com.rayomand.mobile.shared.ProjectInfo.extractLoginUrl(lines)
         return InstallResult(
@@ -89,6 +91,7 @@ class RemoteInstaller(
             port = port,
             script = com.rayomand.mobile.shared.ProjectInfo.inspectScript(),
             onLine = { line -> lines.add(line) },
+            context = androidContext,
         )
         return parseProbe(lines)
     }

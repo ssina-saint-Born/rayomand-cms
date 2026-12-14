@@ -58,13 +58,16 @@ const TOLERANCE = 1;
 
 /**
  * The shared secret is sealed with a key derived from the environment so a
- * database dump alone cannot be used to generate codes. Without a configured
- * key the CMS still works, but the operator is told to set one.
+ * database dump alone cannot be used to generate codes. A strong key must be
+ * configured via TWO_FACTOR_KEY or SESSION_SECRET; without it the system fails
+ * closed in production.
  */
 function encryptionKey(): Buffer {
   const configured = (process.env.TWO_FACTOR_KEY || process.env.SESSION_SECRET || "").trim();
-  const source = configured || "rayomand-2fa-ephemeral-change-in-production";
-  return createHmac("sha256", "rayomand-2fa-key").update(source).digest();
+  if (!configured) {
+    throw new Error("TWO_FACTOR_KEY or SESSION_SECRET must be set. Generate a 32+ byte random secret and add it to your .env file.");
+  }
+  return createHmac("sha256", "rayomand-2fa-key").update(configured).digest();
 }
 
 function seal(plaintext: string): string {

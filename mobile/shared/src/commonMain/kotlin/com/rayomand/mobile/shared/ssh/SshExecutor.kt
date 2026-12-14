@@ -13,6 +13,7 @@ interface SshExecutor {
      * Execute `script` on `host` as `user`.
      * @param onLine receives each trimmed stdout line as it arrives (for a live
      *               progress display in the app).
+     * @param context optional Android Context for TOFU known_hosts storage; ignored on other platforms.
      * @return the remote exit code.
      * @throws SshException on connection/auth/transport failure.
      */
@@ -23,9 +24,12 @@ interface SshExecutor {
         port: Int,
         script: String,
         onLine: (String) -> Unit,
+        context: Any? = null,
     ): Int
 }
 
 class SshException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-expect fun createSshExecutor(): SshExecutor
+// Platform-specific factory: Android receives Context for TOFU known_hosts.
+// Other platforms (JVM, iOS) ignore the parameter.
+expect fun createSshExecutor(context: Any? = null): SshExecutor

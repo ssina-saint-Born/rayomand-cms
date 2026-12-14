@@ -4,7 +4,7 @@ import { resolveDiscoveryRedirect, type DiscoveryRoutingMap } from "@/lib/discov
 import { signDiscoveryInternalBody } from "@/lib/discovery/internal";
 import { csrfGuard } from "@/lib/security/csrf";
 import { applyCors, isPreflight, preflightResponse } from "@/lib/security/cors";
-import { consumeRateToken, isRateLimitExempt, rateBucketFor, rateLimitIdentity, type RateBucket } from "@/lib/security/rate-limit";
+import { consumeRateToken, getRateBucketAndIdentity, type RateBucket } from "@/lib/security/rate-limit";
 import { activeFrontend, frontendTarget } from "@/lib/theme/frontend-route";
 
 function generateCspNonce(): string {
@@ -37,6 +37,21 @@ function siteIsSecure(req: NextRequest): boolean {
     }
   }
   return false;
+}
+
+/** Defense-in-depth security headers for HTML/app responses. */
+function securityHeaders(secure: boolean): Record<string, string> {
+  const h: Record<string, string> = {
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  };
+  // HSTS only when actually on HTTPS (avoid locking out HTTP installs).
+  if (secure) {
+    h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+  }
+  return h;
 }
 
 function cspFor(nonce: string, isApi: boolean, isAdmin: boolean, secure: boolean): string {
@@ -121,18 +136,31 @@ async function prepareClient(req: NextRequest, headers: Headers): Promise<{ toke
     return { token, signed };
 }
 
-function applyClientCookie(req: NextRequest, response: NextResponse, client: { token: string; signed: string }): NextResponse {
-    response.headers.set(`x-middleware-request-${ACCESS_CLIENT_HEADER}`, client.signed);
-    if (req.cookies.get(ACCESS_CLIENT_COOKIE)?.value !== client.signed) {
-        response.cookies.set(ACCESS_CLIENT_COOKIE, client.signed, {
-            httpOnly: true,
-            sameSite: "lax",
-            secure: process.env.NODE_ENV === "production",
-            path: "/",
-            maxAge: 400 * 86400,
-        });
+function isSecureContext(req: NextRequest): boolean {
+  if (req.nextUrl.protocol === "https:") return true;
+  const configured = process.env.PUBLIC_ORIGIN?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).protocol === "https:";
+    } catch {
+      return false;
     }
-    return response;
+  }
+  return process.env.NODE_ENV === "production";
+}
+
+function applyClientCookie(req: NextRequest, response: NextResponse, client: { token: string; signed: string }): NextResponse {
+  response.headers.set(`x-middleware-request-${ACCESS_CLIENT_HEADER}`, client.signed);
+  if (req.cookies.get(ACCESS_CLIENT_COOKIE)?.value !== client.signed) {
+    response.cookies.set(ACCESS_CLIENT_COOKIE, client.signed, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isSecureContext(req),
+      path: "/",
+      maxAge: 400 * 86400,
+    });
+  }
+  return response;
 }
 
 // Real top-level routes and files that must never be read as a language
@@ -300,6 +328,10 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
     if (!isStaticAsset && !servingFrontend) response.headers.set("Content-Security-Policy", csp);
     else if (servingFrontend) response.headers.set("Content-Security-Policy", cspForFrontend(secure));
     response.headers.set("x-nonce", nonce);
+    // Defense-in-depth security headers on all HTML/app responses.
+    for (const [key, value] of Object.entries(securityHeaders(secure))) {
+      response.headers.set(key, value);
+    }
     if (!isApi) return response;
     // Priority 9 — the reflected origin is only valid for this caller, so API
     // responses are never stored: a shared cache must not hand one origin's
@@ -322,11 +354,11 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
 
     // Priority 4 — per-client quota, checked before any handler runs, so a
     // credential-stuffing burst never reaches the database.
-    if (isRateLimitExempt(req)) {
+    const { bucket: bucketName, identity } = getRateBucketAndIdentity(req);
+    const isExempt = bucketName === "read" && identity === "internal";
+    if (isExempt) {
       req.headers.set("x-rm-rate-bucket", "exempt");
     } else {
-      const identity = rateLimitIdentity(req);
-      const bucketName = rateBucketFor(req);
       const decision = consumeRateToken(identity, bucketName);
       req.headers.set("x-rm-rate-bucket", bucketName);
       if (!decision.allowed) {

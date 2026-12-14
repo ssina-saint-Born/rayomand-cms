@@ -3,9 +3,12 @@ package com.rayomand.mobile.shared.ssh
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
+import com.jcraft.jsch.UserInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
@@ -13,13 +16,20 @@ import kotlin.concurrent.thread
 
 /**
  * JVM SSH executor (used by the shared JVM tests). Mirrors the Android path so
- * the installer logic — including its failure detection — can be exercised on
- * the desktop without an emulator.
+ * the installer logic — including its failure detection AND TOFU host key
+ * verification — can be exercised on the desktop without an emulator.
+ *
+ * A known_hosts file is stored in a temporary directory (per test run) so the
+ * TOFU behavior is deterministic and isolated.
  */
 class JvmSshExecutor(
     private val timeoutMs: Long = 45 * 60 * 1000L,
     private val connectTimeoutMs: Int = 25_000,
 ) : SshExecutor {
+
+    private val knownHostsFile: File by lazy {
+        File(File.createTempFile("rayomand_known_hosts_", ".tmp").parentFile, "known_hosts")
+    }
 
     override suspend fun run(
         host: String,
@@ -28,15 +38,25 @@ class JvmSshExecutor(
         port: Int,
         script: String,
         onLine: (String) -> Unit,
+        context: Any?,
     ): Int = withContext(Dispatchers.IO) {
+        val jsch = JSch()
+        // Load known hosts (TOFU persistence)
+        try {
+            jsch.setKnownHosts(knownHostsFile.absolutePath)
+        } catch (_: Exception) {
+            // File may not exist yet; that's fine for first connection.
+        }
+
         val session: Session = try {
-            JSch().getSession(user, host, port).apply {
+            jsch.getSession(user, host, port).apply {
                 setPassword(password)
                 setConfig(java.util.Hashtable<String, String>().apply {
-                    put("StrictHostKeyChecking", "no")
-                    put("UserKnownHostsFile", "/dev/null")
+                    put("StrictHostKeyChecking", "ask")
+                    put("UserKnownHostsFile", knownHostsFile.absolutePath)
                     put("PreferredAuthentications", "password,keyboard-interactive")
                 })
+                userInfo = TofuUserInfo(host, knownHostsFile)
                 connect(connectTimeoutMs)
             }
         } catch (e: Exception) {
@@ -131,6 +151,29 @@ class JvmSshExecutor(
             runCatching { session.disconnect() }
         }
     }
+
+    /** TOFU UserInfo: same logic as Android — accept on first connect, abort on key change. */
+    private class TofuUserInfo(
+        private val host: String,
+        private val knownHostsFile: File,
+    ) : UserInfo {
+
+        override fun getPassword(): String? = null
+        override fun getPassphrase(): String? = null
+        override fun promptPassphrase(message: String): Boolean = false
+        override fun promptPassword(message: String): Boolean = false
+        override fun showMessage(message: String) {}
+
+        override fun promptYesNo(message: String): Boolean {
+            val isFirstTime = !message.contains("HAS CHANGED")
+            if (isFirstTime) return true
+            throw SshException(
+                "SSH host key for $host has changed! This indicates a potential man-in-the-middle attack. " +
+                "Connection aborted for security. If this server was legitimately reinstalled, " +
+                "delete the known_hosts entry for this host and try again."
+            )
+        }
+    }
 }
 
-actual fun createSshExecutor(): SshExecutor = JvmSshExecutor()
+actual fun createSshExecutor(context: Any?): SshExecutor = JvmSshExecutor()
