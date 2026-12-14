@@ -29,6 +29,8 @@ data class UiState(
     val installDone: Boolean = false,
     val installLoginUrl: String = "",
     val installError: String? = null,
+    /** One-shot setup token for the first admin account, shown once. */
+    val installSetupToken: String = "",
     // What the read-only probe found on the server, and the install mode it
     // implies; the probe is null until it has run.
     val serverProbe: ServerProbe? = null,
@@ -148,6 +150,7 @@ class AppViewModel(
             installDone = false,
             installLoginUrl = "",
             installError = null,
+            installSetupToken = "",
         )
     }
 
@@ -207,6 +210,7 @@ class AppViewModel(
                     installRunning = false,
                     installDone = result.succeeded,
                     installLoginUrl = result.loginUrl,
+                    installSetupToken = result.setupToken,
                     installError = if (result.succeeded) null
                         else com.rayomand.mobile.shared.ProjectInfo.installErrorMessage(result.lastLines)
                             .ifEmpty { "Install failed with exit ${result.exitCode}" },

@@ -402,6 +402,43 @@ object ProjectInfo {
     }
 
     /**
+     * Parse the one-shot setup token out of the installer's stdout. The
+     * installer prints it on its own line, indented, right after the label:
+     *
+     *   Your setup token (keep it private):
+     *     <token>
+     *
+     * The token creates the first admin account and is shown to the owner once
+     * so they can paste it during registration.
+     */
+    fun extractSetupToken(outputLines: List<String>): String {
+        for ((index, line) in outputLines.withIndex()) {
+            if (!line.contains("setup token", ignoreCase = true)) continue
+            // The token may sit after the colon on the same line...
+            val afterColon = line.substringAfter(":", "").trim()
+            if (isPlausibleToken(afterColon)) return afterColon
+            // ...or on the following line, indented under the label.
+            for (next in outputLines.drop(index + 1)) {
+                val candidate = next.trim()
+                if (candidate.isEmpty()) continue
+                // Stop at the explanatory sentence that follows the token.
+                if (candidate.startsWith("It only") || candidate.contains("database password")) break
+                if (isPlausibleToken(candidate)) return candidate
+                break
+            }
+        }
+        return ""
+    }
+
+    private fun isPlausibleToken(value: String): Boolean {
+        val clean = value.trim().trimEnd('.', ',', ';')
+        // A token is one opaque run of 8..128 hex or alphanumeric characters;
+        // sentences, URLs and labels never match this shape.
+        if (clean.length !in 8..128) return false
+        return clean.all { it.isLetterOrDigit() || it == '_' || it == '-' }
+    }
+
+    /**
      * Summarize a failed run for the error card. The piped script prints the
      * real reason ("fatal: ...", "command not found", "Could not resolve
      * host: github.com") on earlier lines and a polite one-line summary last,

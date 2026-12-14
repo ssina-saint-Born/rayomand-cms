@@ -285,4 +285,36 @@ class ProjectInfoTest {
         assertTrue(ProjectInfo.installErrorMessage(listOf("a", "b", "c")).isNotEmpty())
         assertEquals("", ProjectInfo.installErrorMessage(emptyList()))
     }
+
+    @Test
+    fun extractSetupTokenReadsTheIndentedLineAfterTheLabel() {
+        // Exactly what install.sh prints.
+        val lines = listOf(
+            "rayomand-installer: started on root@host for port 80",
+            "Your setup token (keep it private):",
+            "  f4075c634844a406ca4306728d81c7bd6516779f6eb13b7d559ae0b3766ed326",
+            "It only creates the first owner; it is not a login token or a database password.",
+            "Login URL:https://cms.example.com/auth/sign-in",
+        )
+        assertEquals(
+            "f4075c634844a406ca4306728d81c7bd6516779f6eb13b7d559ae0b3766ed326",
+            ProjectInfo.extractSetupToken(lines),
+        )
+    }
+
+    @Test
+    fun extractSetupTokenReadsATokenOnTheLabelLineItself() {
+        val lines = listOf("Setup token: abc123def456", "Login URL:http://host/auth/sign-in")
+        assertEquals("abc123def456", ProjectInfo.extractSetupToken(lines))
+    }
+
+    @Test
+    fun extractSetupTokenNeverMistakesProseForAToken() {
+        assertEquals("", ProjectInfo.extractSetupToken(listOf("no token here at all", "Install failed")))
+        assertEquals("", ProjectInfo.extractSetupToken(listOf("Setup token:")))
+        assertEquals("", ProjectInfo.extractSetupToken(listOf("Your setup token (keep it private):", "It only creates the first owner.")))
+        assertEquals("", ProjectInfo.extractSetupToken(emptyList()))
+        // A URL on the label line must not be mistaken for a token.
+        assertEquals("", ProjectInfo.extractSetupToken(listOf("setup token: https://example.com/x")))
+    }
 }

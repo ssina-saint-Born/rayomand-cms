@@ -20,4 +20,4 @@ class IosSshExecutor : SshExecutor {
     }
 }
 
-actual fun createSshExecutor(context: Any? = null): SshExecutor = IosSshExecutor()
+actual fun createSshExecutor(context: Any?): SshExecutor = IosSshExecutor()

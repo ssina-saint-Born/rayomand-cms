@@ -115,6 +115,39 @@ fun InstallScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    // The one-shot setup token, shown exactly once so the owner
+                    // can paste it when creating the first admin account.
+                    val setupToken = state.installSetupToken
+                    if (setupToken.isNotBlank()) {
+                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        var copied by remember { mutableStateOf(false) }
+                        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7))) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("Setup token (shown once)", fontSize = 12.sp, color = Color.Gray)
+                                Spacer(Modifier.height(4.dp))
+                                Text(setupToken, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(setupToken))
+                                        copied = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (copied) "Copied" else "Copy token")
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "Paste it on the registration page to create your admin account. It is shown only here — if you lose it, read SETUP_TOKEN from the .env file on your server.",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     Text("The app already speaks to this site — go back and sign in with your username and password only.", fontSize = 11.sp, color = Color.Gray)
                 }
 

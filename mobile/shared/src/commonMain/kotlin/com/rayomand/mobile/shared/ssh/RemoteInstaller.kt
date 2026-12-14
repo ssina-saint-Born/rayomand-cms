@@ -23,6 +23,8 @@ class RemoteInstaller(
         val loginUrl: String,
         val lastLines: List<String>,
         val succeeded: Boolean,
+        /** One-shot setup token for creating the first admin account. */
+        val setupToken: String = "",
     )
 
     private val _status = MutableStateFlow<String?>(null)
@@ -67,6 +69,7 @@ class RemoteInstaller(
             context = androidContext,
         )
         val loginUrl = com.rayomand.mobile.shared.ProjectInfo.extractLoginUrl(lines)
+        val setupToken = com.rayomand.mobile.shared.ProjectInfo.extractSetupToken(lines)
         return InstallResult(
             exitCode = exit,
             loginUrl = loginUrl,
@@ -74,6 +77,7 @@ class RemoteInstaller(
             // Exit 0 alone is not proof: a script that never ran can still exit
             // 0, so the final login URL the script prints must be there too.
             succeeded = exit == 0 && loginUrl.isNotEmpty(),
+            setupToken = setupToken,
         )
     }
 
