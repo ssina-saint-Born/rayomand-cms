@@ -517,15 +517,20 @@ if [ "$PROXY_MODE" = 1 ]; then
     # normal case on a sanctioned host, and GitHub releases still answer.
     if ! command -v caddy >/dev/null 2>&1 && caddy_static_install; then
         ok "Caddy installed from the official release binary"
+    fi
+    if command -v caddy >/dev/null 2>&1; then
         # A static binary ships no unit file, so provide the service the
-        # distribution package would have installed — otherwise the
-        # enable/reload below would have nothing to act on.
+        # distribution package would have installed — otherwise the enable and
+        # reload below would have nothing to act on. This block must run
+        # whenever caddy exists without a registered unit, not only inside the
+        # install branch: the early Caddy probe above may already have placed
+        # the binary on disk, which would otherwise skip the unit creation and
+        # leave the app unreachable behind no proxy at all.
         if ! systemctl list-unit-files 2>/dev/null | grep -q '^caddy\.service'; then
             "${SUDO[@]}" sh -c 'printf "%s\n" "[Unit]" "Description=Caddy reverse proxy" "After=network-online.target" "" "[Service]" "Type=simple" "ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile" "Restart=always" "RestartSec=5" "" "[Install]" "WantedBy=multi-user.target" > /etc/systemd/system/caddy.service'
             "${SUDO[@]}" systemctl daemon-reload
+            ok "Caddy systemd unit installed"
         fi
-    fi
-    if command -v caddy >/dev/null 2>&1; then
         if [ -f scripts/configure-caddy.sh ]; then
             "${SUDO[@]}" bash scripts/configure-caddy.sh --domain "$PROXY_DOMAIN" --upstream "127.0.0.1:$WEB_PORT" --output /etc/caddy/Caddyfile --tls-dir /etc/rayomand/tls \
                 && ok "Caddy configured for $public_origin" \

@@ -750,3 +750,20 @@ test("serve.ts logs the build id for stale-container detection", () => {
     assert.match(text, /\[serve\] build/, "must print it in the container log");
 });
 
+
+test("install.sh registers the caddy systemd unit even when the binary is already on disk", () => {
+    // Regression: an early probe installed the caddy binary, so the static
+    // fallback branch was skipped and the unit was never created — Caddy was
+    // configured but never started, leaving the site unreachable. The unit
+    // creation must therefore hang off "caddy exists", not the install branch.
+    const text = fs.readFileSync(path.join(ROOT, "install.sh"), "utf8");
+    const proxyBlock = text.slice(text.indexOf("if [ \"$PROXY_MODE\" = 1 ]"));
+    const unitWrite = proxyBlock.indexOf("/etc/systemd/system/caddy.service");
+    const existsCheck = proxyBlock.indexOf("if command -v caddy >/dev/null 2>&1; then", proxyBlock.indexOf("Last resort: the official static binary"));
+    assert.ok(existsCheck >= 0, "the caddy-exists branch must follow the install attempts");
+    assert.ok(unitWrite > existsCheck, "the unit file must be written inside the caddy-exists branch, not only the install branch");
+    assert.match(text, /systemctl daemon-reload/, "the new unit must be reloaded");
+    assert.match(text, /WantedBy=multi-user\.target/, "the unit must be enabled at boot");
+    // The unit must run the static binary with the generated Caddyfile.
+    assert.match(text, /ExecStart=\/usr\/local\/bin\/caddy run --config \/etc\/caddy\/Caddyfile/, "the unit must start caddy with the rendered config");
+});
