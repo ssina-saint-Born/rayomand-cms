@@ -596,6 +596,22 @@ for (const file of ["compose.yaml", "compose.external-db.yaml"]) {
     });
 }
 
+test("install.sh can provide Caddy without any package mirror", () => {
+    const text = fs.readFileSync(path.join(ROOT, "install.sh"), "utf8");
+    assert.match(text, /caddy_static_install\(\)/, "a static Caddy installer must exist");
+    assert.match(text, /github\.com\/caddyserver\/caddy\/releases\/download/, "it downloads the official release binary");
+    assert.match(text, /WantedBy=multi-user\.target/, "the static binary gets a systemd unit");
+});
+
+test("install.sh never strands the app on an internal port without a proxy", () => {
+    const text = fs.readFileSync(path.join(ROOT, "install.sh"), "utf8");
+    const guard = text.indexOf("Caddy cannot be installed on this server");
+    assert.ok(guard >= 0, "an unavailable Caddy must be reported, not ignored");
+    const degrade = text.indexOf("RAYOMAND_NO_CADDY=1", guard);
+    const port = text.indexOf("WEB_PORT=80", guard);
+    assert.ok(degrade > guard && port > degrade, "the fallback must set direct mode and the public port");
+});
+
 test("Docker configuration with --domain writes an https PUBLIC_ORIGIN and Caddyfile", () => {
     const dir = tempDir();
     const result = runConfigure(dir, ["--domain", "cms.example.com"]);

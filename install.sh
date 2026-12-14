@@ -159,6 +159,33 @@ check_port() {
     fi
     return 0
 }
+# Caddy as a static binary. Sanctioned hosts often have no distro package
+# (Ubuntu 20.04 ships none) and the Cloudsmith CDN is blocked, while GitHub
+# releases stay reachable — the same shape as the Docker static bundle
+# further down. Returns 0 when the binary exists afterwards.
+caddy_static_install() {
+    command -v caddy >/dev/null 2>&1 && return 0
+    local arch ver tgz
+    case "$(uname -m)" in
+        x86_64) arch=amd64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) return 1 ;;
+    esac
+    ver=$(curl -fsSL --max-time 20 https://api.github.com/repos/caddyserver/caddy/releases/latest 2>/dev/null | grep -m1 '"tag_name"' | sed -E 's/.*"v?([0-9][^"]*)".*/\1/')
+    [ -n "$ver" ] || return 1
+    tgz=$(mktemp -d)
+    if ! curl -fsSL --max-time 180 "https://github.com/caddyserver/caddy/releases/download/v${ver}/caddy_${ver}_linux_${arch}.tar.gz" | tar -xz -C "$tgz" 2>/dev/null; then
+        rm -rf "$tgz"
+        return 1
+    fi
+    if [ ! -f "$tgz/caddy" ]; then
+        rm -rf "$tgz"
+        return 1
+    fi
+    "${SUDO[@]}" install -m 0755 "$tgz/caddy" /usr/local/bin/caddy
+    rm -rf "$tgz"
+    command -v caddy >/dev/null 2>&1
+}
 # With Caddy in front, Next.js binds loopback on the internal port and the
 # proxy owns the public 80/443. WEB_PORT remains the internal port; the
 # mobile installer drives it as 80 for legacy direct mode only when
@@ -179,6 +206,22 @@ if [ -z "$PROXY_DOMAIN" ] && [ -f .env ]; then
         PROXY_DOMAIN="$_env_domain"
     fi
 fi
+# Proxy mode needs Caddy on 80/443. When this server has no Caddy package
+# anywhere and the official release binary cannot be downloaded either,
+# proxy mode would strand the app on an internal port that nobody can reach:
+# the installer would print a login link that answers nothing. Check before
+# choosing the mode and degrade to direct HTTP on the public port instead.
+if [ "${RAYOMAND_NO_CADDY:-0}" != "1" ]; then
+    if ! command -v caddy >/dev/null 2>&1 && ! caddy_static_install >/dev/null 2>&1; then
+        warn "Caddy cannot be installed on this server (no distro package and the release download failed)."
+        warn "Continuing in direct HTTP mode on port 80 so the site stays reachable. Set RAYOMAND_NO_CADDY=1 to skip this check."
+        RAYOMAND_NO_CADDY=1
+        # A 3131 request is the mobile installer's internal port for proxy
+        # mode; without a proxy it must become the public port.
+        case "${WEB_PORT:-}" in ""|3131) WEB_PORT=80 ;; esac
+    fi
+fi
+
 # Proxy mode (default): app on loopback 3131, Caddy on public 80/443.
 # Direct mode (RAYOMAND_NO_CADDY=1): app on the asked WEB_PORT as before.
 # An explicit WEB_PORT=80 with no domain and no opt-out keeps the historic
@@ -468,6 +511,18 @@ if [ "$PROXY_MODE" = 1 ]; then
             "${SUDO[@]}" apk add --no-cache caddy >/dev/null 2>&1 || warn "Caddy install failed; the app still runs directly on port $WEB_PORT."
         else
             warn "No supported package manager found; install Caddy manually to enable the proxy."
+        fi
+    fi
+    # Last resort: the official static binary. Blocked package mirrors are the
+    # normal case on a sanctioned host, and GitHub releases still answer.
+    if ! command -v caddy >/dev/null 2>&1 && caddy_static_install; then
+        ok "Caddy installed from the official release binary"
+        # A static binary ships no unit file, so provide the service the
+        # distribution package would have installed — otherwise the
+        # enable/reload below would have nothing to act on.
+        if ! systemctl list-unit-files 2>/dev/null | grep -q '^caddy\.service'; then
+            "${SUDO[@]}" sh -c 'printf "%s\n" "[Unit]" "Description=Caddy reverse proxy" "After=network-online.target" "" "[Service]" "Type=simple" "ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile" "Restart=always" "RestartSec=5" "" "[Install]" "WantedBy=multi-user.target" > /etc/systemd/system/caddy.service'
+            "${SUDO[@]}" systemctl daemon-reload
         fi
     fi
     if command -v caddy >/dev/null 2>&1; then
