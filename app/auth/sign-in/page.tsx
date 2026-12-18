@@ -4,6 +4,7 @@ import { useI18n } from "@/components/LanguageProvider";
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/client";
+import { postLoginDestination } from "@/lib/access/post-login-redirect";
 import BrandMark from "@/components/BrandMark";
 import LanguageSwitch from "@/components/LanguageProvider";
 import PasswordMeter from "@/components/PasswordMeter";
@@ -90,7 +91,14 @@ export default function LoginPage() {
             else if (d.jwt && method === "otp") setStep(extra.forget ? "forgot" : "otp");
             else if (method === "password") setStep("password");
             else setStep("otp");
-        } catch (err: any) { setError(err.message || "Something went wrong"); }
+        } catch (err: any) {
+            // A session that appeared after the page loaded (for example,
+            // signed in from another tab) must route into the app instead of
+            // dead-ending on the "already signed in" rejection banner.
+            const me = await api<{ user: unknown }>("/api/auth/me").catch(() => null);
+            if (me?.user) { router.replace(postLoginDestination()); return; }
+            setError(err.message || "Something went wrong");
+        }
         setBusy(false);
     }
 
@@ -175,7 +183,7 @@ export default function LoginPage() {
     }
 
     function finish() {
-        router.push(backUrl || "/studio");
+        router.push(postLoginDestination(backUrl));
         router.refresh();
     }
 

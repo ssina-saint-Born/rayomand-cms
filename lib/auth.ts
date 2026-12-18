@@ -65,7 +65,11 @@ export async function currentUser(): Promise<User | null> {
     }
 
     const token = cookies().get(COOKIE)?.value;
-    if (!token)
+    // Fail closed: session identifiers are always 64-char lowercase hex
+    // (randomBytes(32).toString("hex")). Anything missing, blank or malformed
+    // short-circuits to anonymous before touching the database, so no row can
+    // ever be matched by an empty or corrupt cookie value.
+    if (!token || !/^[0-9a-f]{64}$/.test(token))
         return null;
     const db = getDb();
     const sess = (await db.one("SELECT user_id, expires_at FROM sessions WHERE token=$1", token)) as {
@@ -74,7 +78,8 @@ export async function currentUser(): Promise<User | null> {
     } | undefined;
     if (!sess)
         return null;
-    if (new Date(sess.expires_at).getTime() < Date.now()) {
+    const expiresAt = new Date(sess.expires_at).getTime();
+    if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) {
         (await db.execute("DELETE FROM sessions WHERE token=$1", token));
         return null;
     }
