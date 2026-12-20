@@ -4,8 +4,10 @@ import { submitOutgoing } from "@/lib/mail/engine/delivery";
 import { buildMime } from "@/lib/mail/engine/mime";
 import { parseAddressList } from "@/lib/mail/engine/address";
 import { domainOf } from "@/lib/mail/engine/address";
-import { folderByName, appendMessage } from "@/lib/mail/engine/store";
+import { folderByName, appendMessage, QuotaExceededError } from "@/lib/mail/engine/store";
 import { parseMessage } from "@/lib/mail/engine/mime";
+import { getMaxMessageBytes } from "@/lib/mail/settings";
+import { openSecretOrPlaintext } from "@/lib/mail/secrets";
 import { getDb } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -36,16 +38,28 @@ export async function POST(req: Request) {
         references: Array.isArray(body.references) ? body.references.map(String) : undefined,
     });
 
+    const limitBytes = await getMaxMessageBytes();
+    if (raw.length > limitBytes)
+        return fail(`Message exceeds the ${Math.round(limitBytes / 1048576)} MB limit.`, 413);
+
     const domainRow = await getDb().one("SELECT dkim_selector, dkim_private_key FROM mail_domains WHERE name=$1", domainOf(auth.session.address));
-    const outcome = await submitOutgoing({
-        accountId: auth.session.accountId,
-        envelopeFrom: auth.session.address,
-        envelopeTo: [...to, ...cc, ...bcc].map((a) => a.address),
-        raw,
-        signDomain: domainRow && domainRow.dkim_private_key
-            ? { domain: domainOf(auth.session.address), selector: String(domainRow.dkim_selector), privateKey: String(domainRow.dkim_private_key) }
-            : undefined,
-    });
+    let outcome;
+    try {
+        outcome = await submitOutgoing({
+            accountId: auth.session.accountId,
+            envelopeFrom: auth.session.address,
+            envelopeTo: [...to, ...cc, ...bcc].map((a) => a.address),
+            raw,
+            signDomain: domainRow && domainRow.dkim_private_key
+                ? { domain: domainOf(auth.session.address), selector: String(domainRow.dkim_selector), privateKey: openSecretOrPlaintext(String(domainRow.dkim_private_key)) }
+                : undefined,
+        });
+    }
+    catch (error) {
+        if (error instanceof QuotaExceededError)
+            return fail(error.message, 507);
+        throw error;
+    }
 
     // A draft that is sent should leave the Drafts folder.
     if (body.draft_id) {
@@ -75,17 +89,25 @@ export async function PUT(req: Request) {
     if (!drafts)
         return fail("Drafts folder is missing.", 500);
     const parsed = await parseMessage(raw).catch(() => null);
-    const created = await appendMessage({
-        accountId: auth.session.accountId,
-        folderId: drafts.id,
-        raw,
-        flags: { draft: true },
-        meta: parsed ? {
-            messageId: parsed.messageId, inReplyTo: parsed.inReplyTo, refs: parsed.references.join(" "),
-            from: parsed.from, to: parsed.to, cc: parsed.cc, bcc: parsed.bcc, replyTo: parsed.replyTo,
-            subject: parsed.subject, sentAt: parsed.date.toISOString(), snippet: parsed.snippet,
-            hasAttachments: parsed.attachments.length > 0,
-        } : {},
-    });
+    let created;
+    try {
+        created = await appendMessage({
+            accountId: auth.session.accountId,
+            folderId: drafts.id,
+            raw,
+            flags: { draft: true },
+            meta: parsed ? {
+                messageId: parsed.messageId, inReplyTo: parsed.inReplyTo, refs: parsed.references.join(" "),
+                from: parsed.from, to: parsed.to, cc: parsed.cc, bcc: parsed.bcc, replyTo: parsed.replyTo,
+                subject: parsed.subject, sentAt: parsed.date.toISOString(), snippet: parsed.snippet,
+                hasAttachments: parsed.attachments.length > 0,
+            } : {},
+        });
+    }
+    catch (error) {
+        if (error instanceof QuotaExceededError)
+            return fail(error.message, 507);
+        throw error;
+    }
     return ok({ ok: true, id: created.id });
 }

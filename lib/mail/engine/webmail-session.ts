@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { getDb, now } from "../../db";
 import { currentUser } from "../../auth";
 import { authenticateMailbox, findMailboxByAddress, type MailboxAccount } from "./accounts";
+import { openSecretOrPlaintext } from "../secrets";
 
 // Webmail access. A signed-in CMS user whose account owns a mailbox goes
 // straight in — one login for the whole product. The HMAC cookie remains as a
@@ -58,7 +59,7 @@ async function mailboxForUser(userId: number, email: string | null): Promise<Mai
         enabled: !!row.enabled,
         domain: String(row.domain_name),
         dkim_selector: String(row.dkim_selector || "mail"),
-        dkim_private_key: String(row.dkim_private_key || ""),
+        dkim_private_key: openSecretOrPlaintext(String(row.dkim_private_key || "")),
     };
 }
 

@@ -1,5 +1,4 @@
-import { fail, ok } from "@/lib/api";
-import { requireAdmin } from "@/lib/mail/http";
+import { mailFail, mailOk, requireAdmin } from "@/lib/mail/http";
 import { issueCertificate } from "@/lib/mail/engine/acme";
 import { getMailSettings } from "@/lib/mail/settings";
 import { invalidateCertificateCache, currentCertificate } from "@/lib/mail/engine/tls";
@@ -13,7 +12,7 @@ export async function GET() {
     if (denied)
         return denied;
     const cert = await currentCertificate();
-    return ok({ expires: cert?.expires || null, self_signed: !(await getMailSettings()).tls_cert });
+    return mailOk({ expires: cert?.expires || null, self_signed: !(await getMailSettings()).tls_cert });
 }
 
 export async function POST(req: Request) {
@@ -26,7 +25,7 @@ export async function POST(req: Request) {
         ? body.domains.map(String)
         : [settings.mail_hostname].filter(Boolean);
     if (!domains.length)
-        return fail("Set the mail hostname first.", 400);
+        return mailFail("Set the mail hostname first.", 400);
 
     const result = await issueCertificate({
         domains,
@@ -34,5 +33,5 @@ export async function POST(req: Request) {
         email: typeof body.email === "string" ? body.email : undefined,
     });
     invalidateCertificateCache();
-    return result.ok ? ok(result) : fail(result.message, 502);
+    return result.ok ? mailOk(result, result.message) : mailFail(result.message, 502);
 }

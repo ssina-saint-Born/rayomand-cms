@@ -10,13 +10,16 @@ import { getSettings } from "@/lib/options";
 import { Card } from "@/components/admin/ui";
 import QuickDraft from "@/components/admin/QuickDraft";
 import BrandMark from "@/components/BrandMark";
+import UpdateBanner from "@/components/admin/UpdateBanner";
 import { getTheme } from "@/lib/themes";
 import { openTicketCount } from "@/lib/shop/tickets";
 import { formatDate, timeAgo } from "@/lib/format";
+import { currentUser, hasRole } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 export default async function Dashboard() {
     const locale = getLocale();
     const tr = getTranslator();
+    const me = await currentUser();
     const postCounts = (await countByStatus("post"));
     const pageCounts = (await countByStatus("page"));
     const cCounts = (await commentCounts());
@@ -36,6 +39,7 @@ export default async function Dashboard() {
         <div><p className="ry-eyebrow">{tr("A fresh perspective")}</p><h1>{tr("Your space to create.")}</h1><p>{tr("Keep your stories, collections and conversations moving. Everything you need, with a little room to breathe.")}</p></div>
         <BrandMark />
       </section>
+      {hasRole(me, "administrator") ? <UpdateBanner /> : null}
       <div className="ry-dashboard-stats">
         {stats.map((s) => <Link key={s.label} href={s.href}><span>{tr(s.label)}</span><strong>{s.value}</strong></Link>)}
       </div>

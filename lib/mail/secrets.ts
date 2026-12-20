@@ -8,7 +8,7 @@ function secretMaterials(): string[] {
     const primary = process.env.MAIL_SECRET_KEY || process.env.MAIL_SESSION_SECRET;
     if (!primary)
         throw new Error("MAIL_SESSION_SECRET is required for encrypted mail settings.");
-    return [primary, process.env.SETUP_TOKEN || "", process.env.DATABASE_URL || "", "rayomand-mail"].filter(Boolean);
+    return [primary, process.env.SETUP_TOKEN || "", process.env.DATABASE_URL || ""].filter(Boolean);
 }
 
 export function sealSecret(plain: string): string {
@@ -21,6 +21,21 @@ export function sealSecret(plain: string): string {
     return ["v1", iv.toString("base64"), tag.toString("base64"), enc.toString("base64")].join(":");
 }
 
+/**
+ * Tolerant unseal for values that may still be legacy plaintext (e.g. a DKIM
+ * private key written before encryption at rest): a `v1:` envelope decrypts
+ * through `openSecret`, anything else passes through unchanged so signing keeps
+ * working. `openSecret` itself stays strict for the newer secrets.
+ */
+export function openSecretOrPlaintext(stored: string): string {
+    if (!stored)
+        return "";
+    const parts = stored.split(":");
+    if (parts.length !== 4 || parts[0] !== "v1")
+        return stored;
+    return openSecret(stored);
+}
+
 export function openSecret(sealed: string): string {
     if (!sealed)
         return "";
@@ -31,7 +46,6 @@ export function openSecret(sealed: string): string {
         process.env.MAIL_SECRET_KEY || process.env.MAIL_SESSION_SECRET || "",
         process.env.SETUP_TOKEN || "",
         process.env.DATABASE_URL || "",
-        "rayomand-mail",
     ]);
     for (const material of materials) {
         if (!material)

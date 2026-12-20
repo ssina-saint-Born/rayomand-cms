@@ -62,18 +62,39 @@ async function main(): Promise<void> {
     // at a glance whether a deploy actually replaced the running bundle.
     console.log(`[serve] build ${buildId()}`);
     const web = runNext();
-    startAliasListener();
     let mail: DaemonHandle | null = null;
-    try {
-        mail = await startMailDaemon();
-        console.log(`[serve] web on :${PORT}, mail daemon running`);
+    if (process.env.SKIP_MAIL_DAEMON === "1") {
+        // Blue-green standby: the active instance owns the mail ports
+        // (25/587/465/143/993/110/995) and the web alias port, so this process
+        // serves HTTP only on its own port and must not bind WEB_ALIAS_PORT.
+        console.log(`[serve] web on :${PORT}, mail daemon skipped (SKIP_MAIL_DAEMON=1)`);
     }
-    catch (error) {
-        // A failed mail daemon must not take the website down in a way that
-        // hides the reason: log loudly, keep serving HTTP, and let the operator
-        // see the failure in Studio → Mail. Port 25 being closed is the usual
-        // cause and is reported by the preflight check.
-        console.error("[serve] mail daemon failed to start:", (error as Error).message);
+    else {
+        startAliasListener();
+        try {
+            mail = await startMailDaemon();
+            console.log(`[serve] web on :${PORT}, mail daemon running`);
+        }
+        catch (error) {
+            // A failed mail daemon must not take the website down in a way that
+            // hides the reason: log loudly, keep serving HTTP, and let the operator
+            // see the failure in Studio → Mail. Port 25 being closed is the usual
+            // cause and is reported by the preflight check.
+            console.error("[serve] mail daemon failed to start:", (error as Error).message);
+        }
+    }
+
+    // Update checker: polls GitHub and watches for a scheduled update. Guarded
+    // as a singleton inside the module, so a restart of serve.ts is the only way
+    // to get a second timer. Blue-green standbys skip it: the active instance
+    // owns update control while the swap is in flight.
+    if (process.env.SKIP_UPDATE_SCHEDULER === "1") {
+        console.log("[serve] update scheduler skipped (SKIP_UPDATE_SCHEDULER=1)");
+    }
+    else {
+        void import("../lib/system/updater").then((m) => m.startUpdateScheduler()).catch((error) => {
+            console.error("[serve] update scheduler failed to start:", (error as Error).message);
+        });
     }
 
     let stopping = false;

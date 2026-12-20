@@ -10,6 +10,12 @@ export interface DesiredRecord {
     priority?: number;
     proxied?: boolean;
     ttl?: number;
+    // SRV-only fields; Cloudflare stores these in a structured `data` object.
+    service?: string;
+    proto?: string;
+    weight?: number;
+    port?: number;
+    target?: string;
 }
 
 export interface DnsZone {
@@ -23,6 +29,8 @@ export interface RemoteRecord {
     name: string;
     content: string;
     priority?: number;
+    proxied?: boolean;
+    srv?: { service?: string; proto?: string; priority?: number; weight?: number; port?: number; target?: string };
 }
 
 export interface DnsProvider {
@@ -67,12 +75,24 @@ class CloudflareProvider implements DnsProvider {
     }
 
     async verify(): Promise<{ ok: boolean; message: string }> {
+        // Two layers: the token must be active, and it must actually see zones
+        // with DNS permissions. A token that passes the first check but has no
+        // zone access would only fail later, mid-apply.
         try {
             await this.api("/user/tokens/verify");
-            return { ok: true, message: "Cloudflare token is valid." };
         }
         catch (e) {
             return { ok: false, message: (e as Error).message };
+        }
+        try {
+            const json = await this.api("/zones?per_page=1");
+            const zones = Array.isArray(json?.result) ? json.result : [];
+            if (!zones.length)
+                return { ok: false, message: "The token is active but has access to no DNS zones. Grant it access to your zone with Zone:DNS:Edit." };
+            return { ok: true, message: "Cloudflare token is valid and can read zones." };
+        }
+        catch (e) {
+            return { ok: false, message: `The token is active but zone access failed: ${(e as Error).message}` };
         }
     }
 
@@ -82,18 +102,68 @@ class CloudflareProvider implements DnsProvider {
         return zone ? { id: String(zone.id), name: String(zone.name) } : null;
     }
 
-    async listRecords(zoneId: string): Promise<RemoteRecord[]> {
-        const json = await this.api(`/zones/${zoneId}/dns_records?per_page=100`);
-        return (json?.result || []).map((r: any) => ({
+    private mapRemoteRecord(r: any): RemoteRecord {
+        const srv = r.data && typeof r.data === "object" && String(r.type).toUpperCase() === "SRV" ? r.data : undefined;
+        return {
             id: String(r.id),
             record_type: String(r.type),
             name: String(r.name),
-            content: String(r.content),
-            priority: typeof r.priority === "number" ? r.priority : undefined,
-        }));
+            content: typeof r.content === "string" && r.content ? r.content : srv?.target ? String(srv.target) : String(r.content ?? ""),
+            priority: typeof r.priority === "number" ? r.priority : typeof srv?.priority === "number" ? srv.priority : undefined,
+            proxied: typeof r.proxied === "boolean" ? r.proxied : undefined,
+            srv: srv ? {
+                service: srv.service !== undefined ? String(srv.service) : undefined,
+                proto: srv.proto !== undefined ? String(srv.proto) : undefined,
+                priority: typeof srv.priority === "number" ? srv.priority : undefined,
+                weight: typeof srv.weight === "number" ? srv.weight : undefined,
+                port: typeof srv.port === "number" ? srv.port : undefined,
+                target: srv.target !== undefined ? String(srv.target) : undefined,
+            } : undefined,
+        };
+    }
+
+    async listRecords(zoneId: string): Promise<RemoteRecord[]> {
+        // Cloudflare paginates DNS records (per_page=100). Loop across pages
+        // until result_info.total_pages is reached so zones with >100 records
+        // are never silently truncated. MAX_PAGES is a safe upper bound against
+        // a misbehaving API response.
+        const records: RemoteRecord[] = [];
+        const MAX_PAGES = 100;
+        for (let page = 1; page <= MAX_PAGES; page++) {
+            const json = await this.api(`/zones/${zoneId}/dns_records?per_page=100&page=${page}`);
+            const result = Array.isArray(json?.result) ? json.result : [];
+            for (const r of result)
+                records.push(this.mapRemoteRecord(r));
+            const totalPages = Number(json?.result_info?.total_pages);
+            if (!Number.isFinite(totalPages) || totalPages < 1 || page >= totalPages)
+                break;
+        }
+        return records;
     }
 
     private payload(record: DesiredRecord): Record<string, any> {
+        // SRV records use Cloudflare's structured `data` object; a bare
+        // hostname without weight/port is rejected or produces a useless record.
+        // Cloudflare's schema (and RFC 2782) require underscore-prefixed service
+        // and proto (e.g. "_imaps", "_tcp"); buildRecordPlan stores them
+        // unprefixed for the record name, so add the prefix here.
+        if (record.record_type === "SRV") {
+            const service = record.service ? (record.service.startsWith("_") ? record.service : `_${record.service}`) : "";
+            const proto = record.proto ? (record.proto.startsWith("_") ? record.proto : `_${record.proto}`) : "_tcp";
+            return {
+                type: "SRV",
+                name: record.name,
+                ttl: record.ttl ?? 1,
+                data: {
+                    service,
+                    proto,
+                    priority: record.priority ?? 0,
+                    weight: record.weight ?? 0,
+                    port: record.port ?? 0,
+                    target: record.target || record.content,
+                },
+            };
+        }
         const body: Record<string, any> = {
             type: record.record_type,
             name: record.name,
@@ -171,9 +241,20 @@ export function buildRecordPlan(input: {
     records.push({ record_type: "TXT", name: `_mta-sts.${d}`, content: "v=STSv1; id=1" });
 
     if (mail) {
-        records.push({ record_type: "SRV", name: `_imaps._tcp.${d}`, content: mail, priority: 0 });
-        records.push({ record_type: "SRV", name: `_submissions._tcp.${d}`, content: mail, priority: 0 });
-        records.push({ record_type: "SRV", name: `_pop3s._tcp.${d}`, content: mail, priority: 0 });
+        const srv = (service: string, port: number): DesiredRecord => ({
+            record_type: "SRV",
+            name: `_${service}._tcp.${d}`,
+            content: mail,
+            service,
+            proto: "tcp",
+            priority: 0,
+            weight: 0,
+            port,
+            target: mail,
+        });
+        records.push(srv("imaps", 993));
+        records.push(srv("submissions", 587));
+        records.push(srv("pop3s", 995));
     }
 
     return records;

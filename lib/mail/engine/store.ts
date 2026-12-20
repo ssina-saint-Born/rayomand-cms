@@ -2,8 +2,19 @@ import { randomUUID } from "node:crypto";
 import { readFile, unlink, stat, writeFile } from "node:fs/promises";
 import { getDb, now, withTransaction } from "../../db";
 import { messagePath, resolveStored } from "./paths";
+import { accountUsage } from "./store-maintenance";
 import type { MailAddress } from "./address";
 import { formatAddressList } from "./address";
+
+// Dedicated error so protocol callers can map a full mailbox to the right
+// reply code (SMTP 552, IMAP NO [OVERQUOTA], webmail 507) instead of a generic
+// internal failure.
+export class QuotaExceededError extends Error {
+    constructor(readonly accountId: number, readonly quotaMb: number) {
+        super(`Mailbox storage quota (${quotaMb} MB) is full.`);
+        this.name = "QuotaExceededError";
+    }
+}
 
 // Message store. Bodies are files; SQL holds only what a listing or a search
 // needs. UID allocation is done inside a transaction that locks the folder row
@@ -222,6 +233,16 @@ export interface AppendInput {
 // Write a message body to disk and add its row with a freshly allocated UID.
 export async function appendMessage(input: AppendInput): Promise<StoredMessage> {
     const db = getDb();
+
+    // Fail closed on quota before anything is written: quota_mb 0 is unlimited.
+    const account = await db.one("SELECT quota_mb FROM mail_accounts WHERE id=$1", input.accountId);
+    const quotaMb = Number(account?.quota_mb || 0);
+    if (quotaMb > 0) {
+        const used = await accountUsage(input.accountId);
+        if (used + input.raw.length > quotaMb * 1024 * 1024)
+            throw new QuotaExceededError(input.accountId, quotaMb);
+    }
+
     const id = randomUUID();
     const { absolute, relative } = messagePath(input.accountId, id);
     await writeFile(absolute, input.raw, { mode: 0o600 });

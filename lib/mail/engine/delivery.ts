@@ -4,7 +4,7 @@ import tls from "node:tls";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { getDb, now } from "../../db";
-import { getMailSettings, logMailEvent } from "../settings";
+import { getMailSettings, getMaxMessageBytes, logMailEvent } from "../settings";
 import { appendMessage, folderByName } from "./store";
 import { messagePath, resolveStored } from "./paths";
 import { parseMessage } from "./mime";
@@ -19,6 +19,10 @@ import { readFile } from "node:fs/promises";
 
 const MAX_ATTEMPTS = 12;
 const RETRY_DELAYS_MIN = [1, 5, 15, 30, 60, 120, 240, 480, 720, 1440];
+
+// A score at or above this counts as spam; what happens then is the
+// operator's spam_action setting (mark / move / reject).
+export const SPAM_SCORE_THRESHOLD = 5;
 
 export interface InboundResult {
     delivered: number;
@@ -36,6 +40,7 @@ export async function deliverLocally(input: {
     authResults?: string;
 }): Promise<InboundResult> {
     const parsed = await parseMessage(input.raw);
+    const settings = await getMailSettings();
     let delivered = 0;
     const rejected: string[] = [];
     const seen = new Set<string>();
@@ -57,7 +62,10 @@ export async function deliverLocally(input: {
             }
             const junk = await folderByName(account.id, "Junk");
             const score = input.spamScore || 0;
-            const target = score >= 5 && junk ? junk : inbox;
+            // Only "move" relocates spam; "mark" keeps it in the Inbox (the
+            // headers are stamped by the SMTP daemon). "reject" is refused
+            // earlier, at DATA time, so it never reaches this point.
+            const target = settings.spam_action === "move" && score >= SPAM_SCORE_THRESHOLD && junk ? junk : inbox;
             await appendMessage({
                 accountId: account.id,
                 folderId: target.id,
@@ -98,6 +106,10 @@ export interface QueueInput {
 // and never touch the network. Remote recipients get a row the worker picks up.
 export async function submitOutgoing(input: QueueInput): Promise<{ queued: number; deliveredLocal: number }> {
     let raw = input.raw;
+    // Enforce the configured size limit before anything is written or queued.
+    const limitBytes = await getMaxMessageBytes();
+    if (raw.length > limitBytes)
+        throw new Error(`Message exceeds the ${Math.round(limitBytes / 1048576)} MB limit.`);
     if (input.signDomain && input.signDomain.privateKey) {
         const signed = await signMessage(raw, input.signDomain);
         if (!signed.signed)

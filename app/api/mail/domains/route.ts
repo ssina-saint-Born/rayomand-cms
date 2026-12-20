@@ -1,6 +1,7 @@
 import { readBody } from "@/lib/api";
 import { mailOk, mailFail, requireAdmin, errorMessage } from "@/lib/mail/http";
-import { listDomains, addDomain, removeDomain, planForDomain, applyDnsForDomain, domainRecords } from "@/lib/mail/service";
+import { listDomains, addDomain, removeDomain, planForDomain, applyDnsForDomain, domainRecords, rotateDkim, setCatchAll } from "@/lib/mail/service";
+import { getMailSettings } from "@/lib/mail/settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,9 +61,31 @@ export async function PUT(req: Request) {
             const result = await applyDnsForDomain(id, { prune: !!body.prune });
             return mailOk({ result, records: await domainRecords(id) }, `DNS applied: ${result.applied} changed, ${result.skipped} unchanged, ${result.failed.length} failed.`);
         }
+        if (action === "rotate_dkim") {
+            const domain = await rotateDkim(id);
+            // The new public key only means something once the TXT record is
+            // updated, so re-apply DNS when auto-apply is on. Non-fatal: the
+            // rotation itself must succeed even if the provider is unreachable.
+            let dns_auto_result: { applied: number; skipped: number; failed: number; error?: string } | null = null;
+            const settings = await getMailSettings();
+            if (settings.dns_auto && settings.dns_token) {
+                try {
+                    const r = await applyDnsForDomain(id);
+                    dns_auto_result = { applied: r.applied, skipped: r.skipped, failed: r.failed.length };
+                }
+                catch (e) {
+                    dns_auto_result = { applied: 0, skipped: 0, failed: 0, error: errorMessage(e) };
+                }
+            }
+            return mailOk({ domain, dns_auto_result }, "DKIM key rotated.");
+        }
+        if (action === "catch_all") {
+            await setCatchAll(id, String(body.address ?? ""));
+            return mailOk(null, "Catch-all updated.");
+        }
         return mailFail("Unknown action.");
     }
     catch (e) {
-        return mailFail(errorMessage(e), 502);
+        return mailFail(errorMessage(e), action === "plan" || action === "apply" ? 502 : 400);
     }
 }

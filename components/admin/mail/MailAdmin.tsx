@@ -224,8 +224,16 @@ function ConnectionTab({ settings, setSettings, busy, setBusy, flash }: {
           </div>
         </Field>
         <p className="text-xs text-rm-muted">{tr("Automatic issuance is handled by the setup command and renewed in the background.")}</p>
+        {!settings.mail_hostname || !settings.dns_token_set ? (
+          <p className="text-xs text-rm-dark mt-1.5">
+            {settings.mail_hostname
+              ? tr("Certificate requests publish a DNS-01 challenge, so a DNS provider API token is required first.")
+              : tr("Set the mail hostname first.")}
+          </p>
+        ) : null}
         <div className="flex gap-2 pt-3">
-          <button className="rm-btn rm-btn-primary" onClick={issueTls} disabled={issuing || !settings.mail_hostname}>
+          <button className="rm-btn rm-btn-primary" onClick={issueTls} disabled={issuing || !settings.mail_hostname || !settings.dns_token_set}
+            title={!settings.dns_token_set ? tr("A DNS provider API token is required for DNS-01 validation.") : undefined}>
             {issuing ? tr("Requesting…") : tr("Request certificate")}
           </button>
         </div>
@@ -271,10 +279,15 @@ function DomainsTab({ domains, reload, flash, busy, setBusy }: {
             return;
         setBusy(true);
         try {
-            const data = await api<{ message: string }>("/api/mail/domains", { method: "POST", body: JSON.stringify({ name }) });
+            const data = await api<{ message: string; data?: { domain?: { dns_auto_result?: { applied: number; skipped: number; failed: number; error?: string } | null } } }>("/api/mail/domains", { method: "POST", body: JSON.stringify({ name }) });
             setName("");
             await reload();
-            flash("success", data.message || "Domain added.");
+            const r = data.data?.domain?.dns_auto_result;
+            flash("success", r
+                ? r.error
+                    ? `Domain added. Automatic DNS failed: ${r.error}`
+                    : `Domain added. Automatic DNS applied: ${r.applied} created, ${r.skipped} unchanged, ${r.failed} failed.`
+                : data.message || "Domain added.");
         }
         catch (e: any) { flash("error", e.message); }
         setBusy(false);
@@ -287,6 +300,32 @@ function DomainsTab({ domains, reload, flash, busy, setBusy }: {
             await api(`/api/mail/domains?id=${d.id}`, { method: "DELETE" });
             await reload();
             flash("success", "Domain removed.");
+        }
+        catch (e: any) { flash("error", e.message); }
+    }
+
+    async function rotate(d: Domain) {
+        if (!window.confirm(tr("Rotate the DKIM signing key? Mail sent with the old key will stop validating and the DNS record must be re-applied.")))
+            return;
+        setBusy(true);
+        try {
+            const data = await api<{ message: string; data?: { dns_auto_result?: { applied: number; skipped: number; failed: number; error?: string } | null } }>("/api/mail/domains", { method: "PUT", body: JSON.stringify({ domain_id: d.id, action: "rotate_dkim" }) });
+            await reload();
+            const r = data.data?.dns_auto_result;
+            flash("success", r?.error ? `DKIM rotated, but re-applying DNS failed: ${r.error}` : data.message || "DKIM key rotated.");
+        }
+        catch (e: any) { flash("error", e.message); }
+        setBusy(false);
+    }
+
+    async function editCatchAll(d: Domain) {
+        const value = window.prompt(tr("Catch-all address (empty to disable):"), d.catch_all || "");
+        if (value === null)
+            return;
+        try {
+            const data = await api<{ message: string }>("/api/mail/domains", { method: "PUT", body: JSON.stringify({ domain_id: d.id, action: "catch_all", address: value }) });
+            await reload();
+            flash("success", data.message || "Catch-all updated.");
         }
         catch (e: any) { flash("error", e.message); }
     }
@@ -313,7 +352,13 @@ function DomainsTab({ domains, reload, flash, busy, setBusy }: {
                 <td className="py-2 pe-3" dir="ltr">{d.dkim_selector}</td>
                 <td className="py-2 pe-3 text-rm-muted" dir="ltr">{d.dns_synced_at ? new Date(d.dns_synced_at).toLocaleString() : "—"}</td>
                 <td className="py-2 pe-3">{d.enabled ? <span className="rm-badge rm-badge-green">{tr("Active")}</span> : <span className="rm-badge">{tr("Disabled")}</span>}</td>
-                <td className="py-2 text-right"><button className="rm-btn rm-btn-secondary" onClick={() => remove(d)}>{tr("Remove")}</button></td>
+                <td className="py-2 text-right">
+                  <div className="flex gap-2 justify-end whitespace-nowrap">
+                    <button className="rm-btn rm-btn-secondary" onClick={() => editCatchAll(d)} title={d.catch_all || undefined}>{tr("Catch-all")}</button>
+                    <button className="rm-btn rm-btn-secondary" onClick={() => rotate(d)} disabled={busy}>{tr("Rotate DKIM")}</button>
+                    <button className="rm-btn rm-btn-secondary" onClick={() => remove(d)}>{tr("Remove")}</button>
+                  </div>
+                </td>
               </tr>))}
             </tbody>
           </table>
@@ -369,6 +414,33 @@ function MailboxesTab({ domains, accounts, reload, flash, busy, setBusy }: {
         catch (e: any) { flash("error", e.message); }
     }
 
+    async function toggleEnabled(a: Account) {
+        try {
+            const data = await api<{ message: string }>("/api/mail/accounts", { method: "PATCH", body: JSON.stringify({ id: a.id, action: "enabled", enabled: !a.enabled }) });
+            await reload();
+            flash("success", data.message || (a.enabled ? "Mailbox disabled." : "Mailbox enabled."));
+        }
+        catch (e: any) { flash("error", e.message); }
+    }
+
+    async function editQuota(a: Account) {
+        const value = window.prompt(tr("Quota in MB (0 = unlimited):"), String(a.quota_mb || 0));
+        if (value === null)
+            return;
+        const quota = Number(value);
+        // An empty/whitespace-only answer must not silently become 0 (unlimited).
+        if (!value.trim() || !Number.isFinite(quota) || quota < 0 || !Number.isInteger(quota)) {
+            flash("error", "Enter a whole number of megabytes (0 = unlimited).");
+            return;
+        }
+        try {
+            const data = await api<{ message: string }>("/api/mail/accounts", { method: "PATCH", body: JSON.stringify({ id: a.id, action: "quota", quota_mb: quota }) });
+            await reload();
+            flash("success", data.message || "Quota updated.");
+        }
+        catch (e: any) { flash("error", e.message); }
+    }
+
     return (<div className="space-y-5">
       <div className="rm-admin-card p-5">
         <h3 className="font-semibold text-sm mb-3">{tr("New mailbox")}</h3>
@@ -403,6 +475,7 @@ function MailboxesTab({ domains, accounts, reload, flash, busy, setBusy }: {
                 <th className="py-2 pe-3">{tr("Address")}</th>
                 <th className="py-2 pe-3">{tr("Display name")}</th>
                 <th className="py-2 pe-3">{tr("Quota (MB)")}</th>
+                <th className="py-2 pe-3">{tr("Status")}</th>
                 <th className="py-2"></th>
               </tr></thead>
               <tbody>
@@ -410,7 +483,14 @@ function MailboxesTab({ domains, accounts, reload, flash, busy, setBusy }: {
                   <td className="py-2 pe-3 font-medium" dir="ltr">{a.address}</td>
                   <td className="py-2 pe-3" dir="ltr">{a.display_name || "—"}</td>
                   <td className="py-2 pe-3" dir="ltr">{a.quota_mb || tr("default")}</td>
-                  <td className="py-2 text-right"><button className="rm-btn rm-btn-secondary" onClick={() => remove(a)}>{tr("Remove")}</button></td>
+                  <td className="py-2 pe-3">{a.enabled ? <span className="rm-badge rm-badge-green">{tr("Active")}</span> : <span className="rm-badge">{tr("Disabled")}</span>}</td>
+                  <td className="py-2 text-right">
+                    <div className="flex gap-2 justify-end whitespace-nowrap">
+                      <button className="rm-btn rm-btn-secondary" onClick={() => toggleEnabled(a)}>{a.enabled ? tr("Disable") : tr("Enable")}</button>
+                      <button className="rm-btn rm-btn-secondary" onClick={() => editQuota(a)}>{tr("Quota")}</button>
+                      <button className="rm-btn rm-btn-secondary" onClick={() => remove(a)}>{tr("Remove")}</button>
+                    </div>
+                  </td>
                 </tr>))}
               </tbody>
             </table>

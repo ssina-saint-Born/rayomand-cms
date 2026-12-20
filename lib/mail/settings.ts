@@ -22,6 +22,9 @@ export interface MailSettingsPublic extends Omit<MailSettings, "dns_token" | "tl
     tls_key_set: boolean;
 }
 
+export const SPAM_ACTIONS = ["mark", "move", "reject"] as const;
+export type SpamAction = (typeof SPAM_ACTIONS)[number];
+
 const DEFAULTS: MailSettings = {
     public_hostname: "",
     mail_hostname: "",
@@ -86,6 +89,11 @@ export interface MailSettingsPatch {
 
 export async function saveMailSettings(patch: MailSettingsPatch): Promise<MailSettings> {
     const current = await getMailSettings();
+    if (patch.spam_action !== undefined) {
+        const value = String(patch.spam_action).trim();
+        if (!(SPAM_ACTIONS as readonly string[]).includes(value))
+            throw new Error("Spam handling must be one of: mark, move, reject.");
+    }
     const next: MailSettings = {
         ...current,
         public_hostname: patch.public_hostname !== undefined ? String(patch.public_hostname).trim().toLowerCase() : current.public_hostname,
@@ -122,6 +130,24 @@ export async function saveTlsCertificate(cert: string, key: string, expiresAt: s
             tls_expires_at=EXCLUDED.tls_expires_at, updated_at=EXCLUDED.updated_at`,
         cert, sealSecret(key), expiresAt, now(),
     );
+}
+
+/**
+ * The single authoritative inbound/outbound message size limit, in bytes.
+ * `mail_settings.max_message_mb` wins; the MAIL_MAX_MESSAGE_MB env var (then 25)
+ * is only a fallback for when the settings row cannot be read.
+ */
+export async function getMaxMessageBytes(): Promise<number> {
+    try {
+        const row = await getDb().one("SELECT max_message_mb FROM mail_settings WHERE id=1");
+        const mb = Number(row?.max_message_mb);
+        if (row && Number.isFinite(mb) && mb >= 1 && mb <= 100)
+            return Math.round(mb) * 1024 * 1024;
+    }
+    catch { /* fall back to the environment below */ }
+    const env = Number(process.env.MAIL_MAX_MESSAGE_MB || 25);
+    const mb = Number.isFinite(env) && env >= 1 ? Math.min(100, Math.max(1, env)) : 25;
+    return mb * 1024 * 1024;
 }
 
 export async function logMailEvent(category: string, message: string, detail: unknown = "", level = "info"): Promise<void> {

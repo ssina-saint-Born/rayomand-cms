@@ -1,6 +1,7 @@
 import { getDb } from "../../db";
 import { verifyPassword } from "./password";
 import { ensureDefaultFolders } from "./store";
+import { openSecretOrPlaintext } from "../secrets";
 
 // Mailbox identity for the protocol servers. This is the only place that turns
 // a username and password into an account row, so SMTP, IMAP and POP3 all
@@ -76,7 +77,7 @@ export async function findMailboxByAddress(address: string): Promise<(MailboxAcc
         enabled: !!row.enabled,
         domain: String(row.domain_name),
         dkim_selector: String(row.dkim_selector || "mail"),
-        dkim_private_key: String(row.dkim_private_key || ""),
+        dkim_private_key: openSecretOrPlaintext(String(row.dkim_private_key || "")),
         password_hash: String(row.password_hash || ""),
     };
 }

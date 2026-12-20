@@ -1,6 +1,7 @@
 import { getDb, now } from "../db";
 import { getMailSettings, logMailEvent, type MailSettings } from "./settings";
 import { providerFor, buildRecordPlan, type DesiredRecord } from "./dns";
+import { sealSecret } from "./secrets";
 import { generateDkimKey } from "./engine/dkim";
 import { hashPassword } from "./engine/password";
 import { ensureDefaultFolders, SPECIAL_USE } from "./engine/store";
@@ -20,6 +21,9 @@ export interface MailDomain {
     catch_all: string;
     enabled: boolean;
     created_at: string;
+    // Present only when "auto-apply DNS after adding a domain" ran; additive,
+    // so existing consumers of the create-domain response keep working.
+    dns_auto_result?: { applied: number; skipped: number; failed: number; error?: string } | null;
 }
 
 export interface MailAccount {
@@ -68,10 +72,26 @@ export async function addDomain(name: string): Promise<MailDomain> {
 
     const id = (await getDb().execute(
         "INSERT INTO mail_domains (name,dkim_selector,dkim_public_key,dkim_private_key,created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id",
-        clean, key.selector, key.dnsValue, key.privateKey, now(),
+        clean, key.selector, key.dnsValue, sealSecret(key.privateKey), now(),
     )).id;
     await logMailEvent("domain", `Domain ${clean} added`, { selector: key.selector });
-    return normalizeDomain(await getDb().one("SELECT * FROM mail_domains WHERE id=$1", id));
+    const created = normalizeDomain(await getDb().one("SELECT * FROM mail_domains WHERE id=$1", id));
+
+    // dns_auto: push the record plan straight away. A transient provider error
+    // must never roll back or fail the domain itself, so this is non-fatal and
+    // the outcome travels back as an additive field.
+    const settings = await getMailSettings();
+    if (settings.dns_auto && settings.dns_token) {
+        try {
+            const outcome = await applyDnsForDomain(id);
+            created.dns_auto_result = { applied: outcome.applied, skipped: outcome.skipped, failed: outcome.failed.length };
+        }
+        catch (e) {
+            await logMailEvent("dns", `Automatic DNS apply failed for ${clean}`, (e as Error).message, "error");
+            created.dns_auto_result = { applied: 0, skipped: 0, failed: 0, error: (e as Error).message };
+        }
+    }
+    return created;
 }
 
 export async function removeDomain(id: number): Promise<void> {
@@ -94,17 +114,21 @@ export async function rotateDkim(domainId: number): Promise<MailDomain> {
     const key = generateDkimKey(selector);
     await getDb().execute(
         "UPDATE mail_domains SET dkim_selector=$1, dkim_public_key=$2, dkim_private_key=$3 WHERE id=$4",
-        key.selector, key.dnsValue, key.privateKey, domainId,
+        key.selector, key.dnsValue, sealSecret(key.privateKey), domainId,
     );
     await logMailEvent("domain", `DKIM rotated for ${row.name}`, { selector: key.selector });
     return normalizeDomain(await getDb().one("SELECT * FROM mail_domains WHERE id=$1", domainId));
 }
 
 export async function setCatchAll(domainId: number, address: string): Promise<void> {
+    const row = await getDb().one("SELECT name FROM mail_domains WHERE id=$1", domainId);
+    if (!row)
+        throw new Error("Domain not found.");
     const clean = address.trim().toLowerCase();
     if (clean && !/^[a-z0-9._+-]+@/.test(clean))
         throw new Error("Catch-all must be a local part or a full address.");
     await getDb().execute("UPDATE mail_domains SET catch_all=$1 WHERE id=$2", clean, domainId);
+    await logMailEvent("domain", `Catch-all for ${row.name} set to ${clean || "(none)"}`, { id: domainId });
 }
 
 // ── Accounts ─────────────────────────────────────────────────────────────────
@@ -150,11 +174,19 @@ export async function addAccount(input: {
     if (existing)
         throw new Error("This mailbox already exists.");
 
+    // No explicit quota means the operator-wide default; an explicit value (0
+    // included) always wins. 0 stays "unlimited" — enforcement lives in store.
+    let quotaMb = Math.max(0, Math.floor(Number(input.quotaMb) || 0));
+    if (input.quotaMb === undefined || input.quotaMb === null) {
+        const settings = await getMailSettings();
+        quotaMb = Math.max(0, Math.floor(Number(settings.default_quota_mb) || 0));
+    }
+
     const passwordHash = await hashPassword(input.secret);
     const id = (await getDb().execute(
         `INSERT INTO mail_accounts (domain_id,address,local_part,display_name,password_hash,quota_mb,linked_user_id,created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        input.domainId, address, local, input.displayName || "", passwordHash, input.quotaMb || 0, input.linkedUserId ?? null, now(),
+        input.domainId, address, local, input.displayName || "", passwordHash, quotaMb, input.linkedUserId ?? null, now(),
     )).id;
     await ensureDefaultFolders(id);
     await logMailEvent("account", `Mailbox ${address} created`, { id });
@@ -181,11 +213,20 @@ export async function setAccountSecret(id: number, secret: string): Promise<void
 }
 
 export async function setAccountEnabled(id: number, enabled: boolean): Promise<void> {
+    const row = await getDb().one("SELECT id FROM mail_accounts WHERE id=$1", id);
+    if (!row)
+        throw new Error("Mailbox not found.");
     await getDb().execute("UPDATE mail_accounts SET enabled=$1 WHERE id=$2", enabled ? 1 : 0, id);
+    await logMailEvent("account", `Mailbox #${id} ${enabled ? "enabled" : "disabled"}`, { id });
 }
 
 export async function setAccountQuota(id: number, quotaMb: number): Promise<void> {
-    await getDb().execute("UPDATE mail_accounts SET quota_mb=$1 WHERE id=$2", Math.max(0, Math.floor(quotaMb)), id);
+    const row = await getDb().one("SELECT id FROM mail_accounts WHERE id=$1", id);
+    if (!row)
+        throw new Error("Mailbox not found.");
+    const clean = Math.max(0, Math.floor(Number(quotaMb) || 0));
+    await getDb().execute("UPDATE mail_accounts SET quota_mb=$1 WHERE id=$2", clean, id);
+    await logMailEvent("account", `Quota for mailbox #${id} set to ${clean} MB`, { id, quotaMb: clean });
 }
 
 // Ties a mailbox to a CMS user so that user reaches webmail with the single
@@ -251,6 +292,19 @@ export async function applyDnsForDomain(domainId: number, options: { prune?: boo
 
     const plan = await planForDomain(domainId);
     const remote = await provider.listRecords(zone.id);
+
+    // Non-blocking sanity checks: the MX/SRV targets are only useful if the
+    // mail hostname actually resolves, and an orange-clouded A record breaks
+    // every mail protocol. Both are the operator's to fix in the zone.
+    const mailHost = String(settings.mail_hostname || settings.public_hostname || "").toLowerCase().replace(/\.$/, "");
+    if (mailHost) {
+        const addressRecords = remote.filter((r) => (r.record_type === "A" || r.record_type === "AAAA") && r.name.toLowerCase().replace(/\.$/, "") === mailHost);
+        if (addressRecords.length === 0)
+            await logMailEvent("dns", `No A or AAAA record exists for ${mailHost} in the zone — MX and SRV targets will not resolve until one is created manually.`, { domain: domain.name }, "warning");
+        else if (addressRecords.some((r) => r.proxied === true))
+            await logMailEvent("dns", `${mailHost} is proxied (orange cloud) in the DNS zone — SMTP, IMAP and POP3 connections will fail. Set that record to DNS-only.`, { domain: domain.name }, "warning");
+    }
+
     const byKey = new Map<string, any>();
     for (const r of remote)
         byKey.set(`${r.record_type}|${r.name}`.toLowerCase(), r);
@@ -263,7 +317,7 @@ export async function applyDnsForDomain(domainId: number, options: { prune?: boo
         const match = byKey.get(key);
         try {
             if (match) {
-                const same = String(match.content) === String(record.content);
+                const same = sameRecord(match, record);
                 const remoteId = match.id;
                 keepIds.add(remoteId);
                 if (!same) {
@@ -309,12 +363,40 @@ export async function applyDnsForDomain(domainId: number, options: { prune?: boo
     return result;
 }
 
+// SRV records carry their real identity in the structured data (weight, port,
+// target). Cloudflare's GET response does not reliably echo service/proto, so
+// comparing them would mark every apply as a change and re-PUT forever; compare
+// only the fields guaranteed to be present. MX records must also match on
+// priority so a wrong remote priority gets repaired.
+function sameRecord(match: any, record: DesiredRecord): boolean {
+    if (record.record_type === "SRV" && match.srv) {
+        return Number(match.srv.priority ?? 0) === Number(record.priority ?? 0)
+            && Number(match.srv.weight ?? 0) === Number(record.weight ?? 0)
+            && Number(match.srv.port ?? 0) === Number(record.port ?? 0)
+            && String(match.srv.target ?? "") === String(record.target ?? record.content);
+    }
+    if (record.record_type === "MX") {
+        return String(match.content) === String(record.content)
+            && Number(match.priority ?? 0) === Number(record.priority ?? 0);
+    }
+    return String(match.content) === String(record.content);
+}
+
 async function upsertLocal(domainId: number, record: DesiredRecord, status: string, error: string, remoteId: string): Promise<void> {
-    await getDb().execute(
+    const db = getDb();
+    // content is part of the row's unique key, so a rotated DKIM key or a new
+    // target would otherwise strand the previous 'synced' twin beside the new
+    // row. Replace any row for the same type+name whose content changed.
+    await db.execute(
+        "DELETE FROM mail_dns_records WHERE domain_id=$1 AND record_type=$2 AND name=$3 AND content<>$4",
+        domainId, record.record_type, record.name, record.content,
+    );
+    await db.execute(
         `INSERT INTO mail_dns_records (domain_id,record_type,name,content,priority,managed,remote_id,status,last_error,updated_at)
          VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9)
          ON CONFLICT (domain_id,record_type,name,content) DO UPDATE SET
-            status=EXCLUDED.status, last_error=EXCLUDED.last_error, remote_id=EXCLUDED.remote_id, updated_at=EXCLUDED.updated_at`,
+            status=EXCLUDED.status, last_error=EXCLUDED.last_error, remote_id=EXCLUDED.remote_id,
+            priority=EXCLUDED.priority, updated_at=EXCLUDED.updated_at`,
         domainId, record.record_type, record.name, record.content, record.priority ?? null, remoteId, status, error, now(),
     );
 }
@@ -326,6 +408,7 @@ export async function mailStatus(): Promise<{
     messages: number;
     queued: number;
     failed: number;
+    dns_pending: number;
     storageBytes: number;
 }> {
     const db = getDb();
@@ -334,6 +417,7 @@ export async function mailStatus(): Promise<{
     const messages = await db.one("SELECT count(*) AS c FROM mail_messages");
     const queued = await db.one("SELECT count(*) AS c FROM mail_outbox WHERE status='queued'");
     const failed = await db.one("SELECT count(*) AS c FROM mail_outbox WHERE status='failed'");
+    const dnsPending = await db.one("SELECT count(*) AS c FROM mail_dns_records WHERE status='pending'");
     const storage = await db.one("SELECT coalesce(sum(size),0) AS s FROM mail_messages");
     return {
         domains: Number(domains?.c || 0),
@@ -341,6 +425,7 @@ export async function mailStatus(): Promise<{
         messages: Number(messages?.c || 0),
         queued: Number(queued?.c || 0),
         failed: Number(failed?.c || 0),
+        dns_pending: Number(dnsPending?.c || 0),
         storageBytes: Number(storage?.s || 0),
     };
 }

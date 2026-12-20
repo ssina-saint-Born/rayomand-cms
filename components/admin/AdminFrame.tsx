@@ -8,6 +8,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { User } from "@/lib/types";
 import { ROLE_RANK } from "@/lib/types";
+// Single version source: the manifest the updater reads too, so the drawer
+// footer and the update check can never disagree.
+import pkg from "../../package.json";
 const AdminUserContext = createContext<User | null>(null);
 export function useAdminUser(): User | null {
     return useContext(AdminUserContext);
@@ -247,7 +250,7 @@ export default function AdminFrame({ user, children, }: {
                 </div>);
         })}
           </nav>
-          <div className="ry-drawer-footer"><span><span className="ry-status-dot"/>{tr("Local workspace")}</span><span>{tr("Rayomand CMS 1.0")}</span></div>
+          <div className="ry-drawer-footer"><span><span className="ry-status-dot"/>{tr("Local workspace")}</span><span>Rayomand CMS {pkg.version}</span></div>
         </aside>
         <div className="ry-admin-body">
           <header className="ry-appbar">

@@ -1,9 +1,10 @@
 import { SMTPServer, type SMTPServerSession, type SMTPServerAuthentication } from "smtp-server";
 import type { TLSSocketOptions } from "node:tls";
-import { getMailSettings, logMailEvent } from "../settings";
+import { getMailSettings, getMaxMessageBytes, logMailEvent } from "../settings";
 import { authenticateMailbox, findMailboxByAddress, resolveRecipients, type AuthenticatedMailbox } from "./accounts";
 import { checkInbound, heuristicScore } from "./inbound-check";
-import { deliverLocally, submitOutgoing } from "./delivery";
+import { deliverLocally, submitOutgoing, SPAM_SCORE_THRESHOLD } from "./delivery";
+import { QuotaExceededError } from "./store";
 import { loadTlsOptions } from "./tls";
 
 // SMTP daemon. Three listeners share one implementation:
@@ -50,7 +51,6 @@ class SmtpDaemon {
     }
 
     private listen(port: number, mode: Mode, tls: TLSSocketOptions | null, requireAuth: boolean, implicitTls: boolean): Promise<Listener> {
-        const maxBytes = () => Math.max(1, Number(process.env.MAIL_MAX_MESSAGE_MB || 25)) * 1024 * 1024;
         return new Promise((resolve, reject) => {
             const server = new SMTPServer({
                 name: "Rayomand Mail",
@@ -64,8 +64,11 @@ class SmtpDaemon {
                 disabledCommands: implicitTls || !tls ? ["STARTTLS"] : [],
                 size: 0,
                 onConnect: (session: any, callback: (error?: Error | null) => void) => {
-                    (session as SessionState).maxSize = maxBytes();
-                    callback();
+                    // The DB setting is authoritative; the helper already falls
+                    // back to MAIL_MAX_MESSAGE_MB / 25 when it cannot be read.
+                    getMaxMessageBytes()
+                        .then((bytes) => { (session as SessionState).maxSize = bytes; callback(); })
+                        .catch(() => callback());
                 },
                 onAuth: (auth: any, session: any, callback: (error: Error | null, response?: any) => void) => this.onAuth(auth, session as SessionState, callback),
                 onMailFrom: (address: any, session: any, callback: (error?: Error | null) => void) => {
@@ -192,6 +195,18 @@ class SmtpDaemon {
             const score = auth.score + heuristics.score;
             raw = prependHeader(raw, "Authentication-Results", `${host}; spf=${auth.spf}; dkim=${auth.dkim}; dmarc=${auth.dmarc}`);
 
+            // spam_action decides what "score >= threshold" means. Authenticated
+            // submission never reaches here, so it stays exempt by construction.
+            if (score >= SPAM_SCORE_THRESHOLD) {
+                if (settings.spam_action === "reject") {
+                    await logMailEvent("smtp", "Inbound message rejected as spam", { from: envelopeFrom, rcpts, score }, "warn");
+                    callback(Object.assign(new Error("Message rejected as spam."), { responseCode: 550 }));
+                    return;
+                }
+                raw = prependHeader(raw, "X-Spam-Flag", "YES");
+                raw = prependHeader(raw, "X-Spam-Status", `Yes, score=${score}`);
+            }
+
             const result = await deliverLocally({ raw, envelopeTo: rcpts, spamScore: score, authResults: auth.header });
             if (!result.delivered) {
                 callback(Object.assign(new Error("The message could not be stored."), { responseCode: 451 }));
@@ -201,6 +216,12 @@ class SmtpDaemon {
             await logMailEvent("smtp", "Inbound message stored", { from: envelopeFrom, rcpts, score, reasons: auth.reasons });
         }
         catch (error) {
+            if (error instanceof QuotaExceededError) {
+                // Permanent failure for this recipient: tell the sending server
+                // not to retry instead of burning the 451 retry loop.
+                callback(Object.assign(new Error(error.message), { responseCode: 552 }));
+                return;
+            }
             await logMailEvent("smtp", "Message handling failed", (error as Error).message, "error");
             callback(Object.assign(new Error("The message could not be stored. Try again later."), { responseCode: 451 }));
         }

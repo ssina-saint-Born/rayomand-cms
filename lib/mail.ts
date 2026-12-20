@@ -4,6 +4,7 @@ import { buildMime, stripTags } from "./mail/engine/mime";
 import { submitOutgoing } from "./mail/engine/delivery";
 import { parseAddressList } from "./mail/engine/address";
 import { logMailEvent } from "./mail/settings";
+import { openSecretOrPlaintext } from "./mail/secrets";
 
 // Application email (OTP, password reset, order receipts) is delivered by the
 // built-in mail engine, not an external SMTP relay. That keeps mailbox setup to
@@ -46,7 +47,7 @@ export async function getSystemSender(): Promise<SystemSender | null> {
             address: String(row.address),
             domain: String(row.domain),
             selector: String(row.dkim_selector || "mail"),
-            privateKey: String(row.dkim_private_key || ""),
+            privateKey: openSecretOrPlaintext(String(row.dkim_private_key || "")),
         }
         : null;
     cachedSender = { value, at: Date.now() };

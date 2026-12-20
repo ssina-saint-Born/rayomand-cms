@@ -1,11 +1,11 @@
 import net from "node:net";
 import tls from "node:tls";
-import { getMailSettings, logMailEvent } from "../settings";
+import { getMaxMessageBytes, getMailSettings, logMailEvent } from "../settings";
 import { authenticateMailbox, type AuthenticatedMailbox } from "./accounts";
 import {
     appendMessage, clearRecent, copyMessages, createFolder, deleteFolder, expungeFolder,
     folderByName, folderStats, listFolders, messagesInFolder, moveMessages,
-    readRaw, renameFolder, setFlags, type MailFolder, type StoredMessage,
+    readRaw, renameFolder, setFlags, QuotaExceededError, type MailFolder, type StoredMessage,
 } from "./store";
 import { parseMessage } from "./mime";
 import { buildFetch } from "./imap-format";
@@ -554,24 +554,39 @@ class ImapSession {
             return;
         }
         const raw = Buffer.from(literal.value, "binary");
+        const limitBytes = await getMaxMessageBytes();
+        if (raw.length > limitBytes) {
+            this.send(`${tag} NO [MESSAGE TOO LARGE] Message exceeds the ${Math.round(limitBytes / 1048576)} MB limit.`);
+            return;
+        }
         const parsed = await parseMessage(raw).catch(() => null);
-        const created = await appendMessage({
-            accountId: this.mailbox!.id,
-            folderId: folder.id,
-            raw,
-            flags: {
-                seen: flags.some((f) => /^\\seen$/i.test(f)),
-                flagged: flags.some((f) => /^\\flagged$/i.test(f)),
-                answered: flags.some((f) => /^\\answered$/i.test(f)),
-                draft: flags.some((f) => /^\\draft$/i.test(f)),
-            },
-            meta: parsed ? {
-                messageId: parsed.messageId, inReplyTo: parsed.inReplyTo, refs: parsed.references.join(" "),
-                from: parsed.from, to: parsed.to, cc: parsed.cc, bcc: parsed.bcc, replyTo: parsed.replyTo,
-                subject: parsed.subject, sentAt: parsed.date.toISOString(), snippet: parsed.snippet,
-                hasAttachments: parsed.attachments.length > 0,
-            } : {},
-        });
+        let created;
+        try {
+            created = await appendMessage({
+                accountId: this.mailbox!.id,
+                folderId: folder.id,
+                raw,
+                flags: {
+                    seen: flags.some((f) => /^\\seen$/i.test(f)),
+                    flagged: flags.some((f) => /^\\flagged$/i.test(f)),
+                    answered: flags.some((f) => /^\\answered$/i.test(f)),
+                    draft: flags.some((f) => /^\\draft$/i.test(f)),
+                },
+                meta: parsed ? {
+                    messageId: parsed.messageId, inReplyTo: parsed.inReplyTo, refs: parsed.references.join(" "),
+                    from: parsed.from, to: parsed.to, cc: parsed.cc, bcc: parsed.bcc, replyTo: parsed.replyTo,
+                    subject: parsed.subject, sentAt: parsed.date.toISOString(), snippet: parsed.snippet,
+                    hasAttachments: parsed.attachments.length > 0,
+                } : {},
+            });
+        }
+        catch (error) {
+            if (error instanceof QuotaExceededError) {
+                this.send(`${tag} NO [OVERQUOTA] ${error.message}`);
+                return;
+            }
+            throw error;
+        }
         this.send(`${tag} OK [APPENDUID ${folder.uidvalidity} ${created.uid}] APPEND completed`);
     }
 
