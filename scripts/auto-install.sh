@@ -218,6 +218,65 @@ else
     warn "Service did not start; check: sudo journalctl -u rayomand -n 50"
 fi
 
+# ── 6b. Blue-green update trigger ────────────────────────────────────────────
+# Swapping releases needs root (rewriting /etc/systemd and /etc/caddy, driving
+# systemctl) while rayomand.service stays non-root with NoNewPrivileges=true and
+# no sudoers entry. The app writes data/system-update-request.json and this root
+# .path unit starts a root oneshot service that consumes it — a separate cgroup,
+# so `systemctl stop rayomand` mid-swap cannot kill the updater.
+UPDATE_PATH_UNIT="rayomand-update.path"
+UPDATE_SERVICE_UNIT="rayomand-update.service"
+UPDATE_REQUEST_FILE="$(pwd)/data/system-update-request.json"
+# Non-fatal: this runs after the site is already up, so a failure here must warn
+# rather than abort an otherwise successful install.
+mkdir -p "$(pwd)/data" || warn "Could not create $(pwd)/data"
+"${SUDO[@]}" tee "/etc/systemd/system/$UPDATE_SERVICE_UNIT" >/dev/null <<EOF || warn "Could not write $UPDATE_SERVICE_UNIT"
+[Unit]
+Description=Rayomand CMS blue-green update (root oneshot, request-file mode)
+Documentation=file:$(pwd)/scripts/blue-green-update.sh
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=$(pwd)
+Environment=RAYOMAND_UPDATE_APP_DIR=$(pwd)
+Environment=RAYOMAND_UPDATE_RUN_USER=$RUN_USER
+Environment=RAYOMAND_UPDATE_RUN_GROUP=$RUN_GROUP
+Environment=RAYOMAND_UPDATE_REQUEST_FILE=$UPDATE_REQUEST_FILE
+ExecStart=/bin/bash $(pwd)/scripts/blue-green-update.sh --request-file $UPDATE_REQUEST_FILE
+# A half-finished swap must never be retried blindly.
+Restart=no
+TimeoutStartSec=3h
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+"${SUDO[@]}" tee "/etc/systemd/system/$UPDATE_PATH_UNIT" >/dev/null <<EOF || warn "Could not write $UPDATE_PATH_UNIT"
+[Unit]
+Description=Rayomand CMS blue-green update trigger (watches the request file)
+
+[Path]
+PathExists=$UPDATE_REQUEST_FILE
+Unit=$UPDATE_SERVICE_UNIT
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+"${SUDO[@]}" systemctl daemon-reload || warn "systemctl daemon-reload failed"
+# Enable and start the WATCHER only; the oneshot service stays idle until the
+# app writes a request file.
+if "${SUDO[@]}" systemctl enable --now "$UPDATE_PATH_UNIT" >/dev/null 2>&1; then
+    ok "Blue-green update trigger active ($UPDATE_PATH_UNIT)"
+else
+    # Remove the watcher so the app falls back to direct spawn; a .path unit
+    # left behind makes the updater queue request files nobody consumes.
+    "${SUDO[@]}" rm -f "/etc/systemd/system/$UPDATE_PATH_UNIT" 2>/dev/null || true
+    "${SUDO[@]}" systemctl daemon-reload >/dev/null 2>&1 || true
+    warn "Could not enable $UPDATE_PATH_UNIT; in-app updates fall back to direct execution."
+fi
+
 # ── Done ─────────────────────────────────────────────────────────────────────
 echo
 echo "${BOLD}✅ Install complete.${RESET}"

@@ -2,17 +2,38 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { emitStaffNotification } from "../notifications";
+import { getDb } from "../db";
 
 // Zero-downtime auto-update control plane. This module never runs the swap
-// itself: it polls GitHub, keeps an atomically written state file, and spawns
-// scripts/blue-green-update.sh (fixed, validated arguments only) when an
-// update is triggered. Every failure path degrades to a state-file message;
-// nothing here may throw into a request or crash the process.
+// itself: it polls GitHub, keeps an atomically written state file, and hands an
+// update to scripts/blue-green-update.sh (fixed, validated arguments only).
+// Preferred hand-off is a request file consumed by the root oneshot unit that
+// rayomand-update.path starts, so this non-root process never escalates; the
+// direct spawn is only a fallback for hand-run installs. Every failure path
+// degrades to a state-file message; nothing here may throw into a request or
+// crash the process.
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const STATE_FILE = path.join(process.cwd(), "data", "system-update-state.json");
 const LOCK_FILE = path.join(process.cwd(), "data", "system-update.lock");
+const REQUEST_FILE = path.join(process.cwd(), "data", "system-update-request.json");
+// Written by scripts/blue-green-update.sh into the shared data directory; the
+// app only ever reads it, so a broken file can never affect a swap.
+const HISTORY_FILE = path.join(process.cwd(), "data", "system-update-history.json");
+// Mirrors the retention knobs in scripts/blue-green-update.sh; surfaced in the
+// API so the dashboard can explain what will be pruned without guessing.
+export const RETENTION_POLICY = { maxPrevious: 3, maxAgeDays: 60 } as const;
+// Same allowlist the shell script enforces, so an id is rejected here rather
+// than reaching systemd as something unexpected.
+const RELEASE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const UPDATE_SCRIPT = path.join(process.cwd(), "scripts", "blue-green-update.sh");
+// Installed by install.sh and scripts/auto-install.sh next to rayomand.service.
+// Its presence is what tells this module that a decoupled root trigger exists.
+const UPDATE_TRIGGER_UNIT = "/etc/systemd/system/rayomand-update.path";
+const APP_UNIT = "/etc/systemd/system/rayomand.service";
+// Branch tracked when the repository publishes no release. Also the value used
+// as the clone ref, because `git clone --branch` cannot take a bare commit SHA.
+const DEFAULT_BRANCH = "main";
 const REPO = (process.env.UPDATE_REPO || "ssina-saint-Born/rayomand-cms").trim();
 const GITHUB_TOKEN = (process.env.GITHUB_TOKEN || "").trim();
 
@@ -29,7 +50,11 @@ export interface UpdateState {
     currentVersion: string;
     currentRef: string | null;
     latestVersion: string | null;
+    // Always a cloneable ref (a tag or a branch name), never a bare commit SHA:
+    // `git clone --branch` rejects SHAs. The exact upstream commit is kept
+    // separately for display and for "has main moved?" comparisons.
     latestRef: string | null;
+    latestSha: string | null;
     releaseNotesUrl: string | null;
     updateAvailable: boolean;
     lastCheckedAt: string | null;
@@ -40,6 +65,24 @@ export interface UpdateState {
     // The ref already announced to staff, so the 30-minute poll never re-notifies.
     notifiedRef: string | null;
     lastResult: { at: string; ok: boolean; message: string } | null;
+}
+
+// One entry per release the updater has installed or rolled back to. Written by
+// scripts/blue-green-update.sh; `status` is "active" | "previous" | "rolled_back"
+// | "failed", but is typed as string so an unknown value from a future release
+// degrades to a label instead of breaking the reader.
+export interface UpdateHistoryEntry {
+    id: string;
+    version: string;
+    ref: string | null;
+    sha: string | null;
+    path: string;
+    installedAt: string | null;
+    schemaVersionBefore: number | null;
+    schemaVersionAfter: number | null;
+    dbBackupPath: string | null;
+    status: string;
+    sizeBytes: number;
 }
 
 function nowIso(): string {
@@ -58,6 +101,7 @@ function defaultState(): UpdateState {
         currentRef: null,
         latestVersion: null,
         latestRef: null,
+        latestSha: null,
         releaseNotesUrl: null,
         updateAvailable: false,
         lastCheckedAt: null,
@@ -93,6 +137,7 @@ export async function readState(): Promise<UpdateState> {
             currentRef: str(raw.currentRef),
             latestVersion: str(raw.latestVersion),
             latestRef: str(raw.latestRef),
+            latestSha: str(raw.latestSha),
             releaseNotesUrl: str(raw.releaseNotesUrl),
             updateAvailable: raw.updateAvailable === true,
             lastCheckedAt: iso(raw.lastCheckedAt),
@@ -168,6 +213,7 @@ export async function checkNow(): Promise<UpdateState> {
 
         let latestVersion: string | null = null;
         let latestRef: string | null = null;
+        let latestSha: string | null = null;
         let releaseNotesUrl: string | null = null;
 
         const release = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
@@ -187,8 +233,11 @@ export async function checkNow(): Promise<UpdateState> {
         }
 
         if (!latestRef) {
-            // No published release: track the tip of main instead.
-            const commit = await fetch(`https://api.github.com/repos/${REPO}/commits/main`, {
+            // No published release: track the tip of the default branch. The ref
+            // stays the branch name because `git clone --branch` cannot take a
+            // bare SHA; the commit is recorded separately for display and for the
+            // "has upstream moved?" comparison.
+            const commit = await fetch(`https://api.github.com/repos/${REPO}/commits/${DEFAULT_BRANCH}`, {
                 headers: githubHeaders(), cache: "no-store", signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
             });
             if (!commit.ok)
@@ -196,29 +245,40 @@ export async function checkNow(): Promise<UpdateState> {
             const json = await commit.json() as any;
             const sha = String(json?.sha || "").trim();
             if (!sha)
-                throw new Error("GitHub returned no commit SHA for main.");
-            latestRef = sha.slice(0, 12);
-            latestVersion = latestRef;
+                throw new Error(`GitHub returned no commit SHA for ${DEFAULT_BRANCH}.`);
+            latestSha = sha.slice(0, 12);
+            latestRef = DEFAULT_BRANCH;
+            latestVersion = latestSha;
         }
 
-        const semver = latestVersion !== null && /^\d+(\.\d+)*$/.test(latestVersion) ? latestVersion : null;
-        const updateAvailable = semver !== null
-            ? compareSemver(semver, before.currentVersion) > 0
-            : Boolean(currentRef) && latestRef !== currentRef;
+        // A pre-release suffix (1.2.0-beta.1) still parses as a version; anything
+        // else is not interpretable and must not be reported as an update.
+        const semver = latestVersion !== null && /^\d+(\.\d+)*(-[0-9A-Za-z.-]+)?$/.test(latestVersion) ? latestVersion : null;
+        let updateAvailable: boolean;
+        if (semver !== null)
+            updateAvailable = compareSemver(semver, before.currentVersion) > 0;
+        else if (latestSha !== null)
+            updateAvailable = Boolean(currentRef) && latestSha !== currentRef;
+        else
+            updateAvailable = false;
+
+        // Dedupe/notify on the exact commit when tracking a branch, else the tag.
+        const notifyKey = latestSha ?? latestRef;
 
         const next = await writeState({
             currentVersion: before.currentVersion,
             currentRef,
             latestVersion,
             latestRef,
+            latestSha,
             releaseNotesUrl,
             updateAvailable,
             lastCheckedAt: nowIso(),
             lastError: null,
-            notifiedRef: updateAvailable && latestRef !== before.notifiedRef ? latestRef : before.notifiedRef,
+            notifiedRef: updateAvailable && notifyKey !== before.notifiedRef ? notifyKey : before.notifiedRef,
         });
 
-        if (updateAvailable && latestRef && latestRef !== before.notifiedRef) {
+        if (updateAvailable && notifyKey && notifyKey !== before.notifiedRef) {
             // One notification per distinct upstream ref, deduplicated by key.
             await emitStaffNotification({
                 kind: "system.update_available",
@@ -226,7 +286,7 @@ export async function checkNow(): Promise<UpdateState> {
                 title: "Rayomand CMS update available",
                 body: `Version ${latestVersion} is available (currently ${before.currentVersion}). Review it on the Studio dashboard.`,
                 url: "/studio",
-                dedupeKey: `system-update:${latestRef}`,
+                dedupeKey: `system-update:${notifyKey}`,
             }).catch(() => undefined);
         }
         return next;
@@ -249,6 +309,37 @@ function standbyPort(): number {
 }
 
 /**
+ * The port the running instance actually listens on. The unit's Environment=PORT=
+ * is authoritative (it is what systemd hands to serve.ts); the process
+ * environment and .env are fallbacks, then the documented default. Handing the
+ * updater the wrong port would make it health-check a port nothing serves.
+ */
+function resolveActivePort(): number {
+    try {
+        const unit = readFileSync(APP_UNIT, "utf8");
+        const match = /^Environment="?PORT=([0-9]+)"?$/m.exec(unit);
+        const fromUnit = match ? Number.parseInt(match[1], 10) : NaN;
+        if (Number.isInteger(fromUnit) && fromUnit >= 1 && fromUnit <= 65535)
+            return fromUnit;
+    }
+    catch { /* no unit file to read: fall through to the environment */ }
+    const raw = Number(process.env.WEB_PORT || process.env.PORT || "");
+    if (Number.isInteger(raw) && raw >= 1 && raw <= 65535)
+        return raw;
+    return 3131;
+}
+
+/** True when install.sh / scripts/auto-install.sh installed the decoupled trigger. */
+function triggerUnitInstalled(): boolean {
+    try {
+        return existsSync(UPDATE_TRIGGER_UNIT);
+    }
+    catch {
+        return false;
+    }
+}
+
+/**
  * Launch the blue-green swap. Arguments are fixed and validated here; nothing
  * user-supplied ever reaches a shell. Returns { ok:false } with a clear reason
  * when the layout or a guard says no, without touching any files.
@@ -264,17 +355,58 @@ export async function startUpdate(trigger: "manual" | "scheduled"): Promise<{ ok
 
     const ref = state.latestRef && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(state.latestRef)
         ? state.latestRef
-        : "main";
+        : DEFAULT_BRANCH;
+    const appDir = process.cwd();
+    // The script rewrites these paths into a systemd unit and therefore requires
+    // space-free absolute paths; refuse here instead of failing mid-swap.
+    if (!/^\/[A-Za-z0-9\/._-]+$/.test(appDir))
+        return { ok: false, message: "The install directory contains characters the updater cannot write into the service unit." };
+
+    const activePort = resolveActivePort();
+    const standby = standbyPort();
+    if (standby === activePort)
+        return { ok: false, message: `The standby port (${standby}) must differ from the active port (${activePort}).` };
 
     await writeState({ status: "running", startedAt: nowIso(), scheduledFor: null, lastError: null });
+
+    if (triggerUnitInstalled()) {
+        // Decoupled trigger: rayomand-update.path watches this file and starts the
+        // root oneshot service, so the swap runs outside this sandbox. The web
+        // process needs no sudo, and no sudoers rule is created for it.
+        const request = {
+            repo: REPO,
+            ref,
+            activePort,
+            standbyPort: standby,
+            appDir,
+            requestedAt: nowIso(),
+            reason: trigger,
+        };
+        try {
+            mkdirSync(DATA_DIR, { recursive: true });
+            const tmp = path.join(DATA_DIR, `system-update-request-${process.pid}-${Date.now()}.tmp`);
+            writeFileSync(tmp, JSON.stringify(request, null, 2), "utf8");
+            renameSync(tmp, REQUEST_FILE);
+        }
+        catch (error) {
+            const message = `Could not write the update request: ${(error as Error).message}`;
+            await writeState({ status: "failed", lastResult: { at: nowIso(), ok: false, message } });
+            return { ok: false, message: "Could not write the update request." };
+        }
+        return { ok: true, message: trigger === "scheduled" ? "Scheduled update started." : "Update started." };
+    }
+
+    // Fallback for hand-run installs with no trigger unit: spawn directly. This
+    // process is unprivileged and sandboxed, so the swap may still fail on
+    // privileges; the state file records why.
     const child = spawn("bash", [
         UPDATE_SCRIPT,
         "--repo", REPO,
         "--ref", ref,
-        "--app-dir", process.cwd(),
+        "--app-dir", appDir,
         "--state-file", STATE_FILE,
         "--lock-file", LOCK_FILE,
-        "--standby-port", String(standbyPort()),
+        "--standby-port", String(standby),
     ], {
         detached: true,
         stdio: "ignore",
@@ -298,6 +430,159 @@ export async function cancelSchedule(): Promise<UpdateState> {
     return writeState({ status: "idle", scheduledFor: null });
 }
 
+/**
+ * Read the release history, newest first. Fail-closed like readState(): a
+ * missing, corrupt or unexpected file yields an empty list rather than throwing,
+ * because the dashboard must still render when history cannot be read.
+ */
+export async function readHistory(): Promise<UpdateHistoryEntry[]> {
+    try {
+        const raw = JSON.parse(readFileSync(HISTORY_FILE, "utf8"));
+        if (!Array.isArray(raw))
+            return [];
+        const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
+        const num = (v: unknown): number | null => {
+            const n = typeof v === "number" ? v : Number(v);
+            return Number.isFinite(n) ? n : null;
+        };
+        const iso = (v: unknown): string | null => {
+            const s = str(v);
+            return s && Number.isFinite(Date.parse(s)) ? s : null;
+        };
+        return raw
+            .filter((e: any) => e && typeof e === "object" && str(e.id))
+            .map((e: any): UpdateHistoryEntry => ({
+                id: String(e.id),
+                version: str(e.version) || "unknown",
+                ref: str(e.ref),
+                sha: str(e.sha),
+                path: str(e.path) || "",
+                installedAt: iso(e.installedAt),
+                schemaVersionBefore: num(e.schemaVersionBefore),
+                schemaVersionAfter: num(e.schemaVersionAfter),
+                dbBackupPath: str(e.dbBackupPath),
+                status: str(e.status) || "unknown",
+                sizeBytes: num(e.sizeBytes) ?? 0,
+            }))
+            .sort((a, b) => (Date.parse(b.installedAt || "") || 0) - (Date.parse(a.installedAt || "") || 0));
+    }
+    catch {
+        return [];
+    }
+}
+
+/**
+ * The schema version the live database is on, or null when it cannot be
+ * determined. Read-only — this never migrates anything itself, and a missing or
+ * unreachable database must not break the status endpoint.
+ */
+export async function currentSchemaVersion(): Promise<number | null> {
+    try {
+        const row = await getDb().one("SELECT max(version) AS v FROM schema_migrations");
+        const v = Number(row?.v);
+        return Number.isFinite(v) ? v : null;
+    }
+    catch {
+        return null;
+    }
+}
+
+/** The directory the service is serving from right now, per the unit file. */
+function unitWorkingDir(): string | null {
+    try {
+        const unit = readFileSync(APP_UNIT, "utf8");
+        const match = /^WorkingDirectory=(.+)$/m.exec(unit);
+        return match ? match[1].trim() : null;
+    }
+    catch {
+        return null;
+    }
+}
+
+/**
+ * Roll the site back to an already-installed release. Same privilege model as
+ * startUpdate: hand a request to the root trigger unit when it is installed,
+ * otherwise spawn the script directly. Nothing user-supplied reaches a shell.
+ */
+export async function startRollback(targetReleaseId: string): Promise<{ ok: boolean; message: string }> {
+    const id = String(targetReleaseId || "").trim();
+    if (!RELEASE_ID_RE.test(id))
+        return { ok: false, message: "Enter a valid release id." };
+
+    const history = await readHistory();
+    const entry = history.find((e) => e.id === id);
+    if (!entry)
+        return { ok: false, message: "That release is not in the update history." };
+    if (entry.status === "failed")
+        return { ok: false, message: "That release is marked failed and cannot be rolled back to." };
+
+    const state = await readState();
+    if (state.status === "running" && !runningIsStale(state))
+        return { ok: false, message: "An update or rollback is already running." };
+
+    // Compare against what the service is actually serving, not the history's
+    // "active" flag, which can be stale after a crash mid-swap.
+    const serving = unitWorkingDir();
+    if (serving && path.basename(serving) === id)
+        return { ok: false, message: "That release is already the one being served." };
+
+    if (!existsSync(UPDATE_SCRIPT))
+        return { ok: false, message: "The update script is missing; this installation is not the managed bare-metal layout." };
+
+    const appDir = process.cwd();
+    if (!/^\/[A-Za-z0-9\/._-]+$/.test(appDir))
+        return { ok: false, message: "The install directory contains characters the updater cannot write into the service unit." };
+
+    const activePort = resolveActivePort();
+    const standby = standbyPort();
+    if (standby === activePort)
+        return { ok: false, message: `The standby port (${standby}) must differ from the active port (${activePort}).` };
+
+    await writeState({ status: "running", startedAt: nowIso(), scheduledFor: null, lastError: null });
+
+    if (triggerUnitInstalled()) {
+        const request = {
+            action: "rollback",
+            targetReleaseId: id,
+            activePort,
+            standbyPort: standby,
+            appDir,
+            requestedAt: nowIso(),
+            reason: "manual",
+        };
+        try {
+            mkdirSync(DATA_DIR, { recursive: true });
+            const tmp = path.join(DATA_DIR, `system-update-request-${process.pid}-${Date.now()}.tmp`);
+            writeFileSync(tmp, JSON.stringify(request, null, 2), "utf8");
+            renameSync(tmp, REQUEST_FILE);
+        }
+        catch (error) {
+            const message = `Could not write the rollback request: ${(error as Error).message}`;
+            await writeState({ status: "failed", lastResult: { at: nowIso(), ok: false, message } });
+            return { ok: false, message: "Could not write the rollback request." };
+        }
+        return { ok: true, message: `Rollback to ${id} started.` };
+    }
+
+    const child = spawn("bash", [
+        UPDATE_SCRIPT,
+        "--app-dir", appDir,
+        "--state-file", STATE_FILE,
+        "--lock-file", LOCK_FILE,
+        "--standby-port", String(standby),
+        "--rollback-to", id,
+    ], {
+        detached: true,
+        stdio: "ignore",
+        env: { ...process.env, UPDATE_TRIGGER: "manual" },
+    });
+    child.on("error", (error) => {
+        void writeState({ status: "failed", lastResult: { at: nowIso(), ok: false, message: error.message || "Could not start the rollback script." } });
+    });
+    child.unref();
+    return { ok: true, message: `Rollback to ${id} started.` };
+}
+
 async function runDueSchedule(): Promise<void> {
     const state = await readState();
     if (state.status !== "scheduled" || !state.scheduledFor)
@@ -305,7 +590,17 @@ async function runDueSchedule(): Promise<void> {
     const at = Date.parse(state.scheduledFor);
     if (!Number.isFinite(at) || at > Date.now())
         return;
-    await startUpdate("scheduled");
+    const result = await startUpdate("scheduled");
+    if (result.ok)
+        return;
+    // Never leave a past-due schedule standing: the 60-second tick would retry
+    // forever and the banner would keep offering a time that has already passed.
+    await writeState({
+        status: "failed",
+        scheduledFor: null,
+        lastError: result.message,
+        lastResult: { at: nowIso(), ok: false, message: result.message },
+    });
 }
 
 /**

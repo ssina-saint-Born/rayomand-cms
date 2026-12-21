@@ -233,22 +233,28 @@ export interface AppendInput {
 // Write a message body to disk and add its row with a freshly allocated UID.
 export async function appendMessage(input: AppendInput): Promise<StoredMessage> {
     const db = getDb();
-
-    // Fail closed on quota before anything is written: quota_mb 0 is unlimited.
-    const account = await db.one("SELECT quota_mb FROM mail_accounts WHERE id=$1", input.accountId);
-    const quotaMb = Number(account?.quota_mb || 0);
-    if (quotaMb > 0) {
-        const used = await accountUsage(input.accountId);
-        if (used + input.raw.length > quotaMb * 1024 * 1024)
-            throw new QuotaExceededError(input.accountId, quotaMb);
-    }
-
     const id = randomUUID();
     const { absolute, relative } = messagePath(input.accountId, id);
-    await writeFile(absolute, input.raw, { mode: 0o600 });
 
     try {
         return await withTransaction(async () => {
+            // The quota decision and the size insert must be serialised per
+            // mailbox. Locking the account row stops two concurrent deliveries
+            // from both reading the same usage figure and jointly passing a check
+            // neither would have passed alone. quota_mb 0 is unlimited.
+            const accountRow = await db.one("SELECT quota_mb FROM mail_accounts WHERE id=$1 FOR UPDATE", input.accountId);
+            if (!accountRow)
+                throw new Error("Mailbox not found.");
+            const quotaMb = Number(accountRow.quota_mb || 0);
+            if (quotaMb > 0) {
+                const used = await accountUsage(input.accountId);
+                if (used + input.raw.length > quotaMb * 1024 * 1024)
+                    throw new QuotaExceededError(input.accountId, quotaMb);
+            }
+
+            // Fail closed: nothing reaches the disk until the quota is agreed.
+            await writeFile(absolute, input.raw, { mode: 0o600 });
+
             // Lock the folder so UID allocation is serialised.
             const folderRow = await db.one("SELECT * FROM mail_folders WHERE id=$1 AND account_id=$2 FOR UPDATE", input.folderId, input.accountId);
             if (!folderRow)

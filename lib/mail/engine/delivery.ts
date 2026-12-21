@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { getDb, now } from "../../db";
 import { getMailSettings, getMaxMessageBytes, logMailEvent } from "../settings";
-import { appendMessage, folderByName } from "./store";
+import { appendMessage, folderByName, QuotaExceededError } from "./store";
 import { messagePath, resolveStored } from "./paths";
 import { parseMessage } from "./mime";
 import { resolveRecipients, isLocalAddress, isLocalDomain } from "./accounts";
@@ -27,6 +27,9 @@ export const SPAM_SCORE_THRESHOLD = 5;
 export interface InboundResult {
     delivered: number;
     rejected: string[];
+    // Recipients whose mailbox was full. Reported separately so the SMTP daemon
+    // can answer 552 only when nothing at all was stored.
+    quotaRejected: string[];
     spamScore: number;
 }
 
@@ -38,11 +41,19 @@ export async function deliverLocally(input: {
     envelopeTo: string[];
     spamScore?: number;
     authResults?: string;
+    /**
+     * Submission path (webmail / authenticated SMTP) sets this: a full mailbox
+     * must surface as an error to the sender instead of being skipped silently.
+     * Inbound port-25 delivery leaves it off so one full recipient cannot cost
+     * the others their copy.
+     */
+    strictQuota?: boolean;
 }): Promise<InboundResult> {
     const parsed = await parseMessage(input.raw);
     const settings = await getMailSettings();
     let delivered = 0;
     const rejected: string[] = [];
+    const quotaRejected: string[] = [];
     const seen = new Set<string>();
 
     for (const rcpt of input.envelopeTo) {
@@ -66,31 +77,44 @@ export async function deliverLocally(input: {
             // headers are stamped by the SMTP daemon). "reject" is refused
             // earlier, at DATA time, so it never reaches this point.
             const target = settings.spam_action === "move" && score >= SPAM_SCORE_THRESHOLD && junk ? junk : inbox;
-            await appendMessage({
-                accountId: account.id,
-                folderId: target.id,
-                raw: input.raw,
-                meta: {
-                    messageId: parsed.messageId,
-                    inReplyTo: parsed.inReplyTo,
-                    refs: parsed.references.join(" "),
-                    from: parsed.from,
-                    to: parsed.to,
-                    cc: parsed.cc,
-                    bcc: parsed.bcc,
-                    replyTo: parsed.replyTo,
-                    subject: parsed.subject,
-                    sentAt: parsed.date.toISOString(),
-                    snippet: parsed.snippet,
-                    hasAttachments: parsed.attachments.length > 0,
-                    spamScore: score,
-                    authResults: input.authResults || "",
-                },
-            });
-            delivered++;
+            try {
+                await appendMessage({
+                    accountId: account.id,
+                    folderId: target.id,
+                    raw: input.raw,
+                    meta: {
+                        messageId: parsed.messageId,
+                        inReplyTo: parsed.inReplyTo,
+                        refs: parsed.references.join(" "),
+                        from: parsed.from,
+                        to: parsed.to,
+                        cc: parsed.cc,
+                        bcc: parsed.bcc,
+                        replyTo: parsed.replyTo,
+                        subject: parsed.subject,
+                        sentAt: parsed.date.toISOString(),
+                        snippet: parsed.snippet,
+                        hasAttachments: parsed.attachments.length > 0,
+                        spamScore: score,
+                        authResults: input.authResults || "",
+                    },
+                });
+                delivered++;
+            }
+            catch (error) {
+                if (!(error instanceof QuotaExceededError))
+                    throw error;
+                if (input.strictQuota)
+                    throw error;
+                // One full mailbox must not abort the whole loop: the remaining
+                // recipients would silently lose the message while the sender was
+                // told the transaction failed. Record it and carry on.
+                quotaRejected.push(account.address);
+                await logMailEvent("delivery", "Mailbox full; recipient skipped", { mailbox: account.address, recipient: rcpt, quotaMb: error.quotaMb }, "warning");
+            }
         }
     }
-    return { delivered, rejected, spamScore: input.spamScore || 0 };
+    return { delivered, rejected, quotaRejected, spamScore: input.spamScore || 0 };
 }
 
 // ── Outbound ─────────────────────────────────────────────────────────────────
@@ -121,7 +145,9 @@ export async function submitOutgoing(input: QueueInput): Promise<{ queued: numbe
     let deliveredLocal = 0;
     for (const rcpt of input.envelopeTo) {
         if (await isLocalAddress(rcpt)) {
-            await deliverLocally({ raw, envelopeTo: [rcpt] });
+            // Outbound submission: a full recipient mailbox is an error the
+            // sender must see, not a recipient to skip.
+            await deliverLocally({ raw, envelopeTo: [rcpt], strictQuota: true });
             deliveredLocal++;
             continue;
         }

@@ -209,11 +209,17 @@ class SmtpDaemon {
 
             const result = await deliverLocally({ raw, envelopeTo: rcpts, spamScore: score, authResults: auth.header });
             if (!result.delivered) {
-                callback(Object.assign(new Error("The message could not be stored."), { responseCode: 451 }));
+                // Nothing was stored. A full mailbox is permanent (552, so the
+                // sending server stops retrying); anything else deserves a retry.
+                const quota = result.quotaRejected.length > 0;
+                callback(Object.assign(
+                    new Error(quota ? "The message could not be stored: the recipient mailbox is full." : "The message could not be stored."),
+                    { responseCode: quota ? 552 : 451 },
+                ));
                 return;
             }
             callback(null, "Message accepted for delivery.");
-            await logMailEvent("smtp", "Inbound message stored", { from: envelopeFrom, rcpts, score, reasons: auth.reasons });
+            await logMailEvent("smtp", "Inbound message stored", { from: envelopeFrom, rcpts, score, reasons: auth.reasons, quotaRejected: result.quotaRejected });
         }
         catch (error) {
             if (error instanceof QuotaExceededError) {

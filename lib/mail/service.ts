@@ -1,6 +1,6 @@
 import { getDb, now } from "../db";
 import { getMailSettings, logMailEvent, type MailSettings } from "./settings";
-import { providerFor, buildRecordPlan, type DesiredRecord } from "./dns";
+import { providerFor, buildRecordPlan, type DesiredRecord, type DnsProvider, type RemoteRecord } from "./dns";
 import { sealSecret } from "./secrets";
 import { generateDkimKey } from "./engine/dkim";
 import { hashPassword } from "./engine/password";
@@ -125,7 +125,10 @@ export async function setCatchAll(domainId: number, address: string): Promise<vo
     if (!row)
         throw new Error("Domain not found.");
     const clean = address.trim().toLowerCase();
-    if (clean && !/^[a-z0-9._+-]+@/.test(clean))
+    // Both forms work downstream (resolveRecipients appends "@<domain>" when the
+    // value has no at-sign), so accept a bare local part or a full address — and
+    // still reject a dangling "name@" with nothing after the at-sign.
+    if (clean && !/^[a-z0-9._+-]+(@[a-z0-9.-]+)?$/.test(clean))
         throw new Error("Catch-all must be a local part or a full address.");
     await getDb().execute("UPDATE mail_domains SET catch_all=$1 WHERE id=$2", clean, domainId);
     await logMailEvent("domain", `Catch-all for ${row.name} set to ${clean || "(none)"}`, { id: domainId });
@@ -305,16 +308,36 @@ export async function applyDnsForDomain(domainId: number, options: { prune?: boo
             await logMailEvent("dns", `${mailHost} is proxied (orange cloud) in the DNS zone — SMTP, IMAP and POP3 connections will fail. Set that record to DNS-only.`, { domain: domain.name }, "warning");
     }
 
-    const byKey = new Map<string, any>();
-    for (const r of remote)
-        byKey.set(`${r.record_type}|${r.name}`.toLowerCase(), r);
+    // A zone may legitimately hold several records of the same type and name
+    // (a site-verification TXT beside the SPF TXT, a backup MX). Index them all
+    // and only ever modify a record this installation owns — a colliding record
+    // belonging to somebody else is left alone and created beside, never
+    // overwritten. dns_auto makes this run without an operator looking, so
+    // silently rewriting an existing record is not acceptable.
+    const byKey = new Map<string, RemoteRecord[]>();
+    for (const r of remote) {
+        const key = `${r.record_type}|${r.name}`.toLowerCase();
+        const list = byKey.get(key);
+        if (list)
+            list.push(r);
+        else
+            byKey.set(key, [r]);
+    }
+    const ownedIds = new Set(
+        (await getDb().many("SELECT remote_id FROM mail_dns_records WHERE domain_id=$1 AND remote_id<>''", domainId))
+            .map((r: any) => String(r.remote_id)),
+    );
 
     const result: ApplyResult = { applied: 0, skipped: 0, failed: [] };
     const keepIds = new Set<string>();
 
     for (const record of plan) {
         const key = `${record.record_type}|${record.name}`.toLowerCase();
-        const match = byKey.get(key);
+        const candidates = byKey.get(key) || [];
+        const owned = candidates.find((r) => ownedIds.has(r.id)) || null;
+        // Nothing owned, but the zone already holds an identical record (added by
+        // hand or an earlier tool): adopt it rather than failing on a duplicate.
+        const match = owned || candidates.find((r) => !ownedIds.has(r.id) && sameRecord(r, record)) || null;
         try {
             if (match) {
                 const same = sameRecord(match, record);
@@ -342,6 +365,23 @@ export async function applyDnsForDomain(domainId: number, options: { prune?: boo
             result.failed.push({ record, error: (e as Error).message });
         }
     }
+
+    // Bound the DKIM overlap. Rotating writes a new selector, so the previous
+    // selector's TXT record stays valid for mail already in flight; keeping
+    // every one of them would accumulate records without limit. Keep the current
+    // selector plus one previous and remove anything older, remotely and locally.
+    // Both retained selectors' remote ids are added to keepIds so a prune run
+    // never deletes the previous selector's TXT prematurely.
+    const dkimKeepRows = (await getDb().many(
+        "SELECT name, remote_id FROM mail_dns_records WHERE domain_id=$1 AND record_type='TXT' ORDER BY id DESC",
+        domainId,
+    ) as any[]).filter((r) => String(r.name ?? "").toLowerCase().endsWith(`._domainkey.${String(domain.name).toLowerCase()}`));
+    for (const row of dkimKeepRows.slice(0, 2)) {
+        const rid = String(row.remote_id || "");
+        if (rid)
+            keepIds.add(rid);
+    }
+    await pruneStaleDkim(domainId, String(domain.name), provider, zone.id);
 
     if (options.prune) {
         for (const r of remote) {
@@ -382,6 +422,31 @@ function sameRecord(match: any, record: DesiredRecord): boolean {
     return String(match.content) === String(record.content);
 }
 
+// Remove DKIM TXT rows older than the current selector plus one for overlap.
+// Best effort: a provider failure must not fail the apply, and the row is kept
+// so the next run retries the deletion.
+async function pruneStaleDkim(domainId: number, domainName: string, provider: DnsProvider, zoneId: string): Promise<void> {
+    const suffix = `._domainkey.${domainName.toLowerCase()}`;
+    const rows = (await getDb().many(
+        "SELECT id, name, remote_id FROM mail_dns_records WHERE domain_id=$1 AND record_type='TXT' ORDER BY id DESC",
+        domainId,
+    ) as any[]).filter((r) => String(r.name).toLowerCase().endsWith(suffix));
+    if (rows.length <= 2)
+        return;
+    for (const row of rows.slice(2)) {
+        const remoteId = String(row.remote_id || "");
+        if (remoteId) {
+            try {
+                await provider.deleteRecord(zoneId, remoteId);
+            }
+            catch {
+                continue; // leave the row so a later run retries
+            }
+        }
+        await getDb().execute("DELETE FROM mail_dns_records WHERE id=$1", Number(row.id));
+    }
+}
+
 async function upsertLocal(domainId: number, record: DesiredRecord, status: string, error: string, remoteId: string): Promise<void> {
     const db = getDb();
     // content is part of the row's unique key, so a rotated DKIM key or a new
@@ -417,7 +482,10 @@ export async function mailStatus(): Promise<{
     const messages = await db.one("SELECT count(*) AS c FROM mail_messages");
     const queued = await db.one("SELECT count(*) AS c FROM mail_outbox WHERE status='queued'");
     const failed = await db.one("SELECT count(*) AS c FROM mail_outbox WHERE status='failed'");
-    const dnsPending = await db.one("SELECT count(*) AS c FROM mail_dns_records WHERE status='pending'");
+    // Nothing writes status='pending' — upsertLocal always records 'synced' or
+    // 'error' — so counting only 'pending' produced a permanently zero tile.
+    // "Needs attention" means every managed row not confirmed in the zone.
+    const dnsPending = await db.one("SELECT count(*) AS c FROM mail_dns_records WHERE status<>'synced'");
     const storage = await db.one("SELECT coalesce(sum(size),0) AS s FROM mail_messages");
     return {
         domains: Number(domains?.c || 0),

@@ -49,10 +49,13 @@ interface NavItem {
     children?: {
         label: string;
         href: string;
+        // Children inherit the parent's minimum unless they name a higher one,
+        // so an admin-only page can sit under a section everyone can see.
+        min?: number;
     }[];
 }
 const NAV: NavItem[] = [
-    { label: "Dashboard", href: "/studio", icon: "dashboard", min: 1, children: [{ label: "Home", href: "/studio" }, { label: "Updates", href: "/studio/updates" }] },
+    { label: "Dashboard", href: "/studio", icon: "dashboard", min: 1, children: [{ label: "Home", href: "/studio" }, { label: "Updates", href: "/studio/updates", min: 5 }] },
     { label: "Posts", href: "/studio/posts", icon: "post", min: 2, children: [{ label: "All Posts", href: "/studio/posts" }, { label: "Add New", href: "/studio/editor/new?type=post" }, { label: "Categories", href: "/studio/categories" }, { label: "Tags", href: "/studio/tags" }] },
     { label: "Media", href: "/studio/media", icon: "media", min: 3, children: [{ label: "Library", href: "/studio/media" }] },
     { label: "Pages", href: "/studio/pages", icon: "page", min: 4, children: [{ label: "All Pages", href: "/studio/pages" }, { label: "Add New", href: "/studio/editor/new?type=page" }] },
@@ -243,9 +246,14 @@ export default function AdminFrame({ user, children, }: {
                         <Icon name={n.icon}/><span>{tr(n.label)}</span>
                         {isActive(n.href) && <span className="ry-nav-indicator" aria-hidden="true"/>}
                       </Link>
-                      {isActive(n.href) && n.children && (<div className="ry-subnav">
-                          {n.children.map((c) => (<Link key={c.href} href={c.href} aria-current={pathname === c.href ? "page" : undefined} onClick={() => setMobileOpen(false)}>{tr(c.label)}</Link>))}
-                        </div>)}
+                      {isActive(n.href) && n.children && (() => {
+                          const visible = n.children.filter((c) => rank >= (c.min ?? n.min));
+                          if (!visible.length)
+                              return null;
+                          return (<div className="ry-subnav">
+                              {visible.map((c) => (<Link key={c.href} href={c.href} aria-current={pathname === c.href ? "page" : undefined} onClick={() => setMobileOpen(false)}>{tr(c.label)}</Link>))}
+                          </div>);
+                      })()}
                     </div>))}
                 </div>);
         })}

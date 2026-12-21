@@ -52,6 +52,12 @@ ask() { # ask <prompt> <default> -> echoes value
 }
 
 SERVICE_NAME="rayomand"
+# Blue-green updater trigger: a root oneshot unit started by a .path unit that
+# watches a request file inside data/. The web app stays non-root and only ever
+# writes that file; no sudoers and no polkit are involved.
+UPDATE_PATH_UNIT="rayomand-update.path"
+UPDATE_SERVICE_UNIT="rayomand-update.service"
+UPDATE_REQUEST_REL="data/system-update-request.json"
 APP_DIR="$(pwd)"
 RUN_USER="${SUDO_USER:-$(id -un)}"
 RUN_GROUP="$(id -gn "$RUN_USER" 2>/dev/null || id -gn)"
@@ -72,6 +78,15 @@ fi
 if [ "$UNINSTALL" = 1 ]; then
     step "Removing service"
     if command -v systemctl >/dev/null 2>&1; then
+        # The trigger goes first so a removal can never leave a watcher that
+        # starts the updater against a half-uninstalled tree.
+        "${SUDO[@]}" systemctl stop "$UPDATE_PATH_UNIT" 2>/dev/null || true
+        "${SUDO[@]}" systemctl stop "$UPDATE_SERVICE_UNIT" 2>/dev/null || true
+        "${SUDO[@]}" systemctl disable "$UPDATE_PATH_UNIT" 2>/dev/null || true
+        "${SUDO[@]}" systemctl disable "$UPDATE_SERVICE_UNIT" 2>/dev/null || true
+        "${SUDO[@]}" rm -f "/etc/systemd/system/$UPDATE_PATH_UNIT" "/etc/systemd/system/$UPDATE_SERVICE_UNIT" && ok "update trigger units removed"
+        "${SUDO[@]}" systemctl reset-failed "$UPDATE_PATH_UNIT" "$UPDATE_SERVICE_UNIT" 2>/dev/null || true
+        "${SUDO[@]}" rm -f "$APP_DIR/$UPDATE_REQUEST_REL" 2>/dev/null || true
         "${SUDO[@]}" systemctl stop "$SERVICE_NAME" 2>/dev/null && ok "stopped" || warn "service was not running"
         "${SUDO[@]}" systemctl disable "$SERVICE_NAME" 2>/dev/null
         "${SUDO[@]}" rm -f "/etc/systemd/system/$SERVICE_NAME.service" && ok "unit removed"
@@ -449,6 +464,61 @@ if systemctl is-active --quiet "$SERVICE_NAME"; then
     ok "Service running"
 else
     warn "Service did not start; check: sudo journalctl -u $SERVICE_NAME -n 50"
+fi
+
+# ── 5c. Blue-green update trigger ────────────────────────────────────────────
+# Swapping releases needs root: rewriting the unit file and /etc/caddy and
+# driving systemctl. rayomand.service stays non-root (NoNewPrivileges=true) and
+# gets NO sudoers entry, so the app cannot escalate. Instead the app writes a
+# request file into data/ and this root .path unit starts a root oneshot service
+# that consumes it — a separate cgroup, so `systemctl stop rayomand` mid-swap
+# cannot kill the updater.
+"${SUDO[@]}" mkdir -p "$APP_DIR/data"
+"${SUDO[@]}" tee "/etc/systemd/system/$UPDATE_SERVICE_UNIT" >/dev/null <<EOF
+[Unit]
+Description=Rayomand CMS blue-green update (root oneshot, request-file mode)
+Documentation=file:$APP_DIR/scripts/blue-green-update.sh
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=$APP_DIR
+Environment=RAYOMAND_UPDATE_APP_DIR=$APP_DIR
+Environment=RAYOMAND_UPDATE_RUN_USER=$RUN_USER
+Environment=RAYOMAND_UPDATE_RUN_GROUP=$RUN_GROUP
+Environment=RAYOMAND_UPDATE_REQUEST_FILE=$APP_DIR/$UPDATE_REQUEST_REL
+ExecStart=/bin/bash $APP_DIR/scripts/blue-green-update.sh --request-file $APP_DIR/$UPDATE_REQUEST_REL
+# A half-finished swap must never be retried blindly.
+Restart=no
+TimeoutStartSec=3h
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+"${SUDO[@]}" tee "/etc/systemd/system/$UPDATE_PATH_UNIT" >/dev/null <<EOF
+[Unit]
+Description=Rayomand CMS blue-green update trigger (watches the request file)
+
+[Path]
+PathExists=$APP_DIR/$UPDATE_REQUEST_REL
+Unit=$UPDATE_SERVICE_UNIT
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+"${SUDO[@]}" systemctl daemon-reload
+# Enable and start the WATCHER only; the oneshot service stays idle until the
+# app writes a request file.
+if "${SUDO[@]}" systemctl enable --now "$UPDATE_PATH_UNIT" >/dev/null 2>&1; then
+    ok "Blue-green update trigger active ($UPDATE_PATH_UNIT)"
+else
+    # Remove the watcher so the app falls back to direct spawn; a .path unit
+    # left behind makes the updater queue request files nobody consumes.
+    "${SUDO[@]}" rm -f "/etc/systemd/system/$UPDATE_PATH_UNIT" 2>/dev/null || true
+    "${SUDO[@]}" systemctl daemon-reload >/dev/null 2>&1 || true
+    warn "Could not enable $UPDATE_PATH_UNIT; in-app updates fall back to direct execution."
 fi
 
 # Optional Streamable HTTP bridge for remote agents, bound to localhost only.

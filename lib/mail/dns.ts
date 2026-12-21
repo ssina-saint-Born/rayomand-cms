@@ -29,6 +29,7 @@ export interface RemoteRecord {
     name: string;
     content: string;
     priority?: number;
+    ttl?: number;
     proxied?: boolean;
     srv?: { service?: string; proto?: string; priority?: number; weight?: number; port?: number; target?: string };
 }
@@ -150,11 +151,16 @@ class CloudflareProvider implements DnsProvider {
         if (record.record_type === "SRV") {
             const service = record.service ? (record.service.startsWith("_") ? record.service : `_${record.service}`) : "";
             const proto = record.proto ? (record.proto.startsWith("_") ? record.proto : `_${record.proto}`) : "_tcp";
+            // Cloudflare's SRV `data` also carries the base name the service is
+            // attached to (e.g. "example.com" for "_imaps._tcp.example.com").
+            // Derive it by dropping the leading service and proto labels.
+            const baseName = record.name.replace(/^_[^.]+\._[^.]+\./, "").replace(/\.$/, "");
             return {
                 type: "SRV",
                 name: record.name,
                 ttl: record.ttl ?? 1,
                 data: {
+                    name: baseName,
                     service,
                     proto,
                     priority: record.priority ?? 0,

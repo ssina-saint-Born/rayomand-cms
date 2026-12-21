@@ -1,5 +1,5 @@
 import { auth, fail, ok, readBody } from "@/lib/api";
-import { cancelSchedule, checkNow, readState, runningIsStale, scheduleUpdate, startUpdate } from "@/lib/system/updater";
+import { cancelSchedule, checkNow, currentSchemaVersion, readHistory, readState, RETENTION_POLICY, runningIsStale, scheduleUpdate, startRollback, startUpdate } from "@/lib/system/updater";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,11 +22,17 @@ export async function GET() {
     // spawned `next start` child would double-poll GitHub and double-fire
     // scheduled updates.
     const state = await readState();
+    // Additive fields: the original four keys keep their exact meaning so the
+    // existing banner keeps working unchanged.
+    const history = await readHistory();
     return ok({
         state,
         updateRunning: state.status === "running",
         updateScheduled: state.status === "scheduled",
         updateAvailable: state.updateAvailable,
+        history,
+        currentSchemaVersion: await currentSchemaVersion(),
+        retentionPolicy: RETENTION_POLICY,
     });
 }
 
@@ -75,6 +81,21 @@ export async function PUT(req: Request) {
     if (action === "cancel_schedule") {
         const next = await cancelSchedule();
         return ok({ state: next });
+    }
+
+    if (action === "rollback") {
+        // Validate the id and its presence in history here so the caller gets a
+        // 400 for bad input and a 409 only for a genuine conflict.
+        const raw = String(body.target_release_id ?? "").trim();
+        if (!raw || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(raw))
+            return fail("Enter a valid release id.", 400);
+        const history = await readHistory();
+        if (!history.some((e) => e.id === raw))
+            return fail("That release is not in the update history.", 400);
+        const result = await startRollback(raw);
+        if (!result.ok)
+            return fail(result.message, 409);
+        return ok({ state: await readState() });
     }
 
     return fail("Unknown action.");

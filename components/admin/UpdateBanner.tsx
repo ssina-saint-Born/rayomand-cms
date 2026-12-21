@@ -7,6 +7,9 @@ interface UpdateState {
     currentVersion: string;
     latestVersion: string | null;
     latestRef: string | null;
+    // Exact upstream commit when the update tracks a branch; kept in sync with
+    // lib/system/updater.ts so the banner never reads a field the API dropped.
+    latestSha?: string | null;
     releaseNotesUrl: string | null;
     updateAvailable: boolean;
     lastError: string | null;
@@ -129,6 +132,7 @@ export default function UpdateBanner() {
         {latestVersion ? <span>{tr("Latest version")}: <span dir="ltr">{latestVersion}</span></span> : null}
         {releaseNotesUrl ? <a className="text-rm-blue hover:underline" href={releaseNotesUrl} target="_blank" rel="noreferrer">{tr("Release notes")}</a> : null}
         {lastResult && !lastResult.ok ? <span className="text-rm-dark">{tr("Last error")}: {lastResult.message}</span> : null}
+        <a className="text-rm-blue hover:underline" href="/studio/updates">{tr("Update history")}</a>
       </p>
 
       {error ? <p className="text-xs mt-2 text-rm-dark" dir="ltr">{error}</p> : null}
