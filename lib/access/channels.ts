@@ -15,11 +15,16 @@ export function replaceCode(message: string, code: number): string {
 }
 
 // --- SMS via the configured gateway ---
-export async function sendTestSms(mobile: string, code: number): Promise<boolean> {
+
+// Step 2B — the connectivity test never carries a verifiable OTP code, so the
+// test endpoint cannot become an OTP leak or a verification oracle.
+const SMS_TEST_MESSAGE = "پیام آزمایشی رایمند — تست اتصال درگاه پیامکی.";
+
+export async function sendTestSms(mobile: string): Promise<boolean> {
     const gateway = String(await getAccessOption("sms.gateway", "none"));
     if (gateway === "none" || !gateway)
         throw new Error("درگاه پیامکی پیکربندی نشده است.");
-    return sendViaGateway(gateway, mobile, String(code));
+    return sendViaGateway(gateway, mobile, SMS_TEST_MESSAGE);
 }
 
 async function sendSmsCode(mobile: string, code: number): Promise<boolean> {
@@ -32,11 +37,52 @@ async function sendSmsCode(mobile: string, code: number): Promise<boolean> {
     if (gateway === "none" || !gateway)
         throw new Error("درگاه پیامکی پیکربندی نشده است.");
 
-    return sendViaGateway(gateway, mobile, message);
+    return sendViaGateway(gateway, mobile, message, code);
 }
 
-async function sendViaGateway(gateway: string, mobile: string, message: string): Promise<boolean> {
+// Unified dispatch shared by the explicit "unified" gateway and the automatic
+// routing boundary: OTP sends stay sensitive and carry the explicit code;
+// "pattern:" messages are parsed into template calls alongside plain text.
+// sendUnifiedSms() itself fails closed when the provider is disabled or
+// unconfigured, so an explicit "unified" selection can never silently downgrade.
+async function sendViaUnified(mobile: string, message: string, code?: number): Promise<boolean> {
+    const { sendUnifiedSms } = await import("../sms/service");
+    const pattern = isPatternMessage(message) ? parsePattern(message) : null;
+    const res = await sendUnifiedSms({
+        recipients: [mobile],
+        message: pattern ? "" : message,
+        ...(pattern ? { templateId: pattern.code, vars: pattern.vars } : {}),
+        ...(code !== undefined ? { code: String(code) } : {}),
+        sensitive: true,
+    });
+    if (res.ok)
+        return true;
+    throw new Error(res.error || res.results.find((r) => r.error)?.error || "خطا در ارسال پیامک");
+}
+
+async function sendViaGateway(gateway: string, mobile: string, message: string, code?: number): Promise<boolean> {
     const G = gateway.toLowerCase();
+
+    // Step 2C — automatic unified routing: every access/OTP send flows through
+    // the single unified engine whenever the provider is enabled and configured,
+    // unless the unified gateway was explicitly selected. When the provider is
+    // disabled or unconfigured the legacy gateway switch below runs unchanged,
+    // so "logger", "kavenegar", etc. keep working with zero regression.
+    if (G !== "unified") {
+        let unifiedSelected = false;
+        try {
+            const { loadSmsProviderConfig, isSmsProviderConfigured } = await import("../sms/config");
+            const config = await loadSmsProviderConfig();
+            unifiedSelected = config.enabled && isSmsProviderConfigured(config);
+        }
+        catch { /* unreadable provider config: fall through to the legacy gateways */ }
+        // A unified selection is authoritative: the send runs outside the
+        // config guard so a delivery failure surfaces to the caller instead of
+        // silently falling through into a legacy double-send.
+        if (unifiedSelected)
+            return await sendViaUnified(mobile, message, code);
+    }
+
     if (G === "logger" || G === "test" || G === "log") {
         console.log("[rayomand:sms]", mobile, message);
         return true;
@@ -170,11 +216,14 @@ async function sendViaGateway(gateway: string, mobile: string, message: string):
         throw new Error("خطای ناشناخته در ارسال به پنل‌چی رخ داده است.");
     }
 
+    if (G === "unified")
+        return sendViaUnified(mobile, message, code);
+
     if (G === "pwsms") {
         // Reuse the Commerce SMS gateway registry, message with patterncode:.
         const { sendSms } = await import("../shop/sms-gateways-registry");
         const smsMessage = message.replace("pattern:", "patterncode:");
-        const res = await sendSms({ mobile, message: smsMessage, type: 1 });
+        const res = await sendSms({ mobile, message: smsMessage, type: 1, sensitive: true });
         if (res === true)
             return true;
         throw new Error(typeof res === "string" ? res : "خطا در ارسال پیامک");
@@ -198,6 +247,22 @@ async function sendEmailCode(email: string, code: number): Promise<boolean> {
         `</div></body></html>`,
     ].join("");
     await deliverEmail(email, `${siteName} - کد تایید`, siteName, content, "access_otp");
+    return true;
+}
+
+// Fixed non-auth connectivity test email: no OTP code is generated or stored.
+export async function sendTestEmail(email: string): Promise<boolean> {
+    const logo = String(await getAccessOption("design.logo", ""));
+    const siteName = String(await getSiteName());
+    const content = [
+        `<!DOCTYPE html><html dir="rtl"><body style="font-family:Vazirmatn,sans-serif">`,
+        `<div style="max-width:520px;margin:auto;padding:20px">`,
+        logo ? `<div style="text-align:center"><img src="${logo}" alt="" height="56"/></div>` : "",
+        `<h2 style="text-align:center">${siteName} - پیام آزمایشی</h2>`,
+        `<p>این یک پیام آزمایشی برای بررسی اتصال سامانهٔ ایمیل است. هیچ کد ورودی در این پیام وجود ندارد.</p>`,
+        `</div></body></html>`,
+    ].join("");
+    await deliverEmail(email, `${siteName} - پیام آزمایشی`, siteName, content, "access_otp");
     return true;
 }
 
@@ -243,6 +308,29 @@ export async function baleEnabled(): Promise<boolean> {
     const token = String(await getAccessOption("messengers.bale_api_token", ""));
     const botId = String(await getAccessOption("messengers.bale_bot_id", ""));
     return !!(token && botId);
+}
+
+// Fixed non-auth connectivity test message over Bale: uses the existing
+// verified message shape with a fixed marker (never a generated OTP code).
+export async function sendTestBale(mobile: string): Promise<boolean> {
+    const token = String(await getAccessOption("messengers.bale_api_token", ""));
+    const botId = String(await getAccessOption("messengers.bale_bot_id", ""));
+    if (!token || !botId)
+        throw new Error("پیام‌رسان بله فعال نیست.");
+    const data = {
+        bot_id: Number(botId),
+        phone_number: mobile,
+        message_data: { otp_message: { otp: "TEST" } },
+    };
+    const r = await curlPost("https://safir.bale.ai/api/v3/send_message", JSON.stringify(data), [
+        "api-access-key: " + token,
+        "Content-Type: application/json",
+    ]);
+    if (r?.message_id)
+        return true;
+    if (r?.error_data?.[0]?.description)
+        throw new Error(r.error_data[0].description);
+    throw new Error("خطای ناشناخته در ارسال پیام آزمایشی به بله رخ داده است.");
 }
 
 // Prefer Bale when configured, then use a voice call as the SMS fallback once a

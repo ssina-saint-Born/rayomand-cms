@@ -1,6 +1,9 @@
 import { getDb, now } from "./db";
 import { getSmsSettings } from "./shop/sms";
 import { sendSms } from "./shop/sms-gateways-registry";
+import { isSmsProviderConfigured, loadSmsProviderConfig } from "./sms/config";
+import { sendUnifiedSms } from "./sms/service";
+import { loadSmsHubConfig } from "./sms/hub-config";
 
 // Notification feed that the mobile app polls. Events are written here and
 // delivered by pull (Android foreground service / iOS foreground poll). Swift
@@ -64,11 +67,42 @@ export async function emitNotification(input: EmitInput): Promise<number | null>
     if (input.smsCritical && input.smsTo && input.level === "critical") {
         // Fire-and-forget: a missing provider must not break the event, and the
         // result is recorded in the SMS archive for the operator to see.
+        const message = `[${input.title}] ${input.body || ""}`.slice(0, 320);
         void (async () => {
+            // Step 2C — when the unified provider is enabled and configured it
+            // owns critical SMS: the Hub notification purpose is authoritative
+            // and a provider failure must never double-send via the legacy
+            // gateway against the same failing provider.
+            let unifiedActive = false;
+            try {
+                const providerConfig = await loadSmsProviderConfig();
+                unifiedActive = providerConfig.enabled && isSmsProviderConfigured(providerConfig);
+            }
+            catch { /* unreadable provider config: keep the legacy gateway behavior */ }
+            if (unifiedActive) {
+                // Fail closed from here on: a Hub-config read failure or send
+                // failure skips SMS entirely instead of falling through to the
+                // legacy registry.
+                try {
+                    const hubConfig = await loadSmsHubConfig();
+                    // Hub notification purpose disabled: respect the admin's
+                    // switch and skip SMS rather than bypassing it via the
+                    // legacy registry fallback.
+                    if (hubConfig.enabled && hubConfig.purposes.notification.enabled)
+                        await sendUnifiedSms({ recipients: [input.smsTo!], message, sensitive: true });
+                }
+                catch (error) {
+                    console.error("[rayomand:notify] unified critical SMS skipped (fail-closed):", (error as Error)?.message || error);
+                }
+                return;
+            }
+            // Legacy gateway only when the unified provider is disabled or
+            // unconfigured; "logger" and "none" are never real deliveries.
             try {
                 const settings = await getSmsSettings();
-                if (settings?.sms_gateway && settings.sms_gateway !== "logger") {
-                    await sendSms({ mobile: input.smsTo!, message: `[${input.title}] ${input.body || ""}`.slice(0, 320) });
+                const gateway = String(settings?.sms_gateway || "");
+                if (gateway && gateway !== "logger" && gateway !== "none") {
+                    await sendSms({ mobile: input.smsTo!, message });
                 }
             }
             catch { /* recorded by the SMS layer when possible */ }

@@ -26,6 +26,8 @@ export const MCP_SCOPE_CATALOG: ScopeDefinition[] = [
     { scope: "mail:read", title: "Read mail", title_fa: "خواندن میل", description: "Mailboxes, messages and settings." },
     { scope: "mail:write", title: "Manage mail", title_fa: "مدیریت میل", description: "Send and move messages, change mail settings." },
     { scope: "sms:write", title: "Send SMS", title_fa: "ارسال پیامک", description: "Send SMS through configured gateways." },
+    { scope: "sms:otp", title: "SMS Hub OTP", title_fa: "کد تایید پیامکی", description: "Request and verify SMS Hub OTP challenges." },
+    { scope: "sms:notify", title: "SMS notifications", title_fa: "اطلاعیه‌های پیامکی", description: "Send transactional SMS notifications through the SMS Hub." },
     { scope: "users:read", title: "Read users", title_fa: "خواندن کاربران", description: "List and read user accounts." },
     { scope: "users:write", title: "Manage users", title_fa: "مدیریت کاربران", description: "Create, update and delete users." },
     { scope: "settings:read", title: "Read settings", title_fa: "خواندن تنظیمات", description: "Site settings, languages and appearance." },

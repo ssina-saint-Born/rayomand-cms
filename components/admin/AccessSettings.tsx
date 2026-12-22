@@ -55,6 +55,7 @@ const GATEWAY_META: Record<string, { label: string; fields: { key: string; label
         ],
     },
     pwsms: { label: "Rayomand SMS", fields: [] },
+    unified: { label: "Unified SMS Provider", fields: [] },
 };
 
 export default function AccessSettings() {
@@ -168,16 +169,17 @@ export default function AccessSettings() {
           <Field label="Service" desc="Choose the SMS provider used for verification codes.">
             <select className="rm-input" value={g("sms", "gateway", "none")} onChange={(e) => setS("sms", "gateway", e.target.value)}>
               <option value="none">{tr("None")}</option>
-              {Object.entries(GATEWAY_META).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
+              {Object.entries(GATEWAY_META).map(([k, m]) => <option key={k} value={k}>{tr(m.label)}</option>)}
             </select>
           </Field>
+          <p className="text-xs text-rm-muted -mt-1">{tr("Enabling the Unified SMS Provider automatically routes OTP sends through it, regardless of the legacy gateway selected here.")}</p>
           <Field label="Verification code message" desc="Use {{otp}} for the code. Pattern: pattern:Code then Param:{{otp}}.">
             <textarea className="rm-input font-mono text-xs" rows={4} dir="ltr" value={g("sms", "message_code", "")} onChange={(e) => setS("sms", "message_code", e.target.value)}/>
           </Field>
         </div>
         <div className="rm-admin-card p-5">
           <h3 className="font-semibold text-sm mb-2">{tr("Test SMS")}</h3>
-          <Field label="Mobile number" desc="Send a test verification code to this number.">
+          <Field label="Mobile number" desc="Send a test connectivity message to this number.">
             <input className="rm-input" dir="ltr" inputMode="tel" placeholder="0912…" value={testMobile} onChange={(e) => setTestMobile(e.target.value)}/>
           </Field>
           <button className="rm-btn rm-btn-primary mt-3" onClick={testSms} disabled={testing || !testMobile}>{testing ? tr("Sending…") : tr("Send test SMS")}</button>
@@ -233,10 +235,10 @@ export default function AccessSettings() {
         <div className="rm-admin-card p-5">
           <h3 className="font-semibold text-sm mb-2">{tr("Verification")}</h3>
           <Field label="Code length">
-            <select className="rm-input" value={Number(g("advanced", "code_length", 4))} onChange={(e) => setS("advanced", "code_length", Number(e.target.value))}>
-              <option value={4}>{tr("4 digits — default")}</option>
-              <option value={5}>{tr("5 digits")}</option>
-              <option value={6}>{tr("6 digits")}</option>
+            <select className="rm-input" value={Number(g("advanced", "code_length", 6))} onChange={(e) => setS("advanced", "code_length", Number(e.target.value))}>
+              <option value={6}>{tr("6 digits — default")}</option>
+              <option value={7}>{tr("7 digits")}</option>
+              <option value={8}>{tr("8 digits")}</option>
             </select>
           </Field>
           <Field label="Default login method">

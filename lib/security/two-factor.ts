@@ -15,6 +15,12 @@
 
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getDb, now } from "../db";
+import { maskPhone, parsePhone } from "../sms/phone";
+import { loadSmsHubConfig } from "../sms/hub-config";
+import { loadSmsProviderConfig } from "../sms/config";
+
+/** Shared conflict message when an active factor already exists. */
+export const ACTIVE_FACTOR_CONFLICT_MESSAGE = "Disable the current second factor before enrolling a new one.";
 
 export const TWO_FACTOR_MIGRATIONS = [
   {
@@ -157,6 +163,7 @@ export async function twoFactorStatus(userId: number): Promise<{
   hasPasskeys: boolean;
   recoveryCodesLeft: number;
   enrolledAt: string | null;
+  maskedPhone?: string;
 }> {
   const row = (await getDb().one("SELECT secret_enc, recovery_hashes, enabled_at, method FROM two_factor_secrets WHERE user_id=$1", userId)) as {
     secret_enc: string;
@@ -169,23 +176,37 @@ export async function twoFactorStatus(userId: number): Promise<{
   try {
     left = (JSON.parse(row?.recovery_hashes || "[]") as unknown[]).length;
   } catch { left = 0; }
+  // The raw phone never leaves the sealed column; only a masked form is shown.
+  let maskedPhone: string | undefined;
+  if (row?.method === "sms" && row?.enabled_at) {
+    const payload = unsealSmsSecret(row.secret_enc);
+    if (payload?.phone) maskedPhone = maskPhone(payload.phone);
+  }
   return {
     enabled: !!row?.enabled_at,
     method: row?.method || "totp",
     hasPasskeys: Number(passkeys?.c || 0) > 0,
     recoveryCodesLeft: left,
     enrolledAt: row?.enabled_at ?? null,
+    ...(maskedPhone ? { maskedPhone } : {}),
   };
 }
 
 /** Saves a fresh secret. It does not protect the account until it is enabled. */
 export async function enrollTotpSecret(userId: number, secret: string, issuer: string, username: string): Promise<string> {
-  await getDb().execute(
+  // An active factor (TOTP or SMS) is never overwritten: the conditional
+  // upsert only replaces a pending row, so a hijacked session cannot downgrade
+  // 2FA without disabling the existing factor first.
+  const stored = await getDb().execute(
     `INSERT INTO two_factor_secrets (user_id, method, secret_enc, created_at)
      VALUES ($1,'totp',$2,$3)
-     ON CONFLICT (user_id) DO UPDATE SET method='totp', secret_enc=EXCLUDED.secret_enc, created_at=EXCLUDED.created_at, enabled_at=NULL, last_used_at=NULL`,
+     ON CONFLICT (user_id) DO UPDATE SET method='totp', secret_enc=EXCLUDED.secret_enc, created_at=EXCLUDED.created_at, enabled_at=NULL, last_used_at=NULL
+     WHERE two_factor_secrets.enabled_at IS NULL
+     RETURNING user_id`,
     userId, seal(secret), now(),
   );
+  if (!stored.changes)
+    throw new Error(ACTIVE_FACTOR_CONFLICT_MESSAGE);
   return totpUri(secret, username, issuer);
 }
 
@@ -219,11 +240,12 @@ export async function enableTotp(userId: number, code: string): Promise<{ recove
  * is what stops a phishing-replayed code from being reused seconds later.
  */
 export async function verifySecondFactor(userId: number, code: string): Promise<boolean> {
-  const row = (await getDb().one("SELECT secret_enc, recovery_hashes, enabled_at, last_used_at FROM two_factor_secrets WHERE user_id=$1", userId)) as {
+  const row = (await getDb().one("SELECT secret_enc, recovery_hashes, enabled_at, last_used_at, method FROM two_factor_secrets WHERE user_id=$1", userId)) as {
     secret_enc: string;
     recovery_hashes: string;
     enabled_at: string | null;
     last_used_at: string | null;
+    method: string;
   } | undefined;
   if (!row || !row.enabled_at) throw new Error("Two-factor authentication is not enabled.");
 
@@ -241,6 +263,11 @@ export async function verifySecondFactor(userId: number, code: string): Promise<
     await getDb().execute(`UPDATE two_factor_secrets SET recovery_hashes=$1, last_used_at=$2 WHERE user_id=$3`, JSON.stringify(remaining), now(), userId);
     return true;
   }
+
+  // Recovery codes work for both methods; a raw six-digit code is only ever a
+  // TOTP code here. SMS one-time codes verify strictly through
+  // verifyInternalSms2faChallenge(), never through this function.
+  if ((row.method || "totp") !== "totp") return false;
 
   if (!/^\d{6}$/.test(submitted)) return false;
   const secret = unseal(row.secret_enc);
@@ -277,12 +304,159 @@ function verifyTotpCode(secret: string, submitted: string): boolean {
 }
 
 /** Removes the second factor. The password must be re-proven first. */
-export async function disableTotp(userId: number): Promise<void> {
+export async function disableTwoFactor(userId: number): Promise<void> {
   await getDb().execute("DELETE FROM two_factor_secrets WHERE user_id=$1", userId);
   await getDb().execute("DELETE FROM two_factor_passkeys WHERE user_id=$1", userId);
+  // Pending enrollment challenges die with the factor they would confirm.
+  await getDb().execute("DELETE FROM two_factor_challenges WHERE user_id=$1", userId);
+}
+
+/** Compatibility alias kept for existing callers and tests. */
+export async function disableTotp(userId: number): Promise<void> {
+  await disableTwoFactor(userId);
 }
 
 /** True when an account must be challenged for a second factor. */
 export function requiresSecondFactor(role: string): boolean {
-  return ["editor", "admin", "owner"].includes(role);
+  return ["administrator", "editor", "admin", "owner"].includes(role);
+}
+
+// ---------------------------------------------------------------------------
+// Step 2B — optional SMS second factor.
+//
+// Reuses the existing `two_factor_secrets` row without any schema change:
+// method='sms' and secret_enc holds the AES-256-GCM sealed JSON payload
+// { phone, pending? }. A pending enrollment never touches an already enabled
+// factor: switching methods requires disabling the active one first, so a
+// silent downgrade attack has nothing to hook into.
+// ---------------------------------------------------------------------------
+
+interface SmsSecretPayload {
+  phone: string;
+  pending?: boolean;
+}
+
+function sealSmsSecret(phone: string, pending: boolean): string {
+  return seal(JSON.stringify({ phone, ...(pending ? { pending: true } : {}) }));
+}
+
+function unsealSmsSecret(payload: string): SmsSecretPayload | null {
+  try {
+    const parsed = JSON.parse(unseal(payload)) as SmsSecretPayload;
+    if (parsed && typeof parsed.phone === "string" && parsed.phone) return parsed;
+  } catch { /* malformed or wrong key */ }
+  return null;
+}
+
+export type SmsTwoFactorResult =
+  | { ok: true; challengeToken: string; maskedPhone: string; expiresInSeconds: number }
+  | { ok: false; code: string; error?: string; retryAfterSeconds?: number };
+
+/**
+ * Starts an SMS enrollment: validates the phone, fails closed when the SMS
+ * hub/provider cannot send, issues a "enroll" SMS challenge and stores the
+ * sealed PENDING phone. An already-enabled factor is never overwritten.
+ */
+export async function enrollSmsTwoFactor(
+  userId: number,
+  phone: string,
+  opts: { clientHash?: string; ipAddress?: string } = {},
+): Promise<SmsTwoFactorResult> {
+  const existing = (await getDb().one("SELECT method, enabled_at FROM two_factor_secrets WHERE user_id=$1", userId)) as {
+    method: string;
+    enabled_at: string | null;
+  } | undefined;
+  if (existing?.enabled_at)
+    return { ok: false, code: "factor_already_enabled", error: "Disable the current second factor before enrolling a new one." };
+
+  const hubConfig = await loadSmsHubConfig();
+  if (!hubConfig.enabled)
+    return { ok: false, code: "hub_disabled" };
+  if (!hubConfig.purposes.two_factor?.enabled)
+    return { ok: false, code: "purpose_disabled" };
+
+  // Match issueInternalSms2faChallenge(): fall back to the provider's default
+  // country code when the hub config does not set one.
+  let providerCountryCode = "";
+  try {
+    providerCountryCode = (await loadSmsProviderConfig()).defaultCountryCode;
+  }
+  catch { /* issueInternalSms2faChallenge fails closed on an unreadable provider */ }
+
+  const parsed = parsePhone(String(phone ?? ""), hubConfig.defaultCountryCode || providerCountryCode);
+  if (!parsed.ok || !parsed.e164)
+    return { ok: false, code: "invalid_phone" };
+
+  // issueInternalSms2faChallenge re-checks the provider and fails closed.
+  const { issueInternalSms2faChallenge } = await import("../sms/hub");
+  const issued = await issueInternalSms2faChallenge({ userId, phone: parsed.e164, kind: "enroll", clientHash: opts.clientHash, ipAddress: opts.ipAddress });
+  if (!issued.ok) return issued;
+
+  // The pending row can only replace another pending row, never an enabled one.
+  const stored = await getDb().execute(
+    `INSERT INTO two_factor_secrets (user_id, method, secret_enc, created_at)
+     VALUES ($1,'sms',$2,$3)
+     ON CONFLICT (user_id) DO UPDATE SET method='sms', secret_enc=EXCLUDED.secret_enc, created_at=EXCLUDED.created_at
+     WHERE two_factor_secrets.enabled_at IS NULL`,
+    userId, sealSmsSecret(parsed.e164, true), now(),
+  );
+  if (!stored.changes)
+    return { ok: false, code: "factor_already_enabled", error: ACTIVE_FACTOR_CONFLICT_MESSAGE };
+  return issued;
+}
+
+/**
+ * Confirms an SMS enrollment with the code from the challenge SMS. Promotes
+ * the sealed pending phone to the active factor and mints fresh recovery
+ * codes, which are returned once and stored hashed only.
+ */
+export async function enableSmsTwoFactor(
+  userId: number,
+  challengeToken: string,
+  code: string,
+  opts: { clientHash?: string; ipAddress?: string } = {},
+): Promise<{ recoveryCodes: string[] }> {
+  const { verifyInternalSms2faChallenge } = await import("../sms/hub");
+  const result = await verifyInternalSms2faChallenge({
+    challengeToken,
+    code,
+    kind: "enroll",
+    userId,
+    clientHash: opts.clientHash,
+    ipAddress: opts.ipAddress,
+  });
+  if (!result.ok)
+    throw new Error(result.code === "challenge_expired" ? "The verification code expired. Request a new one." : "That code is not valid.");
+
+  const row = (await getDb().one("SELECT method, secret_enc, enabled_at FROM two_factor_secrets WHERE user_id=$1", userId)) as {
+    method: string;
+    secret_enc: string;
+    enabled_at: string | null;
+  } | undefined;
+  const payload = row && row.method === "sms" && !row.enabled_at ? unsealSmsSecret(row.secret_enc) : null;
+  if (!payload?.phone) throw new Error("Start the SMS enrollment first.");
+
+  const codes = newRecoveryCodes();
+  const updated = await getDb().execute(
+    `UPDATE two_factor_secrets SET method='sms', secret_enc=$1, enabled_at=$2, recovery_hashes=$3, last_used_at=NULL
+     WHERE user_id=$4 AND method='sms' AND enabled_at IS NULL`,
+    sealSmsSecret(payload.phone, false), now(), JSON.stringify(codes.map(hashRecovery)), userId,
+  );
+  if (!updated.changes) throw new Error("Start the SMS enrollment first.");
+  return { recoveryCodes: codes };
+}
+
+/**
+ * The sealed, verified E.164 phone of an enabled SMS factor. Server-internal:
+ * used to issue login challenges. SMS 2FA stays bound to this phone forever —
+ * changing users.mobile never redirects it.
+ */
+export async function getSmsTwoFactorPhone(userId: number): Promise<string | null> {
+  const row = (await getDb().one("SELECT method, secret_enc, enabled_at FROM two_factor_secrets WHERE user_id=$1", userId)) as {
+    method: string;
+    secret_enc: string;
+    enabled_at: string | null;
+  } | undefined;
+  if (!row || row.method !== "sms" || !row.enabled_at) return null;
+  return unsealSmsSecret(row.secret_enc)?.phone ?? null;
 }

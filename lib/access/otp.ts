@@ -45,8 +45,10 @@ function successfulChannels(value: string): string[] {
 }
 
 export async function generateCode(): Promise<number> {
-    const n = Number(await getAccessOption("advanced.code_length", 6));
-    const len = n >= 6 ? n : 6;
+    // Step 2B — clamp strictly to 6..8 digits (floor and ceiling), matching
+    // the hub OTP bounds and the 6..8 verification regexes.
+    const raw = Number(await getAccessOption("advanced.code_length", 6));
+    const len = Math.min(8, Math.max(6, Number.isFinite(raw) ? Math.trunc(raw) : 6));
     const min = Number("1" + "0".repeat(len - 1));
     const max = Number("9".repeat(len));
     return randomInt(min, max + 1);

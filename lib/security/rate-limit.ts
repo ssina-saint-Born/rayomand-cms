@@ -124,7 +124,7 @@ export function rateBucketFor(req: Request): RateBucket {
   // Read-only probes the login page makes on every visit stay in the generous
   // read bucket; only credential-shaped calls use the tight one.
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return "read";
-  if (pathname.startsWith("/api/auth/") || pathname.startsWith("/api/access/")) return "auth";
+  if (pathname.startsWith("/api/auth/") || pathname.startsWith("/api/access/") || pathname.startsWith("/api/sms/hub/otp/")) return "auth";
   return "write";
 }
 

@@ -11,7 +11,26 @@ import AccountCoupons from "@/components/shop/AccountCoupons";
 import AccountReferral from "@/components/shop/AccountReferral";
 import AccountNotifications from "@/components/shop/AccountNotifications";
 import TelegramIdentity from "@/components/shop/TelegramIdentity";
-const TABS = ["Dashboard", "Orders", "Downloads", "Tickets", "Coupons", "Referral", "Notifications", "Addresses", "Account details"];
+import TwoFactorCard from "@/components/security/TwoFactorCard";
+const TABS = ["Dashboard", "Orders", "Downloads", "Tickets", "Coupons", "Referral", "Notifications", "Addresses", "Account details", "Security"];
+
+// Raw fetch because the 401 second-factor payload (requires_second_factor,
+// method, challenge_token) only exists on the error body, which the shared
+// api() helper collapses into a bare Error.
+const BASE_PATH: string = process.env.NEXT_PUBLIC_CMS_BASE_PATH ?? "";
+async function fetchJson(path: string, payload?: Record<string, unknown>, method = "POST"): Promise<{ status: number; data: any }> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (method !== "GET" && method !== "HEAD") {
+        try {
+            const t = await fetch(`${BASE_PATH}/api/csrf`).then((r) => r.json());
+            headers["x-csrf-token"] = String(t?.token || "");
+        }
+        catch { /* never block a request on CSRF priming */ }
+    }
+    const res = await fetch(`${BASE_PATH}${path}`, { method, headers, body: payload !== undefined ? JSON.stringify(payload) : undefined });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+}
 function AddrForm({ kind, title, addr, setField }: {
     kind: "billing" | "shipping";
     title: string;
@@ -42,6 +61,11 @@ export default function MyAccount({ initialTicketId }: { initialTicketId?: numbe
     const [mobile, setMobile] = useState("");
     const [mobileMsg, setMobileMsg] = useState("");
     const [mobileErr, setMobileErr] = useState(false);
+    const [currentPassword, setCurrentPassword] = useState("");
+    const [secondFactor, setSecondFactor] = useState("");
+    const [needsSecondFactor, setNeedsSecondFactor] = useState(false);
+    const [smsChallenge, setSmsChallenge] = useState<{ challenge_token: string; masked_phone: string } | null>(null);
+    const [smsCode, setSmsCode] = useState("");
     async function load() {
         try {
             const d = await api("/api/storefront/account");
@@ -63,13 +87,28 @@ export default function MyAccount({ initialTicketId }: { initialTicketId?: numbe
         e.preventDefault();
         setMobileMsg(""); setMobileErr(false);
         try {
-            const res = await api<{ success: boolean; message: string }>("/api/access/account/mobile", {
-                method: "POST",
-                body: JSON.stringify({ mobile }),
-            });
-            setMobileErr(!res.success);
-            setMobileMsg(res.message);
-            if (res.success) await load();
+            const { status, data } = await fetchJson("/api/access/account/mobile", { mobile, ...(currentPassword ? { current_password: currentPassword } : {}) });
+            // Map the security-relevant codes onto English source keys so both
+            // locales render cleanly despite the backend's Persian literals.
+            if (status === 409) {
+                setMobileErr(true);
+                setMobileMsg("Disable SMS second factor before changing your mobile number.");
+                return;
+            }
+            if (status === 403) {
+                setMobileErr(true);
+                setMobileMsg("Current password is incorrect.");
+                return;
+            }
+            if (data?.success) {
+                setCurrentPassword("");
+                setMobileMsg(String(data.message || ""));
+                await load();
+            }
+            else {
+                setMobileErr(true);
+                setMobileMsg(String(data?.message || data?.error || ""));
+            }
         }
         catch (err: any) {
             setMobileErr(true);
@@ -80,8 +119,49 @@ export default function MyAccount({ initialTicketId }: { initialTicketId?: numbe
         e.preventDefault();
         setLoginErr("");
         try {
-            await api("/api/auth/login", { method: "POST", body: JSON.stringify(login) });
-            await load();
+            const { status, data } = await fetchJson("/api/auth/login", { username: login.username, password: login.password, ...(secondFactor ? { second_factor: secondFactor } : {}) });
+            if (status >= 200 && status < 300) {
+                setSecondFactor("");
+                setNeedsSecondFactor(false);
+                await load();
+                return;
+            }
+            if (data?.requires_second_factor) {
+                if (data.method === "sms" && data.challenge_token) {
+                    // Staged SMS second factor: dedicated verification step.
+                    setSmsChallenge({ challenge_token: String(data.challenge_token), masked_phone: String(data.masked_phone || "") });
+                    setSmsCode("");
+                    setNeedsSecondFactor(false);
+                    return;
+                }
+                // TOTP (or an SMS retry without a challenge): stay on the
+                // credentials form with the second-factor input visible.
+                setNeedsSecondFactor(true);
+                setLoginErr(String(data?.error || data?.message_key || ""));
+                return;
+            }
+            setLoginErr(String(data?.error || data?.message_key || ""));
+        }
+        catch (err: any) {
+            setLoginErr(err.message);
+        }
+    }
+    async function verifySms2fa(e: React.FormEvent) {
+        e.preventDefault();
+        setLoginErr("");
+        try {
+            const { status, data } = await fetchJson("/api/auth/2fa/verify", { challenge_token: smsChallenge?.challenge_token || "", code: smsCode });
+            if (status >= 200 && status < 300) {
+                setSmsChallenge(null);
+                setSmsCode("");
+                await load();
+                return;
+            }
+            setLoginErr(String(data?.error || data?.message_key || ""));
+            // 400/410 mean the code or challenge is dead — clear the input;
+            // 429 is a temporary lockout, so keep what was typed.
+            if (status === 400 || status === 410)
+                setSmsCode("");
         }
         catch (err: any) {
             setLoginErr(err.message);
@@ -104,12 +184,23 @@ export default function MyAccount({ initialTicketId }: { initialTicketId?: numbe
         return (<div className="max-w-md mx-auto shop-card p-8 space-y-4">
         <h1 className="text-2xl font-extrabold">{tr("My account")}</h1>
         <p className="text-sm text-shop-muted">{tr("Log in to see your orders, free downloads and addresses.")}</p>
-        <form onSubmit={doLogin} className="space-y-3">
+        {smsChallenge ? (<form onSubmit={verifySms2fa} className="space-y-3">
+          <p className="text-sm text-shop-muted" dir="ltr">{tr("Code sent to {phone}", { phone: smsChallenge.masked_phone })}</p>
+          <input className="shop-input" dir="ltr" inputMode="numeric" maxLength={8} placeholder={tr("Verification code")} value={smsCode} onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, ""))} autoComplete="one-time-code" required/>
+          <p className="text-xs text-shop-muted">{tr("Enter the 6 to 8 digit SMS code, or a recovery code.")}</p>
+          {loginErr && <p className="text-sm font-semibold text-shop-red">{tr(loginErr)}</p>}
+          <button className="shop-btn shop-btn-primary w-full">{tr("Confirm")}</button>
+          <button type="button" className="text-sm underline text-shop-muted" onClick={() => { setSmsChallenge(null); setSmsCode(""); setLoginErr(""); }}>{tr("Cancel and start over")}</button>
+        </form>) : (<form onSubmit={doLogin} className="space-y-3">
           <input className="shop-input" placeholder={tr("Username or email")} value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })}/>
           <input className="shop-input" type="password" placeholder={tr("Password")} value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })}/>
+          {needsSecondFactor && (<>
+            <input className="shop-input" dir="ltr" maxLength={12} placeholder={tr("Second factor code")} value={secondFactor} onChange={(e) => setSecondFactor(e.target.value.replace(/[^0-9A-Za-z-]/g, ""))} autoComplete="one-time-code" required/>
+            <p className="text-xs text-shop-muted">{tr("Enter the 6-digit code from your authenticator app, or a recovery code.")}</p>
+          </>)}
           {loginErr && <p className="text-sm font-semibold text-shop-red">{tr(loginErr)}</p>}
           <button className="shop-btn shop-btn-primary w-full">{tr("Log in")}</button>
-        </form>
+        </form>)}
         <p className="text-xs text-shop-muted">{tr("Or use the full")}{" "}<Link href="/auth/sign-in" className="text-shop-purple font-semibold underline">{tr("workspace sign-in page")}</Link>.</p>
       </div>);
     }
@@ -200,6 +291,11 @@ export default function MyAccount({ initialTicketId }: { initialTicketId?: numbe
               <span className="text-shop-muted">{tr("Mobile number")} <span className="text-shop-red">*</span></span>
               <input className="shop-input mt-1" dir="ltr" inputMode="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} required/>
             </label>
+            <label className="block">
+              <span className="text-shop-muted">{tr("Current password")}</span>
+              <input className="shop-input mt-1" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)}/>
+            </label>
+            <p className="text-xs text-shop-muted">{tr("Required for accounts that have a password. Passwordless mobile-only accounts may leave it blank.")}</p>
             <p className="text-xs text-shop-muted">{tr("Changing your mobile also changes your username. Sign in with the new number afterwards.")}</p>
             {mobileMsg && <p className={`text-sm font-semibold ${mobileErr ? "text-shop-red" : "text-shop-green"}`}>{tr(mobileMsg)}</p>}
             <button className="shop-btn shop-btn-primary" type="submit">{tr("Save mobile")}</button>
@@ -207,5 +303,7 @@ export default function MyAccount({ initialTicketId }: { initialTicketId?: numbe
           <TelegramIdentity />
           <p className="text-xs text-shop-muted pt-2">{tr("Profile fields are managed on your workspace")}{" "}<Link href="/studio/profile" className="text-shop-purple underline">{tr("profile screen")}</Link>.</p>
         </div>)}
+
+      {tab === "Security" && <TwoFactorCard variant="shop" userRole={u.role} defaultPhone={mobile}/>}
     </div>);
 }

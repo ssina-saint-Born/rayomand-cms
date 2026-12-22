@@ -297,7 +297,11 @@ Forwarding headers are ignored unless the operator configures `RAYOMAND_TRUSTED_
 
 | Operation | Request | Success | Important behavior |
 | --- | --- | --- | --- |
-| `POST /api/auth/login` | `{username, password}` | `{user: User}` | Username/email input supported by authentication; sets session cookie; incorrect credentials 401 |
+| `POST /api/auth/login` | `{username, password, second_factor?}` | `{user: User}` | Username/email input supported by authentication; sets session cookie; incorrect credentials 401. When the account carries a second factor, the 401 body carries `requires_second_factor: true` and `method: "totp" | "sms"`: TOTP expects `second_factor` on retry (no challenge token), SMS also returns `challenge_token`, `masked_phone` and `expires_in_seconds` for the staged flow |
+| `POST /api/auth/2fa/verify` | `{challenge_token, code}` | `{user: User}` | Finishes a staged SMS second-factor login; accepts the 6–8 digit SMS code or a recovery code; 400 invalid, 410 expired, 429 too many attempts; no session is ever created on an error path |
+| `GET /api/security/2fa` | No body | `{enabled, method, hasPasskeys, recoveryCodesLeft, enrolledAt, maskedPhone?}` | Current second-factor state of the signed-in account |
+| `POST /api/security/2fa` | `{action: "enroll", method: "totp" \| "sms", phone?}` or `{action: "disable", password?}` | `{secret, uri, step, digits}` / `{challenge_token, masked_phone, expires_in_seconds}` / `{enabled: false}` | TOTP enrollment stays role-gated; SMS enrollment is an opt-in any signed-in user may take; disabling re-proves the password when the account has one; 429 carries `retry_after_seconds` |
+| `PUT /api/security/2fa` | `{code, method: "totp"}` or `{code, method: "sms", challenge_token}` | `{enabled: true, method, recovery_codes[8]}` | Confirms possession and turns the factor on; the eight recovery codes are shown exactly once |
 | `GET /api/auth/me` | No body | `{user: User \| null}` | Anonymous response is 200 with `user: null` |
 | `POST /api/auth/logout` | No required body | `{loggedOut: true}` | Removes current session and clears its cookie |
 | `POST /api/auth/register` | `{username, email, password, ref?}` | `{id, username}`, 201 | Requires `users_can_register`; password at least 12 characters; only subscriber/customer role, never trust a submitted role; optional referral code |
@@ -306,6 +310,8 @@ Forwarding headers are ignored unless the operator configures `RAYOMAND_TRUSTED_
 | `POST /api/auth/setup` | `{setup_token, username, email, password, site_title?}` | `{id, username}`, 201 | Bootstrap only; requires the private server `SETUP_TOKEN`; first administrator creation protected by transaction/advisory lock |
 
 First-owner setup is not a feature to embed in a public theme's configuration. Do not distribute the setup token. Once users exist, setup cannot create another owner.
+
+The unauthenticated `PATCH /api/security/2fa` verification endpoint was removed: it was an unthrottled oracle for burning TOTP/recovery codes of any account. Second factors are proven only inside the login flows and via `POST /api/auth/2fa/verify` for staged SMS logins. Do not build a verification form against the old PATCH route.
 
 Registration accepts an optional `ref` code. The existing sign-in page reads
 `?ref={code}` and submits it as JSON `ref` during registration. Attribution runs
@@ -1585,6 +1591,10 @@ These are for the CMS administration or a deliberately authorized management cli
 | `/api/commerce/sms/send` | GET, POST | Editor+ | Send context and SMS dispatch |
 | `/api/commerce/sms/archive` | GET, POST, DELETE | Editor+ | SMS archive, retry/send operations and deletion |
 
+**Unified provider override:** when the Unified SMS Provider (section 12.9) is enabled and configured, Commerce SMS sends automatically route through it regardless of the legacy gateway selected in these settings. The legacy gateway fields below remain the fallback for installs that have not enabled the unified provider.
+
+**Phone rules under auto-routing:** when Unified Provider auto-routing is active, every recipient passes through the strict E.164 mobile rules in `lib/sms/phone.ts`. Iranian landlines (for example `021...`) and local numbers without a configured `defaultCountryCode` are rejected fail-closed; they are not sent through the legacy Commerce gateway.
+
 **Product-write fields:** `type,parent_id,name,slug,description,short_description,status,sku,regular_price,sale_price,price,stock_status,stock_quantity,manage_stock,virtual,downloadable,featured,catalog_visibility,weight,images,attributes,default_attributes,children,files,download_limit,download_expiry,tax_status,categories,tags`.
 
 Categories/tags here accept arrays of numeric IDs, `{id}` objects or `{name}` objects; named terms can be created under product taxonomy. This differs from publishing `category_ids`/`tag_ids`. Variations are created/patched as separate product records with `type="variation"` and `parent_id`; posting a guessed `variations` array does not automatically persist all children.
@@ -1643,16 +1653,70 @@ Rayomand Login adds passwordless and password authentication on top of the exist
 | `/api/access/login/otp` | POST | Public | `{jwt, code}` → `{user_id, ...}`; verifies the OTP bound to `jwt`, creates the account on first login, sets session |
 | `/api/access/auth/forgot/verify` | POST | Public | `{jwt, code}` → `{jwt, reset_key}`; marks the OTP verified and issues a single-use reset key |
 | `/api/access/auth/forgot/change` | POST | Public | `{jwt, reset_key, password_1, password_2}` → success; sets the new password and logs in; reset key is single-use |
-| `/api/access/account/mobile` | GET, POST | Current session | GET → `{mobile}`; POST `{mobile}` validates/unblocks/uniqueness and renames the username; changing it requires re-login |
+| `/api/access/account/mobile` | GET, POST | Current session | GET → `{mobile}`; POST `{mobile, current_password?}` validates/unblocks/uniqueness and renames the username; changing it requires re-login. Accounts with a password must re-prove `current_password` (403 when wrong); a 409 is returned while SMS second factor is active — disable it first |
 | `/api/access/account/telegram` | DELETE | Current session | Unlink Telegram; returns 409 if no password and no email sign-in would remain |
 | `/api/access/account/telegram/link` | GET, POST | Current session | Inspect the linked identity or link/refresh it using `{initData}` with replay/conflict checks |
-| `/api/access/settings` | GET, POST, PUT | Administrator | GET `{sections, gateways}`; POST `{sections, gateways}` merges access/SMS settings and mirrors core registration/role options; PUT `{action:"test_sms"|"test_channel", identifier, channel?}` sends a test code |
+| `/api/access/settings` | GET, POST, PUT | Administrator | GET `{sections, gateways}`; POST `{sections, gateways}` merges access/SMS settings and mirrors core registration/role options; PUT `{action:"test_sms"|"test_channel", identifier, channel?}` sends a fixed connectivity test (test_sms) or a channel dispatch test (test_channel); no OTP code is generated into, or echoed back from, the response |
 | `/api/access/blocks` | GET, POST | Administrator | GET `page,per_page` → `{blocks,total,pages}`; POST `{action:"add",identifier}` or `{action:"delete",block_id}`; system blocks (`blocked_by` null) cannot be deleted |
 | `/api/access/users` | GET | Administrator | `page,per_page,search` → `{users,total,pages}`; each user includes `mobile` |
 | `/api/access/export/excel` | GET | Administrator | XLSX download (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`) with RTL sheet, frozen header, Persian labels |
 | `/api/access/export/vcf` | GET | Administrator | `text/vcard` download of users that have a mobile |
 
 **Checkout coupling:** `general.commerce_checkout_registration_required` drives guest checkout. `no` allows guest orders without an account; `yes_automatic` creates a customer from the billing details and requires a valid Iranian mobile (`billing.phone`), rejecting a mobile/email that already has an account; `yes_redirect` refuses anonymous checkout and requires sign-in first. In every mode `billing.phone` is validated and normalized to `+98…` before being stored on the order, the profile and the account.
+
+### 12.9 Unified SMS Hub Protocol v1
+
+The SMS Hub is a language-agnostic, framework-agnostic HTTP/JSON protocol (Steps 2A–2C) so any frontend in any language can drive OTP and transactional notification flows. Administrators configure it under Studio → SMS Platform → SMS Hub; the Unified SMS Provider underneath it may be a REST/form/SOAP gateway or a legacy bridge.
+
+**Envelope.** Every hub endpoint answers with the same two shapes; `protocol_version` is the stable string `"1"`:
+
+- Success: `{ ok: true, protocol_version: "1", code, data }`
+- Error: `{ ok: false, protocol_version: "1", code, message_key, error, retry_after_seconds? }`
+
+Codes are stable snake_case so clients localize on their own side. Raw OTP codes, provider secrets/URLs and unmasked phone numbers never leave the server; responses only ever contain masked numbers (the canonical E.164 stays inside the signed `verification_token`).
+
+**Recipient validation.** When the Unified Provider is enabled (auto-routing), recipient numbers pass through the strict E.164 mobile rules in `lib/sms/phone.ts`: Iranian landlines (for example `021...`) and local numbers without a configured `defaultCountryCode` are rejected fail-closed, and the batch reports those entries as failed instead of dropping them silently.
+
+| Path | Methods | Auth | Request → success |
+| --- | --- | --- | --- |
+| `/api/sms/hub/capabilities` | GET | Public | No body → `{enabled, provider_configured, purposes:{<purpose>:{enabled}}, otp:{length, ttl_seconds, resend_cooldown_seconds}, max_recipients_per_batch, max_message_length, auth_modes}` |
+| `/api/sms/hub/otp/send` | POST | Browser session or scoped Bearer (below) | `{purpose, phone, vars?}` → `{purpose, masked_phone, challenge_token, expires_in_seconds}`; anti-enumeration may answer with an identical decoy challenge for accounts that do not exist |
+| `/api/sms/hub/otp/verify` | POST | Same identity as the send | `{purpose, challenge_token, code}` (6–8 digits) → `{verified: true, purpose, masked_phone, verification_token, expires_in_seconds, reset_ticket?}`; `reset_ticket` only for `password_reset`. The raw E.164 phone is never returned in the JSON body; it is carried strictly inside the signed server-side `verification_token` |
+| `/api/sms/hub/send` | POST | Scoped Bearer or staff session | `{to, message, title?, templateId?, vars?, sender?, sensitive?}`; `to` is one number or an array up to `max_recipients_per_batch` → `{sent, failed, results:[{mobile, ok, error?}]}` |
+| `/api/sms/hub/config` | GET, PUT | Administrator | GET → `{data:{config}}`; PUT takes the raw `SmsHubConfig` and answers `{data:{config}}` |
+
+**Auth modes.**
+
+- Browser: `GET /api/csrf` → send the `x-csrf-token` header with the `rm_session` cookie; when `require_client_token_for_browser` is on, the signed `access_client` device identity (cookie or `x-rm-access-client` header) is also required, and the challenge is bound to that device and IP.
+- Server-to-server: `Authorization: Bearer rma_…` API tokens with scopes `sms:otp` (OTP send/verify), `sms:notify` (notification send) or `sms:write` (both). A missing scope is `forbidden_scope`; an unknown/expired token is `unauthorized`.
+
+**Purposes.** `signup`, `login`, `password_reset`, `phone_verify` are the public OTP purposes. `two_factor` is internal-only: it is invoked by the login second-factor flows (`/api/auth/login`, `/api/security/2fa`) and can never be requested through the public `otp/send` endpoint. `notification` policy drives `/api/sms/hub/send`.
+
+**Partial failure (207).** When at least one recipient is reached and at least one is not, the hub answers HTTP 207 with `ok: false`, `code: "partial_failure"` and `data: {sent, failed, results:[{mobile, ok, error?}]}`. Treat 207 as "delivered partially", never as full success.
+
+**Stable error codes.** `invalid_request` 400, `invalid_phone` 400, `challenge_invalid` 400, `unauthorized` 401, `hub_disabled` 403, `purpose_disabled` 403, `forbidden_scope` 403, `challenge_expired` 410, `rate_limited` 429, `cooldown_active` 429, `too_many_attempts` 429, `provider_unavailable` 502, `internal_error` 500, `partial_failure` 207. 429 responses also carry `retry_after_seconds` (and the `Retry-After` header where applicable). Localize on `code`/`message_key`, never on the English `error` text.
+
+**Framework-agnostic examples.** Plain HTTP is the whole contract — no SDK is required:
+
+```bash
+# Browser flow: CSRF token, then a login OTP (cookie session + device identity)
+TOKEN=$(curl -s "$BASE/api/csrf" | jq -r .token)
+curl -s -X POST "$BASE/api/sms/hub/otp/send" \
+  -H "Content-Type: application/json" -H "x-csrf-token: $TOKEN" \
+  -b "$COOKIE" \
+  -d '{"purpose":"login","phone":"+989121234567"}'
+# → {"ok":true,"protocol_version":"1","code":"otp_sent","data":{"masked_phone":"0912***4567","challenge_token":"…","expires_in_seconds":180}}
+
+# Server-to-server flow: scoped Bearer token, no CSRF or cookie needed
+curl -s -X POST "$BASE/api/sms/hub/otp/verify" \
+  -H "Content-Type: application/json" -H "Authorization: Bearer rma_…" \
+  -d '{"purpose":"login","challenge_token":"…","code":"123456"}'
+
+# Transactional notification (staff session or sms:notify/sms:write Bearer)
+curl -s -X POST "$BASE/api/sms/hub/send" \
+  -H "Content-Type: application/json" -H "Authorization: Bearer rma_…" \
+  -d '{"to":["+989121234567","+989130000000"],"message":"Your order shipped."}'
+```
 
 ## 13. PostgreSQL schema and relationships
 
@@ -1982,9 +2046,9 @@ Do not claim production security solely because a new theme hides unsafe UI fiel
 | Direct product detail rejects nonpublished products, but still accepts `catalog_visibility=hidden`; variation/grouped hydration includes children without status/visibility filters. | Apply one public visibility policy to direct, metadata, list, and nested reads. |
 | `/api/downloads/token` validates token state and product existence before returning metadata, while `/api/downloads/file` also requires publication. | Use a shared publication/visibility check before metadata delivery. |
 | HTML sanitizer is regex-based | Vetted parser sanitizer, safe URL validation and an appropriate CSP; safe fallback before enabling HTML |
-| Most mutation routes lack a uniform CSRF/origin-validation layer; SameSite=Lax alone is not a complete documented CSRF strategy | Add and test same-origin/CSRF defenses across state-changing endpoints; setup's Origin check is not global middleware |
+| CSRF is enforced globally: `middleware.ts` runs `csrfGuard` from `lib/security/csrf.ts` (double-submit `x-csrf-token` header issued by `GET /api/csrf`) on state-changing `/api/` requests; public auth routes (login/OTP/setup) are deliberately exempt | Keep the exemption list minimal and test every new state-changing route against `csrfGuard` |
 | Cart cookie currently lacks Secure | Harden production cookie transport with HTTPS/Secure; preserve HttpOnly and scoped forwarding |
-| No general request-rate/bot limiter exists. Scoped controls already cover OTP issuance/verification, contact submission, payment attempts, and download business quotas. | Add shared controls for password authentication, comments, reviews, newsletter/capture, and download issuance. |
+| A global fixed-window limiter runs in `middleware.ts` via `lib/security/rate-limit.ts`: `auth` 20/min covering `/api/auth/`, `/api/access/` and `/api/sms/hub/otp/`; `write` 120/min; `read` 600/min; MCP `Bearer rma_…` 60/min (`RAYOMAND_MCP_RATE_PER_MIN`). State is per runtime instance, not shared across load-balanced nodes. | Move the window counters to a shared store when running multiple instances; keep the scoped OTP controls as defense in depth. |
 | Overloaded term relation IDs and broad deletion risk | Taxonomy-scoped deletion and/or reviewed namespace migration |
 | Download grants persist array indexes into mutable `products.files`; ZIP silently omits unreadable selected members and consumes their grants when another member succeeds. | Bind tokens to immutable file IDs/versions and make selected-set ZIP delivery all-or-nothing. |
 | Next middleware denies direct `/downloads/*`, and the bundled `next start` path preserves that boundary. Protected files still reside under `public/downloads`, so any static/proxy service serving that root directly bypasses application authorization. Localized `/{lang}/downloads/*` rewrite paths also need testing. | Preserve denial at every layer, close localized rewrite paths, and move protected goods outside generic public roots. |

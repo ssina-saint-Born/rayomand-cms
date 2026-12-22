@@ -31,7 +31,7 @@ function gatewayEncryptionKey(): Buffer {
     return createHash("sha256").update("gateway-envelope:" + material).digest();
 }
 
-function sealGatewaySecret(plain: string): string {
+export function sealGatewaySecret(plain: string): string {
     if (!plain) return "";
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", gatewayEncryptionKey(), iv);
@@ -40,7 +40,7 @@ function sealGatewaySecret(plain: string): string {
     return ["v1", iv.toString("base64"), tag.toString("base64"), enc.toString("base64")].join(":");
 }
 
-function openGatewaySecret(sealed: string): string {
+export function openGatewaySecret(sealed: string): string {
     if (!sealed) return "";
     const parts = sealed.split(":");
     if (parts.length !== 4 || parts[0] !== "v1") {

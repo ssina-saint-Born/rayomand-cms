@@ -2,8 +2,9 @@
 import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { api } from "@/lib/client";
-import { Spinner } from "@/components/admin/ui";
+import { Notice, Spinner } from "@/components/admin/ui";
 import { ErrorNote, L, OkNote, Toggle, ShopHeader } from "./shared";
 
 export interface SmsSettingsBundle {
@@ -83,6 +84,24 @@ export default function ShopSmsSettings() {
     const [msg, setMsg] = useState("");
     const [busy, setBusy] = useState(false);
     const [dirty, setDirty] = useState(false);
+    // Non-blocking probe: when the Unified SMS Provider is active it silently
+    // overrides these legacy gateways, so surface a notice. 401/403 (non-admin
+    // editors) are ignored quietly and Commerce save/load stays untouched.
+    const [unifiedActive, setUnifiedActive] = useState(false);
+    useEffect(() => {
+        (async () => {
+            try {
+                const base = process.env.NEXT_PUBLIC_CMS_BASE_PATH ?? "";
+                const res = await fetch(`${base}/api/sms/provider`);
+                if (!res.ok)
+                    return;
+                const body = await res.json().catch(() => null);
+                if (body?.config?.enabled && body?.configured)
+                    setUnifiedActive(true);
+            }
+            catch { /* silent by design */ }
+        })();
+    }, []);
 
     if (!bundle)
         return error ? <ErrorNote error={error}/> : <Spinner label={tr("Loading SMS settings…")}/>;
@@ -116,6 +135,12 @@ export default function ShopSmsSettings() {
     const admin = bundle.adminStatuses;
     return (<div className="space-y-4">
       <ShopHeader title={tr("SMS notifications")} sub={tr("Gateways, per-status message texts, manager alerts and the product newsletter.")}/>
+      {unifiedActive && (
+        <Notice type="info">
+          <span>{tr("The Unified SMS Provider is currently active and automatically overrides the legacy Commerce SMS gateways below.")}</span>{" "}
+          <Link href="/studio/sms/provider" className="underline font-semibold">{tr("Open Unified SMS Provider settings")}</Link>
+        </Notice>
+      )}
       <ErrorNote error={error}/>
       <OkNote msg={msg}/>
 

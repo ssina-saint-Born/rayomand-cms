@@ -1,9 +1,13 @@
 import { readBody } from "@/lib/api";
 import { currentUser } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { verifyPassword } from "@/lib/password";
 import { accessOk, accessFail } from "@/lib/access/api";
 import { Identifier } from "@/lib/access/identifier";
 import { isBlocked } from "@/lib/access/firewall";
+import { hasPasswordMarker } from "@/lib/access/messages";
 import { getByMobile, setUserMobile, getMobile, updateUserMobileUsername } from "@/lib/access/users";
+import { twoFactorStatus } from "@/lib/security/two-factor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +44,23 @@ export async function POST(req: Request) {
     const current = await getMobile(user.id);
     if (current === identifier.getValue())
         return accessOk("تلفن همراه تغییری نکرد.", { mobile: current });
+
+    // Step 2B — SMS 2FA stays bound strictly to the sealed enrolled phone in
+    // two_factor_secrets; changing users.mobile must never silently redirect
+    // it. Reject while SMS 2FA is active: disable it first, then change.
+    const factor = await twoFactorStatus(user.id);
+    if (factor.enabled && factor.method === "sms")
+        return accessFail("برای تغییر تلفن همراه، ابتدا ورود دومرحله‌ای پیامکی را غیرفعال کنید.", {}, 409);
+
+    // Password-bearing accounts must re-prove the password, so a hijacked
+    // session cannot swap the phone (and with it every mobile-keyed identity).
+    // Mobile-only NO_PASSWORD_ accounts have no password to re-prove.
+    const row = (await getDb().one("SELECT password_hash FROM users WHERE id=$1", user.id)) as { password_hash: string } | undefined;
+    if (hasPasswordMarker(row?.password_hash)) {
+        const password = String(body.current_password ?? "");
+        if (!password || !verifyPassword(password, row!.password_hash))
+            return accessFail("رمز عبور فعلی معتبر نمی‌باشد.", {}, 403);
+    }
 
     await setUserMobile(user.id, identifier.getValue());
     const target = identifier.getValue().replace(/[^a-zA-Z0-9]/g, "").toLowerCase();

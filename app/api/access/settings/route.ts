@@ -4,13 +4,14 @@ import { accessOk, accessFail } from "@/lib/access/api";
 import { getAccessSection, setAccessSection, ACCESS_SECTIONS } from "@/lib/access/settings";
 import { getGatewayOptions, setGatewayOption } from "@/lib/access/gateways";
 import { Identifier } from "@/lib/access/identifier";
-import { generateCode } from "@/lib/access/otp";
-import { sendOtp, sendTestSms } from "@/lib/access/channels";
+import { sendTestSms, sendTestEmail, sendTestBale } from "@/lib/access/channels";
+import { maskPhone } from "@/lib/sms/phone";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const GATEWAYS = ["logger", "kavenegar", "maxsms", "melipayamak", "iranpayamak", "panelchi", "pwsms"];
+const TEST_CHANNELS = ["sms", "email", "call", "bale"];
 
 export async function GET() {
     const { res } = await auth("administrator");
@@ -76,10 +77,11 @@ export async function PUT(req: Request) {
         const identifier = new Identifier(String(body.identifier ?? ""));
         if (!identifier.isMobile())
             return accessFail("تلفن همراه معتبر نمی‌باشد.");
-        const code = await generateCode();
         try {
-            await sendTestSms(identifier.getValue(), code);
-            return accessOk(`کد تایید «${code}» با موفقیت پیامک شد.`);
+            // Step 2B — a fixed connectivity test message; no OTP code is
+            // generated and nothing sensitive is echoed back to the browser.
+            await sendTestSms(identifier.getValue());
+            return accessOk(`پیامک آزمایشی به ${maskPhone(identifier.getValue())} ارسال شد.`);
         }
         catch (e) {
             return accessFail((e as Error).message);
@@ -89,14 +91,27 @@ export async function PUT(req: Request) {
     if (action === "test_channel") {
         const identifier = new Identifier(String(body.identifier ?? ""));
         const channel = String(body.channel || "sms");
-        if (!identifier.isValid())
-            return accessFail("ایمیل یا تلفن همراه معتبر نمی‌باشد.");
-        const code = await generateCode();
+        if (!TEST_CHANNELS.includes(channel))
+            return accessFail("کانال معتبر نمی‌باشد.");
+        if (channel === "call")
+            return accessFail("تست کانال تماس صوتی پشتیبانی نمی‌شود؛ تماس صوتی فقط برای ارسال کد ورود استفاده می‌شود.");
+        if (channel === "email") {
+            if (!identifier.isEmail())
+                return accessFail("ایمیل معتبر نمی‌باشد.");
+        }
+        else if (!identifier.isMobile()) {
+            return accessFail("تلفن همراه معتبر نمی‌باشد.");
+        }
         try {
-            const result = await sendOtp(0, identifier.getValue(), code, { [channel]: false });
-            if (!result.sent.length)
-                throw new Error("خطایی در زمان ارسال کد تایید رخ داده است.");
-            return accessOk(`کد تایید «${code}» از طریق ${channel} ارسال شد.`);
+            // Non-auth connectivity tests only: no OTP code is generated,
+            // stored or echoed for any channel.
+            if (channel === "sms")
+                await sendTestSms(identifier.getValue());
+            else if (channel === "email")
+                await sendTestEmail(identifier.getValue());
+            else
+                await sendTestBale(identifier.getValue());
+            return accessOk(`پیام آزمایشی از طریق ${channel} ارسال شد.`);
         }
         catch (e) {
             return accessFail((e as Error).message);

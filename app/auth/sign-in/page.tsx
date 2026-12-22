@@ -9,7 +9,7 @@ import BrandMark from "@/components/BrandMark";
 import LanguageSwitch from "@/components/LanguageProvider";
 import PasswordMeter from "@/components/PasswordMeter";
 
-type Step = "identifier" | "password" | "otp" | "forgot" | "change" | "setup" | "register";
+type Step = "identifier" | "password" | "otp" | "forgot" | "change" | "setup" | "register" | "sms2fa";
 
 interface AuthData {
     has_password?: boolean;
@@ -22,6 +22,16 @@ interface AuthData {
 
 const digitsOnly = (v: string) => v.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\D/g, "");
 
+// Raw fetch because the shared api() helper collapses non-2xx bodies into a
+// bare Error, while the staged 2FA challenge payload only exists on the 401
+// body. Both login endpoints are CSRF-exempt public auth routes.
+const BASE_PATH: string = process.env.NEXT_PUBLIC_CMS_BASE_PATH ?? "";
+async function postLoginJson(path: string, payload: Record<string, unknown>): Promise<{ status: number; data: any }> {
+    const res = await fetch(`${BASE_PATH}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+}
+
 export default function LoginPage() {
     const { t: tr } = useI18n();
     const router = useRouter();
@@ -30,6 +40,7 @@ export default function LoginPage() {
     const [identifier, setIdentifier] = useState("");
     const [password, setPassword] = useState("");
     const [secondFactor, setSecondFactor] = useState("");
+    const [smsChallenge, setSmsChallenge] = useState<{ challenge_token: string; masked_phone: string } | null>(null);
     const [code, setCode] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
@@ -37,7 +48,7 @@ export default function LoginPage() {
     const [resetKey, setResetKey] = useState("");
     const [jwt, setJwt] = useState("");
     const [message, setMessage] = useState("");
-    const [codeLength, setCodeLength] = useState(4);
+    const [codeLength, setCodeLength] = useState(6);
     const [ttl, setTtl] = useState(0);
     const [backUrl, setBackUrl] = useState("");
     const [setupToken, setSetupToken] = useState("");
@@ -46,6 +57,10 @@ export default function LoginPage() {
     const [username, setUsername] = useState("");
     const [canRegister, setCanRegister] = useState(false);
     const [referralCode, setReferralCode] = useState("");
+    // Set when /api/auth/login answers 401 requires_second_factor with
+    // method "totp": the user stays on this step and the second-factor input
+    // appears instead of a generic error.
+    const [core2fa, setCore2fa] = useState(false);
 
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -70,7 +85,7 @@ export default function LoginPage() {
     }, [ttl, step]);
 
     useEffect(() => {
-        if (step === "otp") codeRef.current?.focus();
+        if (step === "otp" || step === "sms2fa") codeRef.current?.focus();
     }, [step]);
 
     async function authenticate(extra: Record<string, any> = {}, nextStep?: Step) {
@@ -105,9 +120,28 @@ export default function LoginPage() {
     async function submitPassword(e: React.FormEvent) {
         e.preventDefault(); setError(""); setBusy(true);
         try {
-            await api("/api/access/login/password", { method: "POST", body: JSON.stringify({ identifier, password, second_factor: secondFactor }) });
-            finish();
+            const { data } = await postLoginJson("/api/access/login/password", { identifier, password, second_factor: secondFactor });
+            if (data?.success) { finish(); return; }
+            const d = data?.data || {};
+            if (d.requires_second_factor && d.challenge_token) {
+                setSmsChallenge({ challenge_token: String(d.challenge_token), masked_phone: String(d.masked_phone || "") });
+                setCode(""); setStep("sms2fa"); setBusy(false); return;
+            }
+            setError(String(data?.message || "Something went wrong")); setBusy(false);
         } catch (err: any) { setError(err.message || "Something went wrong"); setBusy(false); }
+    }
+
+    async function submitSms2fa(e?: React.FormEvent) {
+        e?.preventDefault(); setError(""); setBusy(true);
+        try {
+            const data = await api<{ user?: unknown }>("/api/auth/2fa/verify", {
+                method: "POST",
+                body: JSON.stringify({ challenge_token: smsChallenge?.challenge_token || "", code }),
+            });
+            if (data?.user) { finish(); return; }
+            setError("Something went wrong"); setCode("");
+        } catch (err: any) { setError(err.message || "Something went wrong"); setCode(""); }
+        setBusy(false);
     }
 
     async function submitOtp(e?: React.FormEvent, submitted?: string) {
@@ -149,11 +183,24 @@ export default function LoginPage() {
     async function submitCore(e: React.FormEvent) {
         e.preventDefault(); setError(""); setBusy(true);
         try {
-            await api(`/api/auth/${step === "setup" ? "setup" : "login"}`, {
-                method: "POST",
-                body: JSON.stringify({ username, password, email, setup_token: setupToken, site_title: siteTitle }),
+            const { status, data } = await postLoginJson(`/api/auth/${step === "setup" ? "setup" : "login"}`, {
+                username, password, email, setup_token: setupToken, site_title: siteTitle,
+                ...(secondFactor ? { second_factor: secondFactor } : {}),
             });
-            finish();
+            if (status >= 200 && status < 300) { finish(); return; }
+            if (data?.requires_second_factor && data.challenge_token) {
+                setSmsChallenge({ challenge_token: String(data.challenge_token), masked_phone: String(data.masked_phone || "") });
+                setCode(""); setStep("sms2fa"); setBusy(false); return;
+            }
+            if (data?.requires_second_factor && data.method === "totp") {
+                // No challenge token: TOTP is pending. Keep the user on this
+                // step with the second-factor input instead of an error.
+                setCore2fa(true);
+                setError(String(data?.error || data?.message_key || ""));
+                setBusy(false);
+                return;
+            }
+            setError(String(data?.error || data?.message_key || "Something went wrong")); setBusy(false);
         } catch (err: any) { setError(err.message || "Something went wrong"); setBusy(false); }
     }
 
@@ -190,6 +237,7 @@ export default function LoginPage() {
     const title =
         step === "setup" ? tr("Your own beginning.")
         : step === "password" ? tr("Enter your password.")
+        : step === "sms2fa" ? tr("Enter the code.")
         : step === "otp" ? tr("Enter the code.")
         : step === "forgot" ? tr("Reset your password.")
         : step === "change" ? tr("Choose a new password.")
@@ -224,6 +272,11 @@ export default function LoginPage() {
         <div><label htmlFor="login-username" className="block text-sm font-medium text-rm-text mb-2">{tr("Username")}</label><input id="login-username" className="rm-input" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /></div>
         <div><label htmlFor="login-email" className="block text-sm font-medium text-rm-text mb-2">{tr("Email")}</label><input id="login-email" type="email" className="rm-input" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required /></div>
         <div><label htmlFor="login-password" className="block text-sm font-medium text-rm-text mb-2">{tr("Password")}</label><input id="login-password" type="password" className="rm-input" value={password} onChange={e => setPassword(e.target.value)} minLength={12} autoComplete="new-password" required /></div>
+        {core2fa && <div>
+          <label htmlFor="ry-core-second-factor" className="block text-sm font-medium text-rm-text mb-2">{tr("Second factor code")}</label>
+          <input id="ry-core-second-factor" type="text" className="rm-input tracking-[0.3em] text-center" value={secondFactor} onChange={e => setSecondFactor(e.target.value.replace(/[^0-9A-Za-z-]/g, "").slice(0, 12))} autoComplete="one-time-code" maxLength={12} dir="ltr" placeholder="••••••" required />
+          <p className="text-xs text-rm-muted mt-2">{tr("Enter the 6-digit code from your authenticator app, or a recovery code.")}</p>
+        </div>}
         <button type="submit" disabled={busy || checking} className="rm-btn rm-btn-primary w-full">{checking ? tr("Checking database…") : busy ? tr("Please wait…") : tr("Create workspace")}</button>
       </form>}
 
@@ -260,8 +313,8 @@ export default function LoginPage() {
         </div>
         <div>
           <label htmlFor="ry-second-factor" className="block text-sm font-medium mb-2">{tr("Authenticator code (if enabled)")}</label>
-          <input id="ry-second-factor" type="text" inputMode="numeric" className="rm-input tracking-[0.3em] text-center" value={secondFactor} onChange={e => setSecondFactor(e.target.value.replace(/\D/g, ""))} autoComplete="one-time-code" maxLength={10} dir="ltr" placeholder="••••••" />
-          <p className="text-xs text-rm-muted mt-2">{tr("Leave empty unless this account uses an authenticator app. A recovery code also works.")}</p>
+          <input id="ry-second-factor" type="text" className="rm-input tracking-[0.3em] text-center" value={secondFactor} onChange={e => setSecondFactor(e.target.value.replace(/[^0-9A-Za-z-]/g, "").slice(0, 12))} autoComplete="one-time-code" maxLength={12} dir="ltr" placeholder="••••••" />
+          <p className="text-xs text-rm-muted mt-2">{tr("Leave empty unless this account uses an authenticator app or SMS. A recovery code also works.")}</p>
         </div>
         <button type="submit" disabled={busy || !password} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Sign in")}</button>
         <div className="flex flex-col gap-2 text-sm">
@@ -273,13 +326,23 @@ export default function LoginPage() {
       {(step === "otp" || step === "forgot") && <form onSubmit={step === "forgot" ? submitForgot : submitOtp} className="space-y-5">
         <div>
           <label htmlFor="ry-code" className="block text-sm font-medium text-rm-text mb-2">{tr("Verification code")}</label>
-          <input id="ry-code" ref={codeRef} className="rm-input text-center tracking-[0.4em]" inputMode="numeric" dir="ltr" autoComplete="one-time-code" maxLength={codeLength} value={code} onChange={e => { const v = digitsOnly(e.target.value).slice(0, codeLength); setCode(v); if (v.length === codeLength) setTimeout(() => (step === "forgot" ? submitForgot(undefined, v) : submitOtp(undefined, v)), 50); }} required />
+          <input id="ry-code" ref={codeRef} className="rm-input text-center tracking-[0.4em]" inputMode="numeric" dir="ltr" autoComplete="one-time-code" maxLength={8} value={code} onChange={e => setCode(digitsOnly(e.target.value).slice(0, 8))} required />
         </div>
         <button type="submit" disabled={busy || code.length < codeLength} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Confirm")}</button>
         <div className="flex items-center justify-between gap-3 text-sm">
           <button type="button" disabled={ttl > 0 || busy} className="text-rm-blue font-medium disabled:text-rm-muted disabled:font-normal" onClick={() => authenticate(step === "forgot" ? { forget: 1, force_otp: 1 } : { force_otp: 1 })}>{ttl > 0 ? tr("Resend in {s}s", { s: ttl }) : tr("Resend code")}</button>
           {step === "otp" && <button type="button" className="text-rm-muted hover:text-rm-blue" onClick={() => setStep("password")}>{tr("Use password instead")}</button>}
         </div>
+      </form>}
+
+      {step === "sms2fa" && smsChallenge && <form onSubmit={submitSms2fa} className="space-y-5">
+        <p className="text-sm text-rm-muted" dir="ltr">{tr("Code sent to {phone}", { phone: smsChallenge.masked_phone })}</p>
+        <div>
+          <label htmlFor="ry-sms-code" className="block text-sm font-medium mb-2">{tr("Verification code")}</label>
+          <input id="ry-sms-code" ref={codeRef} className="rm-input text-center tracking-[0.4em]" inputMode="numeric" dir="ltr" autoComplete="one-time-code" maxLength={8} value={code} onChange={e => setCode(digitsOnly(e.target.value).slice(0, 8))} required />
+          <p className="text-xs text-rm-muted mt-2">{tr("Enter the SMS code to finish signing in.")}</p>
+        </div>
+        <button type="submit" disabled={busy || code.length < codeLength} className="rm-btn rm-btn-primary w-full">{busy ? tr("Please wait…") : tr("Confirm")}</button>
       </form>}
 
       {step === "change" && <form onSubmit={submitChange} className="space-y-5">
@@ -290,7 +353,7 @@ export default function LoginPage() {
 
       <div className="mt-6 flex items-center justify-between gap-4 text-sm">
         <a href="/" className="text-rm-muted hover:text-rm-blue">{tr("← Back to site")}</a>
-        {step !== "identifier" && step !== "setup" && <button className="text-rm-blue font-medium" onClick={() => { setStep("identifier"); setError(""); setCode(""); setMessage(""); setPassword(""); }}>{tr("Start over")}</button>}
+        {step !== "identifier" && step !== "setup" && <button className="text-rm-blue font-medium" onClick={() => { setStep("identifier"); setError(""); setCode(""); setMessage(""); setPassword(""); setSmsChallenge(null); }}>{tr("Start over")}</button>}
       </div>
     </div></main>
   </div>;

@@ -19,7 +19,7 @@ export async function POST(req: Request) {
 
     if (!jwt)
         return accessFail("کد تایید معتبر نمی‌باشد.");
-    if (!/^\d{4,6}$/.test(code))
+    if (!/^\d{6,8}$/.test(code))
         return accessFail("کد وارد شده نامعتبر است.");
 
     try {

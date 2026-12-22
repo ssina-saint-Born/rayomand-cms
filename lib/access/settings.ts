@@ -14,6 +14,20 @@ export const ACCESS_SECTIONS = [
     "advanced",
 ] as const;
 
+// Gateway ids accepted for access OTP SMS. "unified" is the opt-in bridge to
+// the global protocol provider; the default remains "none".
+export const ACCESS_SMS_GATEWAYS = [
+    "none",
+    "logger",
+    "kavenegar",
+    "maxsms",
+    "melipayamak",
+    "iranpayamak",
+    "panelchi",
+    "pwsms",
+    "unified",
+] as const;
+
 const DEFAULTS: Record<string, Record<string, any>> = {
     general: {
         core_users_can_register: true,
@@ -39,7 +53,9 @@ const DEFAULTS: Record<string, Record<string, any>> = {
     },
     advanced: {
         mobile_possible_meta_keys: "digits_phone\ndigits_phone_no",
-        code_length: 4,
+        // Step 2B — the effective floor is 6 digits (see generateCode clamps);
+        // the default matches it so the UI, generator and verifiers agree.
+        code_length: 6,
         default_login_method: "otp",
     },
 };
