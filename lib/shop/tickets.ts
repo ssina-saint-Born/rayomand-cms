@@ -1,6 +1,8 @@
 import { getDb, now, withTransaction } from "../db";
 import { emitNotification, emitStaffNotification } from "../notifications";
 import { ROLE_RANK } from "../types";
+import { notifySubsystemSmsAsync } from "../sms/subsystem-hooks";
+import { redactSecrets } from "../sms/ssrf";
 
 // Support tickets, modeled on a help-desk inbox: a ticket carries a subject,
 // status, priority and optional order link, plus an ordered thread of messages
@@ -227,7 +229,50 @@ export async function createTicket(input: {
         body: "We received your request and will reply soon.",
         url: `/account?ticket=${id}`,
     }).catch(() => {});
+    notifySubsystemSmsAsync({
+        subsystem: "tickets",
+        userId: input.userId,
+        title: "Ticket opened",
+        body: `Ticket #${id}: ${subject.slice(0, 100)} — we received your request.`,
+        eventKey: "ticket.created",
+    });
     return (await getTicket(id))!;
+}
+
+const TICKET_SMS_FANOUT_CAP = 5;
+
+function notifyTicketStaffSmsAsync(ticketId: number, assignedTo: number, subject: string): void {
+    void (async () => {
+        try {
+            let ids: number[] = [];
+            if (assignedTo > 0) {
+                ids = [assignedTo];
+            }
+            else {
+                const rows = await getDb().many(
+                    "SELECT id FROM users WHERE role IN ('administrator','editor') ORDER BY id LIMIT $1",
+                    TICKET_SMS_FANOUT_CAP,
+                );
+                ids = rows
+                    .map((r: any) => Number(r.id))
+                    .filter((n: number) => Number.isInteger(n) && n > 0)
+                    .slice(0, TICKET_SMS_FANOUT_CAP);
+            }
+            const body = `Ticket #${ticketId}: ${subject.slice(0, 100)} — customer replied.`;
+            for (const userId of ids) {
+                notifySubsystemSmsAsync({
+                    subsystem: "tickets",
+                    userId,
+                    title: "Customer replied",
+                    body,
+                    eventKey: "ticket.customer_reply",
+                });
+            }
+        }
+        catch (e: any) {
+            console.error("[rayomand:sms-hooks] ticket staff lookup failed:", redactSecrets(String(e?.message || e || "unknown error")));
+        }
+    })();
 }
 
 export async function addTicketMessage(input: {
@@ -264,6 +309,13 @@ export async function addTicketMessage(input: {
             body: "Support replied to your ticket.",
             url: `/account?ticket=${input.ticketId}`,
         }).catch(() => {});
+        notifySubsystemSmsAsync({
+            subsystem: "tickets",
+            userId: Number(row.user_id),
+            title: "New reply on your ticket",
+            body: `Ticket #${input.ticketId}: ${String(row.subject || "").slice(0, 100)} — support replied.`,
+            eventKey: "ticket.reply",
+        });
     }
     else if (input.authorRole === "customer") {
         const notice = {
@@ -279,6 +331,7 @@ export async function addTicketMessage(input: {
         else {
             void emitStaffNotification(notice).catch(() => {});
         }
+        notifyTicketStaffSmsAsync(input.ticketId, Number(row.assigned_to) || 0, String(row.subject || ""));
     }
     return (await getTicket(input.ticketId))!;
 }

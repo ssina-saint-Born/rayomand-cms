@@ -63,12 +63,23 @@ const PURPOSES: { id: HubPurpose; label: string; hint?: string }[] = [
 // Placeholders allowed inside a hub template (lib/sms/hub-config.ts).
 const TEMPLATE_CHIPS = ["{code}", "{app_name}", "{ttl_minutes}", "{title}", "{message}"];
 
+interface SubsystemHooks {
+    lms: boolean;
+    tickets: boolean;
+    assembly: boolean;
+    lmsRequireExplicitOptIn: boolean;
+}
+
 export default function SmsHubSettings() {
     const { t: tr } = useI18n();
     const [draft, setDraft] = useState<SmsHubConfig | null>(null);
     const [error, setError] = useState("");
     const [msg, setMsg] = useState("");
     const [busy, setBusy] = useState(false);
+    const [hooks, setHooks] = useState<SubsystemHooks | null>(null);
+    const [hooksBusy, setHooksBusy] = useState(false);
+    const [hooksError, setHooksError] = useState("");
+    const [hooksMsg, setHooksMsg] = useState("");
 
     function hubErrorMessage(error: HubErrorPayload | null, status: number): string {
         if (!error)
@@ -93,6 +104,17 @@ export default function SmsHubSettings() {
                 setDraft(res.data.data.config);
             else
                 setError(hubErrorMessage(res.error, res.status));
+        })();
+    }, []);
+
+    useEffect(() => {
+        (async () => {
+            // Hub envelope: { ok, protocol_version, code, data: { hooks } }.
+            const res = await hubFetch<{ data: { hooks: SubsystemHooks } }>("/api/sms/hub/hooks");
+            if (res.ok && res.data?.data?.hooks)
+                setHooks(res.data.data.hooks);
+            else
+                setHooksError(hubErrorMessage(res.error, res.status));
         })();
     }, []);
 
@@ -123,6 +145,26 @@ export default function SmsHubSettings() {
             setError(hubErrorMessage(res.error, res.status));
         }
         setBusy(false);
+    }
+
+    const setHook = (key: keyof SubsystemHooks, value: boolean) =>
+        setHooks((h) => (h ? { ...h, [key]: value } : h));
+
+    async function saveHooks() {
+        if (!hooks)
+            return;
+        setHooksBusy(true);
+        setHooksError("");
+        setHooksMsg("");
+        const res = await hubFetch<{ data: { hooks: SubsystemHooks } }>("/api/sms/hub/hooks", { method: "PUT", body: JSON.stringify(hooks) });
+        if (res.ok && res.data?.data?.hooks) {
+            setHooks(res.data.data.hooks);
+            setHooksMsg(tr("Settings saved."));
+        }
+        else {
+            setHooksError(hubErrorMessage(res.error, res.status));
+        }
+        setHooksBusy(false);
     }
 
     const Field = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
@@ -191,6 +233,50 @@ export default function SmsHubSettings() {
           {numField(tr("Per phone per hour"), tr("1 to 20 codes per phone number each hour."), draft.otp.perPhonePerHour, 1, 20, (v) => setOtp("perPhonePerHour", v))}
           {numField(tr("Per IP per hour"), tr("1 to 50 codes per IP address each hour."), draft.otp.perIpPerHour, 1, 50, (v) => setOtp("perIpPerHour", v))}
         </div>
+      </div>
+
+      <div className="rm-admin-card p-5 space-y-4">
+        <h2 className="font-semibold text-sm text-rm-dark">{tr("Subsystem SMS hooks")}</h2>
+        <p className="text-xs text-rm-muted">{tr("Opt-in SMS notifications for LMS, Tickets and Forum/Assembly. Every hook is off by default.")}</p>
+        <p className="text-xs text-rm-muted">{tr("Hooks only send when the Unified SMS Provider is enabled and configured and the Hub notification purpose is enabled.")}</p>
+        {hooksError && <Notice type="error">{tr(hooksError)}</Notice>}
+        {hooksMsg && <Notice type="success">{hooksMsg}</Notice>}
+        {!hooks && <Spinner label={tr("Loading subsystem hooks…")}/>}
+        {hooks && <>
+          <label className="flex items-start gap-2 text-sm cursor-pointer">
+            <input type="checkbox" className="mt-1" checked={hooks.lms} onChange={(e) => setHook("lms", e.target.checked)}/>
+            <span>
+              {tr("LMS")}
+              <span className="block text-xs text-rm-muted mt-0.5">{tr("Course enrollment, completion, quiz, assignment and certificate events.")}</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm cursor-pointer">
+            <input type="checkbox" className="mt-1" checked={hooks.tickets} onChange={(e) => setHook("tickets", e.target.checked)}/>
+            <span>
+              {tr("Tickets")}
+              <span className="block text-xs text-rm-muted mt-0.5">{tr("New tickets and replies between customers and support staff.")}</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm cursor-pointer">
+            <input type="checkbox" className="mt-1" checked={hooks.assembly} onChange={(e) => setHook("assembly", e.target.checked)}/>
+            <span>
+              {tr("Forum / Assembly")}
+              <span className="block text-xs text-rm-muted mt-0.5">{tr("New discussions, replies and mentions in the assembly forum.")}</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm cursor-pointer border-t border-rm-border pt-3">
+            <input type="checkbox" className="mt-1" checked={hooks.lmsRequireExplicitOptIn} onChange={(e) => setHook("lmsRequireExplicitOptIn", e.target.checked)}/>
+            <span>
+              {tr("Require explicit SMS opt-in for LMS")}
+              <span className="block text-xs text-rm-muted mt-0.5">{tr("When enabled, LMS SMS is sent only when the user has an LMS notification preference row with channel 'sms', the matching trigger, and opt_in = 1. When disabled, LMS SMS is sent unless the user explicitly set opt_in = 0.")}</span>
+            </span>
+          </label>
+          <div>
+            <button type="button" className="rm-btn rm-btn-primary" style={{ background: "#656080", borderColor: "#656080" }} disabled={hooksBusy} onClick={saveHooks}>
+              {hooksBusy ? tr("Saving…") : tr("Save hook settings")}
+            </button>
+          </div>
+        </>}
       </div>
 
       <div className="rm-admin-card p-5 space-y-4">

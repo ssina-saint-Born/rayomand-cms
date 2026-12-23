@@ -84,6 +84,7 @@ export default function ShopSmsSettings() {
     const [msg, setMsg] = useState("");
     const [busy, setBusy] = useState(false);
     const [dirty, setDirty] = useState(false);
+    const [clearSecrets, setClearSecrets] = useState<string[]>([]);
     // Non-blocking probe: when the Unified SMS Provider is active it silently
     // overrides these legacy gateways, so surface a notice. 401/403 (non-admin
     // editors) are ignored quietly and Commerce save/load stays untouched.
@@ -107,10 +108,40 @@ export default function ShopSmsSettings() {
         return error ? <ErrorNote error={error}/> : <Spinner label={tr("Loading SMS settings…")}/>;
 
     const s = bundle.settings;
+    const REDACTED = "__REDACTED__";
     const set = (k: string, v: any) => {
         setDirty(true);
         setBundle((b: any) => ({ ...b, settings: { ...b.settings, [k]: v } }));
     };
+    const isMasked = (v: any) => typeof v === "string" && (v === REDACTED || v === "***");
+    const secretStored = (key: string) => !!s.secret_flags?.[key] || isMasked(s[key]);
+    const secretValue = (key: string) => {
+        const v = s[key];
+        return isMasked(v) ? "" : String(v ?? "");
+    };
+    const setSecret = (key: string, value: string) => {
+        setClearSecrets((list) => list.filter((k) => k !== key));
+        set(key, value);
+    };
+    const toggleClear = (key: string, checked: boolean) => {
+        setClearSecrets((list) => (checked ? Array.from(new Set([...list, key])) : list.filter((k) => k !== key)));
+        if (checked)
+            set(key, "");
+    };
+    const secretField = (key: string, label: string, input: React.ReactNode, hint?: string) => (<div className="block text-sm">
+      <span className="font-semibold text-rm-dark">{tr(label)}</span>
+      {input}
+      {hint && <span className="block text-xs text-rm-muted mt-1">{tr(hint)}</span>}
+      {secretStored(key) && (
+        <label className="flex items-center gap-2 text-xs mt-1 cursor-pointer">
+          <input type="checkbox" checked={clearSecrets.includes(key)} onChange={(e) => toggleClear(key, e.target.checked)}/>
+          {tr("Clear stored value")}
+        </label>
+      )}
+      {secretStored(key) && !clearSecrets.includes(key) && (
+        <span className="block text-xs text-rm-muted mt-1">{tr("Stored securely — leave blank to keep the current value.")}</span>
+      )}
+    </div>);
     const bodyField = (key: string, label: string, hint?: string) => (<L key={key} label={label} hint={hint}>
       <textarea className="rm-input mt-1 font-mono text-xs" rows={5} dir="auto" value={String(s[key] ?? "")} onChange={(e) => set(key, e.target.value)}/>
     </L>);
@@ -120,13 +151,32 @@ export default function ShopSmsSettings() {
         setError("");
         setMsg("");
         try {
-            const next = await api<any>("/api/commerce/sms/settings", { method: "POST", body: JSON.stringify(s) });
-            setBundle((b: any) => ({ ...b, settings: next.settings }));
+            const payload: Record<string, any> = { ...s };
+            delete payload.secret_flags;
+            for (const key of clearSecrets)
+                payload[key] = "";
+            if (clearSecrets.length)
+                payload.clearSecrets = clearSecrets;
+            const base = process.env.NEXT_PUBLIC_CMS_BASE_PATH ?? "";
+            const csrf = await fetch(`${base}/api/csrf`).then((r) => r.json()).catch(() => ({}));
+            const res = await fetch(`${base}/api/commerce/sms/settings`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "x-csrf-token": String(csrf?.token || "") },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+                setError(String(data?.message_key || data?.error || `HTTP ${res.status}`));
+                setBusy(false);
+                return;
+            }
+            setBundle((b: any) => ({ ...b, settings: data.settings }));
+            setClearSecrets([]);
             setDirty(false);
             setMsg("SMS settings saved.");
         }
         catch (e: any) {
-            setError(e.message);
+            setError(e?.message || "Could not save SMS settings.");
         }
         setBusy(false);
     }
@@ -157,8 +207,10 @@ export default function ShopSmsSettings() {
                 </select>
               </L>
               <div className="grid sm:grid-cols-2 gap-3">
-                <L label={tr("Username")}><input className="rm-input mt-1" dir="ltr" value={String(s.sms_gateway_username ?? "")} onChange={(e) => set("sms_gateway_username", e.target.value)}/></L>
-                <L label={tr("Password / API key")}><input className="rm-input mt-1" dir="ltr" type="password" value={String(s.sms_gateway_password ?? "")} onChange={(e) => set("sms_gateway_password", e.target.value)}/></L>
+                {secretField("sms_gateway_username", "Username",
+                  <input className="rm-input mt-1" dir="ltr" placeholder={secretStored("sms_gateway_username") ? tr("Stored — leave blank to keep") : ""} value={secretValue("sms_gateway_username")} onChange={(e) => setSecret("sms_gateway_username", e.target.value)}/>)}
+                {secretField("sms_gateway_password", "Password / API key",
+                  <input className="rm-input mt-1" dir="ltr" type="password" placeholder={secretStored("sms_gateway_password") ? tr("Stored — leave blank to keep") : ""} value={secretValue("sms_gateway_password")} onChange={(e) => setSecret("sms_gateway_password", e.target.value)}/>)}
               </div>
               <L label={tr("Sender number")}><input className="rm-input mt-1" dir="ltr" value={String(s.sms_gateway_sender ?? "")} onChange={(e) => set("sms_gateway_sender", e.target.value)}/></L>
               <Toggle checked={!!s.enable_admin_bar} onChange={(v) => set("enable_admin_bar", v ? 1 : 0)} label="Show a test-send bar to administrators"/>
@@ -170,9 +222,9 @@ export default function ShopSmsSettings() {
                   </select>
                 </L>
               </div>
-              <L label={tr("Custom gateway headers")} hint={tr("One `Header: value` per line.")}>
-                <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" value={String(s.sms_gateway_custom_headers ?? "")} onChange={(e) => set("sms_gateway_custom_headers", e.target.value)}/>
-              </L>
+              {secretField("sms_gateway_custom_headers", "Custom gateway headers",
+                <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" placeholder={secretStored("sms_gateway_custom_headers") ? tr("Stored — leave blank to keep") : ""} value={secretValue("sms_gateway_custom_headers")} onChange={(e) => setSecret("sms_gateway_custom_headers", e.target.value)}/>,
+                'Custom gateway expects a JSON object of headers, e.g. {"X-API-Key": "your-key"}.')}
               <L label={tr("Custom gateway body")} hint={tr("Placeholders: {mobile}, {message}, {sender}.")}>
                 <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" value={String(s.sms_gateway_custom_body ?? "")} onChange={(e) => set("sms_gateway_custom_body", e.target.value)}/>
               </L>
@@ -185,9 +237,9 @@ export default function ShopSmsSettings() {
               <L label={tr("Bot recipients")} hint={tr("Up to five bot UUIDs, one per line (Telegram / Bale).")}>
                 <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" value={String(s.super_admin_bots ?? "")} onChange={(e) => set("super_admin_bots", e.target.value)}/>
               </L>
-              <L label={tr("Super admin bot URL")} hint={tr("Operator-configured bot send endpoint. Leave empty to disable bot messages.")}>
-                <input className="rm-input mt-1" type="url" dir="ltr" value={String(s.super_admin_bot_url ?? "")} onChange={(e) => set("super_admin_bot_url", e.target.value)}/>
-              </L>
+              {secretField("super_admin_bot_url", "Super admin bot URL",
+                <input className="rm-input mt-1" type="url" dir="ltr" placeholder={secretStored("super_admin_bot_url") ? tr("Stored — leave blank to keep") : ""} value={secretValue("super_admin_bot_url")} onChange={(e) => setSecret("super_admin_bot_url", e.target.value)}/>,
+                "Operator-configured bot send endpoint. Leave empty to disable bot messages.")}
               <L label={tr("Notify super admin on these statuses")}>
                 <div className="mt-1"><MultiCheck options={admin} value={statusList(s.super_admin_order_status)} onChange={(v) => set("super_admin_order_status", v)}/></div>
               </L>

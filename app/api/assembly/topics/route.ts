@@ -16,6 +16,7 @@ import { notificationRecipients } from "@/lib/assembly/mentions";
 import { getAssemblySettings } from "@/lib/assembly/settings";
 import { getDb } from "@/lib/db";
 import { absoluteUrl, resolveOrigin } from "@/lib/seo";
+import { notifySubsystemSmsAsync } from "@/lib/sms/subsystem-hooks";
 
 // Non-numeric or missing ids must be rejected by the lookup, not bound as NaN.
 function intOrZero(value: unknown): number {
@@ -121,7 +122,7 @@ export async function POST(req: Request) {
     if (user) {
       const recipients = (await followRecipientIds(user.id, user.id)).map((userId) => ({ userId, email: "" }));
       if (settings.subscriptions && settings.sendSubscriptions) recipients.push(...await subscriptionRecipients("forum", forum.id, user.id));
-      await notifyRecipients(recipients, topic, "followed_topic", `/assembly/t/${topic.slug}`, settings.subscriptions && settings.sendSubscriptions);
+      await notifyRecipients(recipients, topic, "followed_topic", `/assembly/t/${topic.slug}`, settings.subscriptions && settings.sendSubscriptions, undefined, user.id);
     }
     return ok(publicTopic(topic), 201);
   }
@@ -155,10 +156,10 @@ export async function POST(req: Request) {
     if (settings.subscriptions && settings.sendSubscriptions) {
       const recipients = await subscriptionRecipients("topic", topic.id, user.id);
       recipients.push(...(await followRecipientIds(user.id, user.id)).map((userId) => ({ userId, email: "" })));
-      await notifyRecipients(recipients, topic, "followed_reply", permalink, true);
+      await notifyRecipients(recipients, topic, "followed_reply", permalink, true, undefined, user.id);
     } else {
       const recipients = (await followRecipientIds(user.id, user.id)).map((userId) => ({ userId, email: "" }));
-      await notifyRecipients(recipients, topic, "followed_reply", permalink, false);
+      await notifyRecipients(recipients, topic, "followed_reply", permalink, false, undefined, user.id);
     }
     if (settings.mentions && settings.sendMentions) await notifyMentions(String(body.body || ""), user.id, topic.id, topic.title, permalink, origin);
     return ok(publicPost(post), 201);
@@ -409,7 +410,7 @@ function withinWindow(value: string, minutes: number): boolean {
 async function notifyMentions(body: string, authorId: number, topicId: number, topicTitle: string, permalink: string, origin?: string) {
   const recipients = await notificationRecipients(body, authorId);
   const topic = await getTopic(topicId);
-  if (topic) await notifyRecipients(recipients.map((userId) => ({ userId, email: "" })), topic, "mention", permalink, true, origin);
+  if (topic) await notifyRecipients(recipients.map((userId) => ({ userId, email: "" })), topic, "mention", permalink, true, origin, authorId);
 }
 
 async function notifyRecipients(
@@ -419,14 +420,34 @@ async function notifyRecipients(
   permalink: string,
   sendEmail: boolean,
   origin?: string,
+  actorId?: number,
 ) {
   const seen = new Set<string>();
+  const smsSeen = new Set<number>();
+  const SMS_FANOUT_CAP = 5;
+  let smsCount = 0;
+  const smsTitle = type === "mention" ? "You were mentioned" : type === "followed_reply" ? "New reply" : "New discussion";
+  const smsBody = `Topic: ${String(topic?.title || "").slice(0, 120)}`;
   for (const recipient of recipients) {
     const row = recipient.userId > 0
       ? await getDb().one("SELECT id,email,role FROM users WHERE id=$1", recipient.userId)
       : null;
     const email = String(row?.email || recipient.email || "").trim();
     const key = recipient.userId > 0 ? `user:${recipient.userId}` : `email:${email.toLowerCase()}`;
+    if (recipient.userId > 0 && recipient.userId !== actorId && smsCount < SMS_FANOUT_CAP && !smsSeen.has(recipient.userId)) {
+      const smsViewer = row ? viewerFromUser(row as any) : viewerFromUser(null);
+      if (row && (await canAccessTopic(smsViewer, topic))) {
+        smsSeen.add(recipient.userId);
+        smsCount += 1;
+        notifySubsystemSmsAsync({
+          subsystem: "assembly",
+          userId: recipient.userId,
+          title: smsTitle,
+          body: smsBody,
+          eventKey: type,
+        });
+      }
+    }
     if (!email || seen.has(key)) continue;
     const recipientViewer = row ? viewerFromUser(row as any) : viewerFromUser(null);
     if (!(await canAccessTopic(recipientViewer, topic))) continue;

@@ -1,5 +1,6 @@
 import { getAccessSection, setAccessSection } from "./settings";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { redactSecrets, safeFetch, validateOutboundUrl } from "../sms/ssrf";
 
 // Gateway option key. setAccessSection prepends "access_", so this yields the
 // final `access_gateway_<class>` option name.
@@ -119,105 +120,60 @@ export function isPatternMessage(message: string): boolean {
     return String(message || "").startsWith("pattern:");
 }
 
-// Private / reserved IPv4 ranges that must never be reached by outbound calls
-// unless explicitly allowlisted for local testing (via GATEWAY_SSRF_ALLOWLIST).
-const PRIVATE_IPV4_RANGES = [
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "127.0.0.0/8",
-    "169.254.0.0/16",
-    "0.0.0.0/8",
-] as const;
-
-function ipInCidr(ip: string, cidr: string): boolean {
-    const [rangeIp, bits] = cidr.split("/");
-    const mask = parseInt(bits, 10);
-    const ipParts = ip.split(".").map(Number);
-    const rangeParts = rangeIp.split(".").map(Number);
-    if (ipParts.length !== 4 || rangeParts.length !== 4) return false;
-    let ipNum = 0, rangeNum = 0;
-    for (let i = 0; i < 4; i++) {
-        ipNum = (ipNum << 8) + ipParts[i];
-        rangeNum = (rangeNum << 8) + rangeParts[i];
-    }
-    const maskNum = mask === 0 ? 0 : ~((1 << (32 - mask)) - 1);
-    return (ipNum & maskNum) === (rangeNum & maskNum);
-}
-
-async function checkSsrfGuard(url: string): Promise<void> {
-    let parsed: URL;
+// Unified outbound guard: HTTPS-only by default, DNS-resolved IPv4+IPv6
+// private/reserved blocking, userinfo rejection and GATEWAY_SSRF_ALLOWLIST via
+// lib/sms/ssrf.ts (leaf module, no circular import).
+async function checkSsrfGuard(url: string): Promise<URL> {
     try {
-        parsed = new URL(url);
+        return await validateOutboundUrl(url);
     }
-    catch {
-        throw new Error(`آدرس مقصد نامعتبر است: ${url}`);
-    }
-    // Only allow HTTP/HTTPS
-    if (!["http:", "https:"].includes(parsed.protocol)) {
-        throw new Error(`پروتکل نامجاز: ${parsed.protocol}. فقط HTTP و HTTPS مجاز هستند.`);
-    }
-    const hostname = parsed.hostname;
-    // Resolve hostname to IPs
-    const { default: dns } = await import("node:dns/promises");
-    let addresses: string[];
-    try {
-        addresses = await dns.resolve4(hostname);
-    }
-    catch {
-        // If resolution fails, let the fetch fail naturally — don't block on DNS errors.
-        return;
-    }
-    // Check allowlist from env (comma-separated CIDRs or hostnames)
-    const allowlist = (process.env.GATEWAY_SSRF_ALLOWLIST || "").split(",").map(s => s.trim()).filter(Boolean);
-    for (const entry of allowlist) {
-        if (entry.includes("/")) {
-            // CIDR allowlist
-            for (const ip of addresses) {
-                if (ipInCidr(ip, entry)) return;
-            }
-        } else {
-            // Hostname allowlist (exact match)
-            if (hostname === entry || hostname.endsWith("." + entry)) return;
-        }
-    }
-    // Block private/reserved ranges
-    for (const ip of addresses) {
-        for (const cidr of PRIVATE_IPV4_RANGES) {
-            if (ipInCidr(ip, cidr)) {
-                throw new Error(`SSRF guard: مقصد ${hostname} (${ip}) در بازه IP خصوصی/محجوز قرار دارد و مجاز نیست.`);
-            }
-        }
+    catch (e: any) {
+        throw new Error(redactSecrets(String(e?.message || "آدرس مقصد نامجاز است.")));
     }
 }
 
 // POST a request and parse its JSON response.
 export async function curlPost(url: string, data?: string | null, headers: string[] = []): Promise<any> {
-    await checkSsrfGuard(url);
     const finalHeaders = headers.length ? headers : ["Accept: application/json"];
-    const res = await fetch(url, {
-        method: "POST",
-        headers: { ...(data ? { "Content-Type": "application/json" } : {}), ...headerList(finalHeaders) },
-        body: data ?? undefined,
-        signal: AbortSignal.timeout(8000),
-    });
-    const text = await res.text();
+    let res: { statusCode: number; bodyText: string };
+    try {
+        const validated = await checkSsrfGuard(url);
+        res = await safeFetch(validated, {
+            method: "POST",
+            headers: { ...(data ? { "Content-Type": "application/json" } : {}), ...headerList(finalHeaders) },
+            body: data ?? undefined,
+            timeoutMs: 8000,
+        });
+    }
+    catch (e: any) {
+        throw new Error(redactSecrets(String(e?.message || "درخواست خروجی ناموفق بود.")));
+    }
+    const text = res.bodyText;
     if (!text)
-        throw new Error(`کد ${res.status}: پاسخی از ${url} دریافت نشد.`);
+        throw new Error(`کد ${res.statusCode}: پاسخی از مقصد دریافت نشد.`);
     try {
         return JSON.parse(text);
     }
     catch {
-        throw new Error(`کد ${res.status}: پاسخ دریافت شده معتبر نمی‌باشد.`);
+        throw new Error(`کد ${res.statusCode}: پاسخ دریافت شده معتبر نمی‌باشد.`);
     }
 }
+
+const BLOCKED_HOP_BY_HOP = new Set(["host", "content-length", "transfer-encoding", "connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade"]);
 
 function headerList(headers: string[]): Record<string, string> {
     const out: Record<string, string> = {};
     for (const h of headers) {
         const idx = h.indexOf(":");
-        if (idx > 0)
-            out[h.slice(0, idx).trim()] = h.slice(idx + 1).trim();
+        if (idx <= 0)
+            continue;
+        const name = h.slice(0, idx).trim();
+        const value = h.slice(idx + 1).trim();
+        if (!/^[A-Za-z0-9-]+$/.test(name) || /[\r\n\0]/.test(name) || /[\r\n\0]/.test(value))
+            throw new Error("Outbound header contains invalid characters.");
+        if (BLOCKED_HOP_BY_HOP.has(name.toLowerCase()))
+            throw new Error(`Outbound hop-by-hop header is not allowed: ${name}`);
+        out[name] = value;
     }
     return out;
 }

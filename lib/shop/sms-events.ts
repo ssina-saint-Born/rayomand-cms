@@ -1,6 +1,7 @@
 import { getDb } from "../db";
 import { sendSms } from "./sms-gateways-registry";
 import { getSmsSettings, maybeBool, modifyMobile, splitMobiles, validateMobile } from "./sms";
+import { redactSecrets, safeFetch, validateOutboundUrl } from "../sms/ssrf";
 import { buildTags, replaceOrderShortCodes, replaceProductTags } from "./sms-tags";
 import { getOrder, hydrateOrder } from "./orders";
 import { getProduct } from "./products";
@@ -92,14 +93,17 @@ export async function sendBotMessage(settings: Record<string, any>, data: {
         payload.buttons = [[{ text: `🔍 مشاهده سفارش ${data.post_id}`, url: `${origin}/studio/commerce/orders/${data.post_id}` }]];
     }
     try {
-        const res = await fetch(endpoint, {
+        const validated = await validateOutboundUrl(endpoint);
+        const res = await safeFetch(validated, {
             method: "POST",
             headers: { Accept: "application/json", "Content-Type": "application/json" },
             body: JSON.stringify(payload),
+            timeoutMs: 8000,
         });
-        return res.status === 200;
+        return res.statusCode === 200;
     }
-    catch {
+    catch (e: any) {
+        console.error("[rayomand:bot] send failed:", redactSecrets(String(e?.message || e || "request failed"), [endpoint]));
         return false;
     }
 }
@@ -487,9 +491,12 @@ async function productSetting(settings: Record<string, any>, key: string, produc
 }
 
 async function contactsFor(productId: number, group: string): Promise<string[]> {
+    const token = String(group ?? "").trim();
+    if (!token)
+        return [];
     const rows = await getDb().many(
-        "SELECT mobile FROM sms_contacts WHERE product_id=$1 AND groups LIKE $2",
-        productId, `%${group}%`,
+        "SELECT mobile FROM sms_contacts WHERE product_id=$1 AND EXISTS (SELECT 1 FROM unnest(string_to_array(groups, ',')) AS g WHERE btrim(g) = $2)",
+        productId, token,
     );
     return Array.from(new Set(rows.map((r: any) => String(r.mobile)).filter(Boolean)));
 }

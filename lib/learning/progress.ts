@@ -3,6 +3,8 @@ import { getDb, now, withTransaction } from "@/lib/db";
 import { getCourse } from "./courses";
 import { getLearningSettings } from "./settings";
 import { LearningValidationError, validateEnrollmentStatus, validateLearningId, validateNumber, validateText } from "./types";
+import { loadSmsSubsystemHooks, notifySubsystemSmsAsync } from "@/lib/sms/subsystem-hooks";
+import { redactSecrets } from "@/lib/sms/ssrf";
 
 export async function listEnrollments(options: { courseId?: number; userId?: number; status?: string; limit?: number; offset?: number } = {}): Promise<{ items: any[]; total: number }> {
   const clauses: string[] = [];
@@ -175,6 +177,31 @@ export async function queueLearningNotification(userId: number, type: string, ti
     "INSERT INTO ry_learning_notifications (user_id,type,title,content,status,permalink,created_at) VALUES ($1,$2,$3,$4,'unread',$5,$6)",
     userId, type, title, content, permalink, now(),
   );
+  queueLearningSms(userId, type, title, content);
+}
+
+// Opt-in LMS SMS helper: resolves the sms-channel preference asynchronously so
+// the LMS database write above never waits on preference/config/SMS work.
+export function queueLearningSms(userId: number, triggerName: string, title: string, content: string): void {
+  void (async () => {
+    try {
+      const hooks = await loadSmsSubsystemHooks();
+      if (!hooks.lms) return;
+      const pref = await getDb().one(
+        "SELECT opt_in FROM ry_learning_notification_preferences WHERE user_id=$1 AND channel='sms' AND trigger_name=$2",
+        userId, triggerName,
+      );
+      const optedIn = !!pref && Number(pref.opt_in) === 1;
+      if (hooks.lmsRequireExplicitOptIn) {
+        if (!optedIn) return;
+      } else if (pref && Number(pref.opt_in) === 0) {
+        return;
+      }
+      notifySubsystemSmsAsync({ subsystem: "lms", userId, title, body: content, eventKey: triggerName });
+    } catch (e: any) {
+      console.error("[rayomand:sms-hooks] lms precheck failed:", redactSecrets(String(e?.message || e || "unknown error")));
+    }
+  })();
 }
 
 export async function queueLearningEmail(trigger: string, userId: number, values: Record<string, string | number> = {}): Promise<void> {

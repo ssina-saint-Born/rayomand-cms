@@ -1,6 +1,8 @@
 import { getDb, withTransaction } from "../db";
 import { getShopSettings, money } from "./core";
 import { getProvince } from "./geo";
+import { openGatewaySecret, sealGatewaySecret } from "../access/gateways";
+import { isRedactionSentinel, REDACTED_SENTINEL } from "../sms/config";
 
 // Order statuses include virtual entries: `created` fires right after checkout,
 // tracking-code is an event rather than a status, and `low`/`out` are stock
@@ -134,6 +136,62 @@ export const EVENT_TYPES: Record<number, string> = {
     16: "Newsletter — delayed product SMS — automatic",
 };
 
+export const SMS_SECRET_KEYS = [
+    "sms_gateway_username",
+    "sms_gateway_password",
+    "sms_gateway_custom_headers",
+    "super_admin_bot_url",
+] as const;
+const SMS_SECRET_SET = new Set<string>(SMS_SECRET_KEYS);
+const SMS_SETTING_KEYS = new Set<string>(Object.keys(SMS_DEFAULTS));
+const SMS_FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SMS_URL_KEYS = new Set(["sms_gateway_custom_url", "super_admin_bot_url"]);
+
+export class SmsSettingsValidationError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "SmsSettingsValidationError";
+    }
+}
+
+export class SmsSettingsEncryptionError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "SmsSettingsEncryptionError";
+    }
+}
+
+function isSealedSmsValue(value: string): boolean {
+    return value.startsWith("v1:") && value.split(":").length === 4;
+}
+
+function decryptSmsSecret(value: unknown): unknown {
+    if (typeof value !== "string" || !value)
+        return value;
+    if (!isSealedSmsValue(value))
+        return value; // legacy plaintext compatibility on read
+    try {
+        return openGatewaySecret(value);
+    }
+    catch {
+        throw new SmsSettingsEncryptionError("SMS settings secrets could not be decrypted. Configure GATEWAY_SECRET_KEY (or MAIL_SECRET_KEY).");
+    }
+}
+
+function validateSmsUrl(key: string, value: string): void {
+    let parsed: URL;
+    try {
+        parsed = new URL(value);
+    }
+    catch {
+        throw new SmsSettingsValidationError(`${key} must be a valid URL.`);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+        throw new SmsSettingsValidationError(`${key} must use http:// or https://.`);
+    if (parsed.username || parsed.password)
+        throw new SmsSettingsValidationError(`${key} must not embed credentials.`);
+}
+
 export async function getSmsSettings(): Promise<Record<string, any>> {
     const row = (await getDb().one("SELECT value FROM options WHERE name='sms_settings'"));
     let stored: Record<string, any> = {};
@@ -143,14 +201,111 @@ export async function getSmsSettings(): Promise<Record<string, any>> {
     catch {
         stored = {};
     }
-    return { ...SMS_DEFAULTS, ...stored };
+    const merged: Record<string, any> = { ...SMS_DEFAULTS, ...stored };
+    for (const key of SMS_SECRET_KEYS)
+        merged[key] = decryptSmsSecret(merged[key]);
+    return merged;
 }
 
-export async function setSmsSettings(patch: Record<string, any>) {
+// Public projection: never returns raw credentials/headers/bot URL, only
+// redaction placeholders plus per-field presence flags.
+export function toPublicSmsSettings(settings: Record<string, any>): Record<string, any> {
+    const out: Record<string, any> = { ...settings };
+    const secret_flags: Record<string, boolean> = {};
+    for (const key of SMS_SECRET_KEYS) {
+        const value = settings[key];
+        const has = value !== null && value !== undefined && String(value).trim().length > 0;
+        secret_flags[key] = has;
+        out[key] = has ? REDACTED_SENTINEL : (typeof value === "string" ? "" : (value ?? ""));
+    }
+    out.secret_flags = secret_flags;
+    return out;
+}
+
+export async function setSmsSettings(patch: Record<string, any>): Promise<Record<string, any>> {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch))
+        throw new SmsSettingsValidationError("SMS settings payload must be an object.");
+
+    const clearSecrets = new Set<string>();
+    if (patch.clearSecrets !== undefined) {
+        if (!Array.isArray(patch.clearSecrets))
+            throw new SmsSettingsValidationError("clearSecrets must be an array of sensitive setting names.");
+        for (const rawKey of patch.clearSecrets) {
+            if (typeof rawKey !== "string" || !SMS_SECRET_SET.has(rawKey))
+                throw new SmsSettingsValidationError("clearSecrets may only list sensitive SMS settings.");
+            clearSecrets.add(rawKey);
+        }
+    }
+
+    for (const key of Object.keys(patch)) {
+        if (key === "clearSecrets")
+            continue;
+        if (SMS_FORBIDDEN_KEYS.has(key) || !SMS_SETTING_KEYS.has(key))
+            throw new SmsSettingsValidationError(`Unknown SMS setting: ${key}`);
+        if (SMS_URL_KEYS.has(key)) {
+            const raw = patch[key];
+            if (raw === undefined || raw === null)
+                continue;
+            if (typeof raw !== "string")
+                throw new SmsSettingsValidationError(`${key} must be a string URL.`);
+            const trimmed = raw.trim();
+            if (!trimmed || isRedactionSentinel(trimmed))
+                continue;
+            validateSmsUrl(key, trimmed);
+        }
+    }
+
     return withTransaction(async () => {
         await getDb().one("SELECT pg_advisory_xact_lock(7845233)");
-        const next = { ...(await getSmsSettings()), ...patch };
-        (await getDb().execute("INSERT INTO options (name,value) VALUES ('sms_settings',$1) ON CONFLICT (name) DO UPDATE SET value=EXCLUDED.value", JSON.stringify(next)));
+        const row = await getDb().one("SELECT value FROM options WHERE name='sms_settings'");
+        let stored: Record<string, any> = {};
+        try {
+            stored = row ? JSON.parse(row.value) : {};
+        }
+        catch {
+            stored = {};
+        }
+        const next: Record<string, any> = { ...SMS_DEFAULTS, ...stored };
+
+        for (const key of clearSecrets)
+            next[key] = "";
+
+        for (const key of Object.keys(patch)) {
+            if (key === "clearSecrets" || clearSecrets.has(key))
+                continue;
+            const incoming = patch[key];
+            if (incoming === undefined)
+                continue;
+            if (!SMS_SECRET_SET.has(key)) {
+                next[key] = incoming;
+                continue;
+            }
+            if (typeof incoming !== "string")
+                throw new SmsSettingsValidationError(`${key} must be a string.`);
+            const existingRaw = typeof stored[key] === "string" ? stored[key] : "";
+            const trimmed = incoming.trim();
+            if (!trimmed || isRedactionSentinel(incoming)) {
+                if (isRedactionSentinel(incoming) && !existingRaw)
+                    throw new SmsSettingsValidationError(`A redacted placeholder was submitted for ${key} but no value is stored.`);
+                next[key] = existingRaw;
+                continue;
+            }
+            if (SMS_URL_KEYS.has(key))
+                validateSmsUrl(key, trimmed);
+            try {
+                next[key] = sealGatewaySecret(incoming);
+            }
+            catch (e: any) {
+                throw new SmsSettingsEncryptionError(
+                    String(e?.message || "Could not encrypt SMS settings secrets. Configure GATEWAY_SECRET_KEY (or MAIL_SECRET_KEY)."),
+                );
+            }
+        }
+
+        await getDb().execute(
+            "INSERT INTO options (name,value) VALUES ('sms_settings',$1) ON CONFLICT (name) DO UPDATE SET value=EXCLUDED.value",
+            JSON.stringify(next),
+        );
         return next;
     });
 }

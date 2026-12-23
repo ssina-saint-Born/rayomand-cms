@@ -54,9 +54,23 @@ export async function contactFor(productId: number, mobile: string) {
     return getDb().one("SELECT * FROM sms_contacts WHERE product_id=$1 AND mobile=$2", productId, m);
 }
 
-// Substring matching also finds stored mobiles that carry a prefix.
+export class ContactConflictError extends Error {
+    constructor(message = "A contact with this mobile number already exists for this product.") {
+        super(message);
+        this.name = "ContactConflictError";
+    }
+}
+
+// Exact comma-delimited token match: eliminates both numeric substring
+// collisions ("1" matching "10"/"21") and LIKE wildcard collisions ("_").
 export async function contactsMobile(productId: number, group: string): Promise<string[]> {
-    const rows = await getDb().many("SELECT mobile FROM sms_contacts WHERE product_id=$1 AND groups LIKE $2", productId, `%${group}%`);
+    const token = String(group ?? "").trim();
+    if (!token)
+        return [];
+    const rows = await getDb().many(
+        "SELECT mobile FROM sms_contacts WHERE product_id=$1 AND EXISTS (SELECT 1 FROM unnest(string_to_array(groups, ',')) AS g WHERE btrim(g) = $2)",
+        productId, token,
+    );
     return Array.from(new Set(rows.map((r: any) => String(r.mobile)).filter(Boolean)));
 }
 
@@ -65,13 +79,20 @@ export async function insertContact(input: { product_id: number; mobile: string;
     const groups = joinGroups(normalizeGroups(input.groups));
     if (!input.product_id || !mobile || !groups)
         return false;
-    const existing = await contactFor(input.product_id, mobile);
-    if (existing) {
-        const merged = joinGroups([...String(existing.groups || "").split(","), ...groups.split(",")]);
-        return updateContact({ id: existing.id, mobile, groups: merged });
-    }
+    // Concurrency-safe upsert: the UNIQUE (product_id, mobile) index turns a
+    // parallel insert into an atomic merge of the normalised group tokens.
     await getDb().execute(
-        "INSERT INTO sms_contacts (product_id,mobile,groups,created_at) VALUES ($1,$2,$3,$4)",
+        `INSERT INTO sms_contacts (product_id,mobile,groups,created_at)
+         VALUES ($1,$2,$3,$4)
+         ON CONFLICT (product_id, mobile) DO UPDATE SET groups = (
+             SELECT string_agg(tok, ',' ORDER BY first_ord)
+             FROM (
+                 SELECT btrim(u.tok) AS tok, MIN(u.ord) AS first_ord
+                 FROM unnest(string_to_array(concat_ws(',', sms_contacts.groups, EXCLUDED.groups), ',')) WITH ORDINALITY AS u(tok, ord)
+                 WHERE btrim(u.tok) <> ''
+                 GROUP BY btrim(u.tok)
+             ) merged
+         )`,
         input.product_id, mobile, groups, new Date().toISOString(),
     );
     return true;
@@ -82,10 +103,17 @@ export async function updateContact(input: { id: number; mobile?: string; groups
     const groups = input.groups !== undefined ? joinGroups(normalizeGroups(input.groups)) : null;
     if (!input.id || (mobile !== null && !mobile) || (groups !== null && !groups))
         return false;
-    await getDb().execute(
-        "UPDATE sms_contacts SET mobile=COALESCE($1,mobile), groups=COALESCE($2,groups) WHERE id=$3",
-        mobile, groups, input.id,
-    );
+    try {
+        await getDb().execute(
+            "UPDATE sms_contacts SET mobile=COALESCE($1,mobile), groups=COALESCE($2,groups) WHERE id=$3",
+            mobile, groups, input.id,
+        );
+    }
+    catch (e: any) {
+        if (e?.code === "23505")
+            throw new ContactConflictError();
+        throw e;
+    }
     return true;
 }
 
@@ -137,16 +165,12 @@ export async function subscribeNewsletter(input: { productId: number; mobile: st
         return { ok: false, status: 200, message: "انتخاب یکی از گزینه ها الزامیست." };
 
     const existing = await contactFor(productId, mobile);
-    if (existing) {
-        const merged = joinGroups([...String(existing.groups || "").split(","), ...groups]);
-        const saved = await updateContact({ id: existing.id, mobile, groups: merged });
-        return saved
-            ? { ok: true, status: 200, message: "اطلاعات شما با موفقیت بروز شد." }
-            : { ok: false, status: 500, message: "خطایی رخ داده است. مجددا تلاش کنید." };
-    }
     const saved = await insertContact({ product_id: productId, mobile, groups });
     return saved
-        ? { ok: true, status: 200, message: "اطلاعات شما با موفقیت ثبت شد." }
+        ? {
+            ok: true, status: 200,
+            message: existing ? "اطلاعات شما با موفقیت بروز شد." : "اطلاعات شما با موفقیت ثبت شد.",
+        }
         : { ok: false, status: 500, message: "خطایی رخ داده است. مجددا تلاش کنید." };
 }
 

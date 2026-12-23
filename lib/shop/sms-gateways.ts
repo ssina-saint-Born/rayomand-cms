@@ -1,6 +1,8 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { randomInt } from "node:crypto";
 import { splitMobiles, modifyMobile } from "./sms";
+import { redactSecrets, safeFetch, validateOutboundUrl } from "../sms/ssrf";
 
 // Gateway credentials come from settings; messages beginning with pattern:,
 // pcode:, or patterncode: are template calls.
@@ -72,13 +74,36 @@ export abstract class Gateway {
     }
 }
 
+function redactPostJsonError(text: string, url: string): string {
+    let out = redactSecrets(String(text || "Request failed."));
+    try {
+        const parsed = new URL(url);
+        for (const seg of parsed.pathname.split("/")) {
+            const tokenlike = seg.length >= 12 || (seg.length >= 8 && /[a-z]/i.test(seg) && /\d/.test(seg));
+            if (tokenlike)
+                out = out.split(seg).join("***");
+        }
+    }
+    catch { /* non-URL request target */ }
+    out = out.replace(/(https?:\/\/[^\s'"?#]+)/gi, (m) => m.replace(/\/v1\/[^/]+/i, "/v1/***"));
+    out = out.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "***");
+    return out;
+}
+
 async function postJson(url: string, body: any, headers: Record<string, string> = {}): Promise<any> {
-    const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=utf-8", ...headers },
-        body: typeof body === "string" ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
-    });
+    let res: Response;
+    try {
+        res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json; charset=utf-8", ...headers },
+            body: typeof body === "string" ? body : JSON.stringify(body),
+            redirect: "error",
+            signal: AbortSignal.timeout(8000),
+        });
+    }
+    catch (e: any) {
+        throw new Error(redactPostJsonError(String(e?.message || "Request failed."), url));
+    }
     const text = await res.text();
     if (!text)
         return { __status: res.status };
@@ -159,8 +184,10 @@ export class MeliPayamakGateway extends Gateway {
                     this.failedNumbers[to] = `Error: ${res.StrRetStatus}`;
                     continue;
                 }
-                if (value === "" || value === "0")
+                if (value === "") {
+                    this.failedNumbers[to] = "The gateway did not return a delivery id.";
                     continue;
+                }
                 this.failedNumbers[to] = MeliPayamakGateway.ERRORS[String(Math.abs(Number(value)))] || `Error ${value} while sending.`;
             }
             catch (e: any) {
@@ -318,7 +345,7 @@ export class GhasedakGateway extends Gateway {
                 return { ok: true, raw: res };
             throw new SmsError(res?.message || `HTTP ${res?.__status}`);
         }
-        const res = await postJson(`${this.base}/Send/Bulk`, { sendDate: new Date().toISOString(), Sender: this.ctx.sender, receptor: this.ctx.mobiles.join(","), message: this.ctx.message, checkId: String(Math.floor(Math.random() * 1000000)) }, headers);
+        const res = await postJson(`${this.base}/Send/Bulk`, { sendDate: new Date().toISOString(), Sender: this.ctx.sender, receptor: this.ctx.mobiles.join(","), message: this.ctx.message, checkId: String(randomInt(0, 1000000)) }, headers);
         if (res?.isSuccess)
             return { ok: true, raw: res };
         throw new SmsError(res?.message || `HTTP ${res?.__status}`);
@@ -364,10 +391,18 @@ export class FarazSmsGateway extends Gateway {
 
     private collect(res: any, recipient: string) {
         const status = Number(res?.__status || 0);
-        const ok = status === 200 || status === 201;
-        if (ok && (!res?.status || res.status === "success"))
+        const httpOk = status === 200 || status === 201;
+        const indicator = String(res?.status ?? "").trim().toLowerCase();
+        if (httpOk && indicator === "success")
             return;
-        const message = res?.messages ? (Array.isArray(res.messages) ? res.messages.join(", ") : String(res.messages)) : `HTTP ${status}`;
+        const rawMessage = res?.messages ?? res?.message;
+        let message: string;
+        if (rawMessage)
+            message = Array.isArray(rawMessage) ? rawMessage.join(", ") : String(rawMessage);
+        else if (httpOk)
+            message = indicator ? `Unexpected gateway status: ${indicator}` : "The gateway did not confirm delivery.";
+        else
+            message = `HTTP ${status}`;
         if (recipient)
             this.failedNumbers[recipient] = message;
         else
@@ -387,13 +422,33 @@ export class CustomGateway extends Gateway {
         const url = String(s.sms_gateway_custom_url || "").trim();
         if (!url)
             throw new SmsError("Set the custom gateway endpoint URL.");
-        let headers: Record<string, string> = { "Content-Type": "application/json; charset=utf-8" };
+        const headers: Record<string, string> = { "Content-Type": "application/json; charset=utf-8" };
         try {
-            if (String(s.sms_gateway_custom_headers || "").trim())
-                headers = { ...headers, ...JSON.parse(String(s.sms_gateway_custom_headers)) };
+            const raw = String(s.sms_gateway_custom_headers || "").trim();
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+                    throw new Error("not an object");
+                for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+                    if (!/^[A-Za-z0-9-]+$/.test(name) || /[\r\n\0]/.test(name)
+                        || ["host", "content-length", "transfer-encoding", "connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade"].includes(name.toLowerCase())
+                        || typeof value !== "string" || /[\r\n\0]/.test(value))
+                        throw new Error("invalid header");
+                    headers[name] = value;
+                }
+            }
         }
         catch {
-            throw new SmsError("Custom gateway headers must be a JSON object.");
+            throw new SmsError("Custom gateway headers must be a JSON object of header names to string values.");
+        }
+        const secrets = [this.ctx.username, this.ctx.password, ...Object.values(headers)]
+            .filter((v) => typeof v === "string" && v.length >= 3);
+        let validated: URL;
+        try {
+            validated = await validateOutboundUrl(url);
+        }
+        catch (e: any) {
+            throw new SmsError(redactSecrets(String(e?.message || "Custom gateway endpoint URL is not allowed."), secrets));
         }
         const template = String(s.sms_gateway_custom_body || "");
         const method = String(s.sms_gateway_custom_method || "POST").toUpperCase();
@@ -405,14 +460,19 @@ export class CustomGateway extends Gateway {
                 .replace(/\{username\}/g, this.ctx.username)
                 .replace(/\{password\}/g, this.ctx.password);
             try {
-                const res = await fetch(url, { method, headers, body: method === "GET" ? undefined : body, signal: AbortSignal.timeout(8000) });
-                const text = await res.text();
-                if (!res.ok) {
-                    this.failedNumbers[to] = `HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ""}`;
+                const res = await safeFetch(validated, {
+                    method,
+                    headers,
+                    body: method === "GET" ? undefined : body,
+                    timeoutMs: 8000,
+                });
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                    const text = res.bodyText.slice(0, 200).trim();
+                    this.failedNumbers[to] = redactSecrets(`HTTP ${res.statusCode}${text ? `: ${text}` : ""}`, secrets);
                 }
             }
             catch (e: any) {
-                this.failedNumbers[to] = e.message;
+                this.failedNumbers[to] = redactSecrets(String(e?.message || e || "Custom gateway request failed."), secrets);
             }
         }
         return Object.keys(this.failedNumbers).length ? this.formattedFailure() : { ok: true };

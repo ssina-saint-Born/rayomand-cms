@@ -1,6 +1,6 @@
 import { getDb, now, withTransaction } from "@/lib/db";
 import { LearningValidationError, validateLearningId, validateNumber, validateSubmissionStatus, validateText } from "./types";
-import { markItemComplete, queueLearningEmail, queueLearningNotification } from "./progress";
+import { markItemComplete, queueLearningEmail, queueLearningNotification, queueLearningSms } from "./progress";
 
 interface QuestionRow {
   id: number;
@@ -190,5 +190,6 @@ export async function gradeSubmission(submissionId: number, mark: number, feedba
   const percent = Number(assignment?.total_mark || 100) > 0 ? (numeric / Number(assignment.total_mark)) * 100 : 0;
   await markItemComplete(Number(submission.enrollment_id), "assignment", Number(submission.assignment_id), percent >= Number(assignment?.pass_mark || 70) ? "graded" : "needs_revision", percent, 0);
   await queueLearningEmail("assignment_graded", Number(submission.user_id), { earned_marks: `${numeric}/${assignment?.total_mark || 100}`, course_name: "" });
+  queueLearningSms(Number(submission.user_id), "assignment_graded", "Assignment graded", `Your assignment was graded (${numeric}/${Number(assignment?.total_mark || 100)}).`);
   return getDb().one("SELECT * FROM ry_learning_assignment_submissions WHERE id=$1", submissionId);
 }

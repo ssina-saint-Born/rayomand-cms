@@ -10,6 +10,24 @@ function codeAtLeast(min: number) {
     };
 }
 
+// Conservative non-error success check for providers whose legacy predicate
+// was ok.always(): require a real HTTP 2xx and a non-empty body that does not
+// look like a blatant error/JSON failure.
+function okNonError(body: string, status: number): boolean {
+    if (status < 200 || status >= 300)
+        return false;
+    const text = String(body ?? "").trim();
+    if (!text)
+        return false;
+    if (/^(0|false|null|undefined|none|nil)$/i.test(text))
+        return false;
+    if (/\b(error|failed|failure|invalid|unauthorized|forbidden|denied|rejected|exception)\b/i.test(text))
+        return false;
+    if (/<error[\s>]/i.test(text))
+        return false;
+    return true;
+}
+
 // SignalAds appends the mandatory Iranian opt-out suffix.
 export function ensureCancelSuffix(message: string): string {
     const trimmed = message.replace(/\s+$/, "");
@@ -110,7 +128,7 @@ export function httpGateways(): Gateway[] {
         G("nh1ir", "NH1.ir — نوین همراه", {
             url: () => "https://ws.nh1.ir/Api/SMS/Send",
             query: (c) => ({ Username: c.username, Password: c.password, To: commas(c), Text: c.message, From: c.sender }),
-            success: ok.always,
+            success: okNonError,
         }),
         G("netpaydar", "SMS.NetPaydar.com — شبکه پایدار", {
             url: () => "https://sms.netpaydar.com/SendMessage.ashx",
@@ -140,7 +158,7 @@ export function httpGateways(): Gateway[] {
         G("ssmss", "sSMSs.ir — صلابت", {
             url: () => "https://ssmss.ir/send_via_get/send_sms.php",
             query: (c) => ({ username: c.username, password: c.password, receiver_number: dashes(c), sender_number: c.sender, note: c.message }),
-            success: ok.always,
+            success: okNonError,
         }),
         G("parsiansms", "Parsian-SMS.ir — پارسیان اس ام اس", {
             url: () => "https://185.4.31.182/class/sms/webservice/send_url.php",
@@ -186,7 +204,10 @@ export function httpGateways(): Gateway[] {
         G("TSMS", "TSMS.ir — طوبی اس ام اس", {
             url: () => "https://tsms.ir/url/tsmshttp.php",
             query: (c) => ({ from: c.sender, to: commas(c), username: c.username, password: c.password, message: c.message }),
-            success: (body) => body.trim().toLowerCase() > "20",
+            success: (body) => {
+                const value = Number(String(body ?? "").trim());
+                return Number.isFinite(value) && value > 20;
+            },
         }),
         G("websms", "WebSMS.ir — وب اس ام اس", {
             url: () => "https://s1.websms.ir/wservice.php",
@@ -213,7 +234,7 @@ export function httpGateways(): Gateway[] {
         G("sahandsms", "SahandSMS.com — سهند اس ام اس", {
             url: () => "https://webservice.sahandsms.com/NewSMSWebService.asmx/SendFromUrl",
             query: (c) => ({ username: c.username, password: c.password, fromNumber: c.sender, toNumber: c.mobiles.map(localNumber).join("-"), message: c.message.trim() }),
-            success: ok.always,
+            success: okNonError,
         }),
         G("karenkart", "karenkart.com", {
             url: () => "https://www.karenkart.com/Home/send_via_get",

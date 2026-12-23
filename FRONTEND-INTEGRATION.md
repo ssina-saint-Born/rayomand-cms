@@ -1684,6 +1684,7 @@ Codes are stable snake_case so clients localize on their own side. Raw OTP codes
 | `/api/sms/hub/otp/verify` | POST | Same identity as the send | `{purpose, challenge_token, code}` (6–8 digits) → `{verified: true, purpose, masked_phone, verification_token, expires_in_seconds, reset_ticket?}`; `reset_ticket` only for `password_reset`. The raw E.164 phone is never returned in the JSON body; it is carried strictly inside the signed server-side `verification_token` |
 | `/api/sms/hub/send` | POST | Scoped Bearer or staff session | `{to, message, title?, templateId?, vars?, sender?, sensitive?}`; `to` is one number or an array up to `max_recipients_per_batch` → `{sent, failed, results:[{mobile, ok, error?}]}` |
 | `/api/sms/hub/config` | GET, PUT | Administrator | GET → `{data:{config}}`; PUT takes the raw `SmsHubConfig` and answers `{data:{config}}` |
+| `/api/sms/hub/hooks` | GET, PUT | Administrator | GET → `{data:{hooks}}` with `{lms, tickets, assembly, lmsRequireExplicitOptIn}`; PUT takes the raw hooks object and answers `{data:{hooks}}`. All subsystem flags default to `false`; `lmsRequireExplicitOptIn` defaults to `true` |
 
 **Auth modes.**
 
@@ -1691,6 +1692,8 @@ Codes are stable snake_case so clients localize on their own side. Raw OTP codes
 - Server-to-server: `Authorization: Bearer rma_…` API tokens with scopes `sms:otp` (OTP send/verify), `sms:notify` (notification send) or `sms:write` (both). A missing scope is `forbidden_scope`; an unknown/expired token is `unauthorized`.
 
 **Purposes.** `signup`, `login`, `password_reset`, `phone_verify` are the public OTP purposes. `two_factor` is internal-only: it is invoked by the login second-factor flows (`/api/auth/login`, `/api/security/2fa`) and can never be requested through the public `otp/send` endpoint. `notification` policy drives `/api/sms/hub/send`.
+
+**Subsystem SMS hooks (opt-in).** `GET`/`PUT /api/sms/hub/hooks` manage the LMS, Tickets and Forum/Assembly notification hooks stored under the `sms_subsystem_hooks` option. Every hook flag defaults to `false`; an SMS is sent only when the whole gate chain is open: the subsystem flag is `true`, the Unified SMS Provider is enabled and configured, the SMS Hub is enabled and its `notification` purpose is enabled, and the recipient resolves to a valid mobile number. LMS additionally requires an explicit `ry_learning_notification_preferences` row (`channel='sms'`, matching trigger, `opt_in=1`) while `lmsRequireExplicitOptIn` is `true` (the default); when it is `false`, LMS SMS is sent unless the user explicitly set `opt_in=0`. Sends are fire-and-forget via `sendUnifiedSms()` and archived with masked numbers as `sms_lms` / `sms_ticket` / `sms_assembly`.
 
 **Partial failure (207).** When at least one recipient is reached and at least one is not, the hub answers HTTP 207 with `ok: false`, `code: "partial_failure"` and `data: {sent, failed, results:[{mobile, ok, error?}]}`. Treat 207 as "delivered partially", never as full success.
 
