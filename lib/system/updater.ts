@@ -203,6 +203,30 @@ function githubHeaders(): Record<string, string> {
     return headers;
 }
 
+const MOBILE_RELEASE_TAG_RE = /^(?:mobile|installer)-/i;
+const MOBILE_RELEASE_TITLE_RE = /mobile|installer/i;
+const INSTALLER_ASSET_RE = /(?:\.apk(?:\.sha256)?|\.aab|\.sha256)$/i;
+
+// Only a published, non-prerelease release that is not a mobile/installer
+// artifact may drive a CMS update. Mobile releases are published on the same
+// repository (tag `mobile-*`, title containing "installer"/"mobile", or APK/AAB
+// assets only) and must never be mistaken for a CMS version.
+export function isCmsRelease(release: any): boolean {
+    if (!release || typeof release !== "object")
+        return false;
+    if (release.draft === true || release.prerelease === true)
+        return false;
+    const tag = String(release.tag_name || "").trim();
+    if (!tag || MOBILE_RELEASE_TAG_RE.test(tag))
+        return false;
+    if (MOBILE_RELEASE_TITLE_RE.test(String(release.name || "")))
+        return false;
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    if (assets.length > 0 && assets.every((asset: any) => INSTALLER_ASSET_RE.test(String(asset?.name || "").trim())))
+        return false;
+    return true;
+}
+
 /** Poll GitHub for a newer release tag (or main tip) and refresh the state. */
 export async function checkNow(): Promise<UpdateState> {
     const before = await readState();
@@ -216,20 +240,22 @@ export async function checkNow(): Promise<UpdateState> {
         let latestSha: string | null = null;
         let releaseNotesUrl: string | null = null;
 
-        const release = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+        const releases = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
             headers: githubHeaders(), cache: "no-store", signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
         });
-        if (release.ok) {
-            const json = await release.json() as any;
-            const tag = String(json?.tag_name || "").trim();
+        if (releases.ok) {
+            const json = await releases.json() as any;
+            const list = Array.isArray(json) ? json : [];
+            const release = list.find((entry: any) => isCmsRelease(entry));
+            const tag = String(release?.tag_name || "").trim();
             if (tag) {
                 latestRef = tag;
                 latestVersion = tag.replace(/^v/i, "");
-                releaseNotesUrl = String(json?.html_url || "").trim() || null;
+                releaseNotesUrl = String(release?.html_url || "").trim() || null;
             }
         }
-        else if (release.status !== 404) {
-            throw new Error(`GitHub releases lookup failed (HTTP ${release.status}).`);
+        else if (releases.status !== 404) {
+            throw new Error(`GitHub releases lookup failed (HTTP ${releases.status}).`);
         }
 
         if (!latestRef) {

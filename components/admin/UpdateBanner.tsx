@@ -89,12 +89,12 @@ export default function UpdateBanner() {
     const cancel = () => void act(() => api("/api/system/update", { method: "DELETE" }));
     const checkAgain = () => void act(() => api("/api/system/update", { method: "POST", body: JSON.stringify({ action: "check" }) }));
 
-    return (<div className="rm-admin-card p-4 mb-5" role="status" aria-live="polite">
-      <div className="flex flex-wrap items-center gap-3">
+    return (<div className="rm-admin-card p-4 mb-5 min-w-0 max-w-full" role="status" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-3 min-w-0 max-w-full">
         <span className={`rm-badge shrink-0 ${running ? "" : failed ? "rm-badge-red" : "rm-badge-green"}`}>
           {running ? tr("Updating…") : scheduled ? tr("Update scheduled") : failed ? tr("Update failed") : tr("Update available")}
         </span>
-        <p className="text-sm flex-1 min-w-0">
+        <p className="text-sm flex-1 min-w-0 basis-full sm:basis-0 sm:min-w-0 break-words max-w-full">
           {running
             ? tr("The blue-green update is running; the site stays online.")
             : scheduled && scheduledFor
@@ -103,38 +103,38 @@ export default function UpdateBanner() {
                     ? (lastResult?.message || lastError || tr("Update failed"))
                     : tr("A new version of Rayomand CMS ({version}) can be installed without downtime.", { version: latestVersion || state.latestRef || "?" })}
         </p>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           {updateAvailable && !running && !scheduled ? (
             <>
-              <button className="rm-btn rm-btn-primary" onClick={updateNow} disabled={busy}>{busy ? tr("Updating…") : tr("Update now")}</button>
-              <button className="rm-btn rm-btn-secondary" onClick={() => setShowSchedule(!showSchedule)} disabled={busy}>{tr("Schedule update")}</button>
+              <button className="rm-btn rm-btn-primary max-w-full" onClick={updateNow} disabled={busy}>{busy ? tr("Updating…") : tr("Update now")}</button>
+              <button className="rm-btn rm-btn-secondary max-w-full" onClick={() => setShowSchedule(!showSchedule)} disabled={busy}>{tr("Schedule update")}</button>
             </>
           ) : null}
           {scheduled ? (
-            <button className="rm-btn rm-btn-secondary" onClick={cancel} disabled={busy}>{tr("Cancel schedule")}</button>
+            <button className="rm-btn rm-btn-secondary max-w-full" onClick={cancel} disabled={busy}>{tr("Cancel schedule")}</button>
           ) : null}
-          <button className="rm-btn rm-btn-ghost" onClick={checkAgain} disabled={busy || running}>{tr("Check again")}</button>
+          <button className="rm-btn rm-btn-ghost max-w-full" onClick={checkAgain} disabled={busy || running}>{tr("Check again")}</button>
         </div>
       </div>
 
       {showSchedule && !running ? (
-        <div className="flex flex-wrap items-end gap-2 mt-3 pt-3 border-t border-rm-border/60">
-          <label className="text-sm flex-1 min-w-52">
+        <div className="flex flex-wrap items-end gap-2 mt-3 pt-3 border-t border-rm-border/60 min-w-0 max-w-full">
+          <label className="text-sm flex-1 min-w-[180px] max-w-full">
             <span className="block text-xs text-rm-muted mb-1">{tr("Schedule for")}</span>
-            <input type="datetime-local" className="rm-input" dir="ltr" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)}/>
+            <input type="datetime-local" className="rm-input w-full max-w-full" dir="ltr" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)}/>
           </label>
-          <button className="rm-btn rm-btn-primary" onClick={schedule} disabled={busy}>{tr("Schedule update")}</button>
+          <button className="rm-btn rm-btn-primary max-w-full" onClick={schedule} disabled={busy}>{tr("Schedule update")}</button>
         </div>
       ) : null}
 
-      <p className="text-xs text-rm-muted mt-2 flex flex-wrap gap-x-4 gap-y-1">
-        <span>{tr("Installed version")}: <span dir="ltr">{currentVersion}</span></span>
-        {latestVersion ? <span>{tr("Latest version")}: <span dir="ltr">{latestVersion}</span></span> : null}
-        {releaseNotesUrl ? <a className="text-rm-blue hover:underline" href={releaseNotesUrl} target="_blank" rel="noreferrer">{tr("Release notes")}</a> : null}
-        {lastResult && !lastResult.ok ? <span className="text-rm-dark">{tr("Last error")}: {lastResult.message}</span> : null}
-        <a className="text-rm-blue hover:underline" href="/studio/updates">{tr("Update history")}</a>
+      <p className="text-xs text-rm-muted mt-2 flex flex-wrap gap-x-4 gap-y-1 min-w-0 max-w-full break-words">
+        <span className="max-w-full break-words">{tr("Installed version")}: <span dir="ltr">{currentVersion}</span></span>
+        {latestVersion ? <span className="max-w-full break-words">{tr("Latest version")}: <span dir="ltr">{latestVersion}</span></span> : null}
+        {releaseNotesUrl ? <a className="text-rm-blue hover:underline max-w-full break-words" href={releaseNotesUrl} target="_blank" rel="noreferrer">{tr("Release notes")}</a> : null}
+        {lastResult && !lastResult.ok ? <span className="text-rm-dark max-w-full break-words">{tr("Last error")}: {lastResult.message}</span> : null}
+        <a className="text-rm-blue hover:underline max-w-full break-words" href="/studio/updates">{tr("Update history")}</a>
       </p>
 
-      {error ? <p className="text-xs mt-2 text-rm-dark" dir="ltr">{error}</p> : null}
+      {error ? <p className="text-xs mt-2 text-rm-dark max-w-full break-words" dir="ltr">{error}</p> : null}
     </div>);
 }

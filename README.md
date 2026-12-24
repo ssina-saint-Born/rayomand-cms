@@ -4,8 +4,10 @@ A bilingual (English / Persian) publishing & commerce platform with its own mail
 server, a theme/frontend package system with license verification, a mobile API,
 and a native Kotlin Multiplatform mobile app.
 
-> **License:** Source-available and free to self-host. Copying, redistribution,
-> resale, and forking-for-resale are **not** permitted. See [LICENSE](LICENSE)
+> **License:** Open source under the **GNU Affero General Public License v3.0
+> (AGPL-3.0-only)**. You are free to use, study, modify, redistribute, and host
+> it commercially, provided copyright notices are kept and modified or
+> network-served versions are released under AGPLv3. See [LICENSE](LICENSE)
 > and the [License](#-license) section below.
 
 - [English](#-english)
@@ -397,21 +399,20 @@ entrypoint; new automation should use `test:commerce`.
 
 ### License
 
-This project is **source-available, not open-source**. You may **use and
-self-host it freely** — including commercially on your own or your clients'
-sites — and modify it for **private internal use**.
+Rayomand CMS is open-source software licensed under the **GNU Affero General
+Public License v3.0 (`AGPL-3.0-only`)**. You are free to:
 
-You may **not**:
+- use, study, and run the software — including commercially and as a hosted service;
+- modify the source code and redistribute copies;
+- distribute the software or modifications, provided you keep copyright
+  notices and provide the source under the same license.
 
-- copy, redistribute, publish, or sub-license the software or a substantial
-  portion of it;
-- sell, resell, rent, or commercially exploit the software or a derivative as a
-  product;
-- fork and rebrand it, or sell it after only minor changes;
-- offer it as a hosted/managed service or in a paid theme/template bundle.
+Under AGPLv3, if you modify the software and let users interact with it over a
+network, you must make the complete corresponding source code of your modified
+version available to those users under AGPLv3. The software is provided without
+warranty.
 
-For redistribution, resale, or white-labeling, a separate commercial license is
-required. See [LICENSE](LICENSE) for the full terms.
+See [LICENSE](LICENSE) for the full license text.
 
 ### Project structure
 
@@ -802,21 +803,15 @@ git pull
 
 ### مجوز
 
-این پروژه **source-available** است، نه open-source. شما می‌توانید آزادانه **از
-آن استفاده کنید و خودتان میزبانی کنید** — از جمله به‌صورت تجاری برای خودتان یا
-مشتریان‌تان — و برای **استفادهٔ خصوصی داخلی** آن را تغییر دهید.
+Rayomand CMS نرم‌افزار متن‌باز تحت **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** است. شما آزاد هستید:
 
-اما **مجاز نیستید**:
+- از نرم‌افزار استفاده، مطالعه و اجرا کنید — از جمله به‌صورت تجاری و به‌عنوان سرویس میزبانی‌شده؛
+- کد منبع را تغییر دهید و نسخه‌ها را توزیع کنید؛
+- نرم‌افزار یا نسخه‌های تغییریافته را توزیع کنید، به شرط حفظ اعلان‌های کپی‌رایت و ارائهٔ کد منبع تحت همان مجوز.
 
-- نرم‌افزار یا بخش مهمی از آن را کپی، توزیع، منتشر یا زیرمجوز دهید؛
-- نرم‌افزار یا مشتقات آن را به‌عنوان محصول بفروشید، دوباره بفروشید، اجاره دهید یا
-  بهره‌برداری تجاری کنید؛
-- آن را فورک کنید و با نام/برند دیگر منتشر کنید، یا با تغییرات جزئی بفروشید؛
-- آن را به‌عنوان سرویس میزبانی‌شده/مدیریت‌شده یا در قالب بستهٔ قالب/پوستهٔ
-  پرداختی عرضه کنید.
+بر اساس AGPLv3، اگر نرم‌افزار را تغییر دهید و کاربران از طریق شبکه با آن تعامل کنند، باید کد منبع کامل نسخهٔ تغییریافتهٔ خود را تحت AGPLv3 در اختیار آنان قرار دهید. این نرم‌افزار بدون ضمانت ارائه می‌شود.
 
-برای توزیع مجدد، فروش مجدد یا white-label نیاز به مجوز تجاری جداگانه است. متن
-کامل در فایل [LICENSE](LICENSE) آمده است.
+متن کامل مجوز را در فایل [LICENSE](LICENSE) ببینید.
 
 ### ساختار پروژه
 
@@ -837,4 +832,4 @@ Dockerfile      ایمیج چندمرحله‌ای تولید
 
 ---
 
-Copyright © 2026 Rayomand Technology. All rights reserved.
+Copyright © 2026 Sina Valizadeh (Rayomand Technology). Licensed under GNU AGPLv3.

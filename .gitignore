@@ -41,3 +41,11 @@ source-*/
 # Local tooling config and TLS material (never commit)
 .kilo/
 tls/
+
+# Mobile signing material and APK artifacts (never commit)
+*.jks
+*.keystore
+keystore.properties
+keystore/
+*.apk
+*.apk.sha256

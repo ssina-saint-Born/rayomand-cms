@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -6,6 +7,30 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
 }
+
+// Release signing is loaded from environment variables or the git-ignored
+// mobile/keystore.properties. When neither is present (fresh clone, other
+// developer machines) configuration stays valid and only release signing is
+// skipped — no keystore or secret ever belongs in git.
+val keystoreProperties = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.isFile)
+        propsFile.inputStream().use { load(it) }
+}
+fun signingSetting(propertyName: String, envName: String): String? =
+    (System.getenv(envName) ?: keystoreProperties.getProperty(propertyName))?.trim()?.takeIf { it.isNotEmpty() }
+fun resolveReleaseStore(raw: String?): File? {
+    if (raw.isNullOrBlank())
+        return null
+    val direct = File(raw)
+    val candidates = if (direct.isAbsolute) listOf(direct) else listOf(rootProject.file(raw), file(raw))
+    return candidates.firstOrNull { it.isFile }
+}
+val releaseStoreFile = resolveReleaseStore(signingSetting("storeFile", "RAYOMAND_KEYSTORE_PATH"))
+val releaseStorePassword = signingSetting("storePassword", "RAYOMAND_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingSetting("keyAlias", "RAYOMAND_KEY_ALIAS")
+val releaseKeyPassword = signingSetting("keyPassword", "RAYOMAND_KEY_PASSWORD")
+val hasReleaseSigning = releaseStoreFile != null && releaseStorePassword != null && releaseKeyAlias != null && releaseKeyPassword != null
 
 kotlin {
     androidTarget {
@@ -51,10 +76,22 @@ android {
         versionCode = 4
         versionName = "1.3.0"
     }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = requireNotNull(releaseStoreFile)
+                storePassword = requireNotNull(releaseStorePassword)
+                keyAlias = requireNotNull(releaseKeyAlias)
+                keyPassword = requireNotNull(releaseKeyPassword)
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasReleaseSigning)
+                signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
