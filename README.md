@@ -316,7 +316,7 @@ The app talks to the CMS's `/api/mobile/*` endpoints with a bearer token. Source
 lives under [`mobile/`](mobile/). See [mobile/README.md](mobile/README.md) for
 full details.
 
-**Install the CMS from your phone (mobile installer 1.2.0):** on the sign-in
+**Install the CMS from your phone (mobile installer 1.3.0):** on the sign-in
 screen tap **"Install the CMS on your server"**. The app asks for server
 address, SSH user, install directory and web port, then produces one safe command
 with a quoted `ssh -- … 'bash -s' <<'REMOTE'` payload. Copy it into your local
@@ -338,11 +338,15 @@ server, and existing git checkouts use `git pull --ff-only`.
 An invalid web port is rejected by the screen (the shared generator falls back
 to 3131 for non-UI callers).
 
+**Download the mobile installer (v1.3.0):**
+[Release page](https://github.com/ssina-saint-Born/rayomand-cms/releases/tag/mobile-v1.3.0) ·
+[Direct APK download](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk) ·
+[SHA-256 checksum](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk.sha256)
+
+> v1.3.0 is a release-signed APK (SHA-256 `96070e8ed3da4c998b9ddfae7595ea4fd8d4fddf55a691620e03fe0215a24bc2`) with Ubuntu 20.04–24.04+ SSH support (`com.github.mwiede:jsch:0.2.26`). If you previously installed a debug-signed build, uninstall it once before installing this release-signed APK.
+
 **Build it yourself:** JDK 17 and Android SDK (platform 35) for Android; macOS +
-Xcode 15+ for iOS. A prebuilt APK appears on the
-[**Releases**](https://github.com/ssina-saint-Born/rayomand-cms/releases) page
-only when a build has been attached there; the 1.2.0 installer changes live in
-this source tree, so build from here if no matching artifact exists.
+Xcode 15+ for iOS.
 
 ```bash
 cd mobile
@@ -352,10 +356,10 @@ cd mobile
 adb install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ```
 
-> A release APK built from this tree is signed with the standard Android debug
-> key. That is fine for sideloading and testing; for a Play Store release, sign
-> it with your own keystore (`./gradlew :composeApp:assembleRelease` with a
-> signing config).
+> Debug builds are signed with the standard Android debug key for sideloading
+> and testing. Release builds are signed with the git-ignored local keystore
+> (`keystore.properties` or the `RAYOMAND_KEYSTORE_*` environment variables); no
+> keystore or password is committed to the repository.
 
 On an emulator the CMS is reached at `http://10.0.2.2:3131` (the default server
 address). On a physical device, set the server address to your LAN IP or domain
@@ -723,12 +727,16 @@ origin درخواست استفاده می‌کند. درگاه `mock` فقط خ�
 [mobile/README.md](mobile/README.md) آمده است.
 
 **پیش‌نیاز ساخت:** JDK 17 و Android SDK (پلتفرم ۳۵) برای اندروید؛ macOS و
-Xcode 15 به بالا برای iOS. فایل APK آماده فقط وقتی در صفحهٔ
-[**Releases**](https://github.com/ssina-saint-Born/rayomand-cms/releases) موجود
-است که بیلدی ضمیمه شده باشد؛ تغییرات نصب‌کنندهٔ نسخهٔ ۱٫۲٫۰ در همین کد منبع است،
-پس اگر فایل متناظری نبود از همین درخت بسازید.
+Xcode 15 به بالا برای iOS.
 
-**نصب CMS از روی گوشی (نصب‌کنندهٔ موبایل نسخهٔ ۱٫۲٫۰):** در صفحهٔ ورود روی
+**دانلود نصب‌کنندهٔ موبایل (نسخهٔ ۱٫۳٫۰):**
+[صفحهٔ انتشار](https://github.com/ssina-saint-Born/rayomand-cms/releases/tag/mobile-v1.3.0) ·
+[دانلود مستقیم APK](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk) ·
+[چک‌سام SHA-256](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk.sha256)
+
+> نسخهٔ ۱٫۳٫۰ یک APK امضاشده با کلید Release است (SHA-256: `96070e8ed3da4c998b9ddfae7595ea4fd8d4fddf55a691620e03fe0215a24bc2`) و از SSH در Ubuntu 20.04–24.04+ پشتیبانی می‌کند (`com.github.mwiede:jsch:0.2.26`). اگر قبلاً نسخهٔ debug-signed را نصب کرده‌اید، یک‌بار آن را حذف کنید و سپس این نسخهٔ release-signed را نصب کنید.
+
+**نصب CMS از روی گوشی (نصب‌کنندهٔ موبایل نسخهٔ ۱٫۳٫۰):** در صفحهٔ ورود روی
 **«Install the CMS on your server»** بزنید. اپ آدرس سرور، کاربر SSH، مسیر نصب و
 پورت وب را می‌پرسد و یک دستور امن با payload نقل‌شده به صورت
 `ssh -- … 'bash -s' <<'REMOTE'` می‌سازد. آن را در ترمینال محلی کپی و اجرا کنید؛
@@ -757,9 +765,10 @@ cd mobile
 adb install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ```
 
-> APK ساخته‌شده از همین درخت با کلید دیباگ استاندارد اندروید امضا می‌شود. برای نصب
-> دستی و تست مناسب است؛ برای انتشار در Google Play آن را با کلید خودتان امضا کنید
-> (`./gradlew :composeApp:assembleRelease` همراه با تنظیمات امضا).
+> بیلدهای دیباگ با کلید دیباگ استاندارد اندروید برای نصب دستی و تست امضا می‌شوند.
+> بیلدهای Release با keystore محلی و git-ignored (`keystore.properties` یا متغیرهای
+> محیطی `RAYOMAND_KEYSTORE_*`) امضا می‌شوند و هیچ keystore یا رمزی در مخزن کامیت
+> نمی‌شود.
 
 روی شبیه‌ساز، CMS از آدرس `http://10.0.2.2:3131` در دسترس است (آدرس پیش‌فرض در
 صفحهٔ ورود). روی دستگاه واقعی، آدرس سرور را در صفحهٔ ورود به IP محلی یا دامنهٔ
