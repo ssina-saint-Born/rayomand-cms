@@ -98,9 +98,18 @@ class CloudflareProvider implements DnsProvider {
     }
 
     async findZone(domain: string): Promise<DnsZone | null> {
-        const json = await this.api(`/zones?name=${encodeURIComponent(domain)}`);
-        const zone = (json?.result || [])[0];
-        return zone ? { id: String(zone.id), name: String(zone.name) } : null;
+        const normalized = String(domain ?? "").trim().toLowerCase().replace(/\.+$/, "");
+        if (!normalized)
+            return null;
+        const labels = normalized.split(".").filter(Boolean);
+        for (let i = 0; i <= labels.length - 2; i++) {
+            const candidate = labels.slice(i).join(".");
+            const json = await this.api(`/zones?name=${encodeURIComponent(candidate)}`);
+            const zone = (json?.result || [])[0];
+            if (zone)
+                return { id: String(zone.id), name: String(zone.name) };
+        }
+        return null;
     }
 
     private mapRemoteRecord(r: any): RemoteRecord {
