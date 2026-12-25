@@ -1,5 +1,6 @@
 import { createHash, createPrivateKey, createSign, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { Resolver, resolveTxt } from "node:dns/promises";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -134,6 +135,58 @@ async function waitForAuthorization(
     throw new Error("Timed out waiting for DNS-01 validation.");
 }
 
+const DNS_PROPAGATION_TIMEOUT_MS = 60_000;
+const DNS_POLL_INTERVAL_MS = 3_000;
+const DNS_SETTLE_MS = 5_000;
+const DNS_QUERY_TIMEOUT_MS = 5_000;
+
+function createPublicResolvers(): Resolver[] {
+    const resolvers = [new Resolver(), new Resolver()];
+    resolvers[0].setServers(["1.1.1.1"]);
+    resolvers[1].setServers(["8.8.8.8"]);
+    return resolvers;
+}
+
+async function txtRecordPresent(name: string, expected: string, resolvers: Resolver[]): Promise<boolean> {
+    const matches = (rows: string[][]) => rows.some((chunks) => chunks.join("") === expected);
+    const lookups: Promise<boolean>[] = [
+        ...resolvers.map((resolver) => resolver.resolveTxt(name).then(matches).catch(() => false)),
+        resolveTxt(name).then(matches).catch(() => false),
+    ];
+    const timeout = new Promise<boolean[]>((resolve) => {
+        const timer = setTimeout(() => resolve([false]), DNS_QUERY_TIMEOUT_MS);
+        timer.unref?.();
+    });
+    const results = await Promise.race([Promise.all(lookups), timeout]);
+    return results.some(Boolean);
+}
+
+// Poll public (and system) resolvers until every DNS-01 TXT record is visible,
+// then wait a short settle period so all authoritative nameservers agree before
+// the CA is asked to validate the challenge.
+async function waitForTxtPropagation(entries: Array<{ recordName: string; txtValue: string }>): Promise<void> {
+    if (!entries.length)
+        return;
+    const resolvers = createPublicResolvers();
+    const deadline = Date.now() + DNS_PROPAGATION_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+        let allPresent = true;
+        for (const entry of entries) {
+            if (!(await txtRecordPresent(entry.recordName, entry.txtValue, resolvers))) {
+                allPresent = false;
+                break;
+            }
+        }
+        if (allPresent) {
+            await new Promise((r) => setTimeout(r, DNS_SETTLE_MS));
+            return;
+        }
+        await new Promise((r) => setTimeout(r, DNS_POLL_INTERVAL_MS));
+    }
+    // Propagation wait timed out: proceed and let the CA validate; cleanup in
+    // the caller's finally block still removes every TXT record.
+}
+
 export async function issueCertificate(options: IssueOptions = {}): Promise<IssueResult> {
     const settings = await getMailSettings();
     if (!settings.mail_hostname)
@@ -187,7 +240,8 @@ export async function issueCertificate(options: IssueOptions = {}): Promise<Issu
 
     const created: Array<{ zoneId: string; remoteId: string; fqdn: string }> = [];
     try {
-        // 3. Publish one TXT record per authorization.
+        // 3. Publish all TXT records first; notify the CA only after propagation.
+        const pending: Array<{ challenge: any; recordName: string; txtValue: string }> = [];
         for (const authzUrl of order.body.authorizations || []) {
             const authzRes = await signedPost(authzUrl, null, true);
             const authz = authzRes.body;
@@ -205,14 +259,16 @@ export async function issueCertificate(options: IssueOptions = {}): Promise<Issu
                 return { ok: false, domains, message: `DNS zone for ${identifier} was not found in the provider account.` };
             const remoteId = await provider.createRecord(zone.id, { record_type: "TXT", name: recordName, content: txtValue, ttl: 60 });
             created.push({ zoneId: zone.id, remoteId, fqdn: recordName });
+            pending.push({ challenge, recordName, txtValue });
+        }
 
-            const ready = await signedPost(challenge.url, {}, true);
+        // 4. Wait until every TXT record resolves publicly, then notify the CA.
+        await waitForTxtPropagation(pending);
+        for (const entry of pending) {
+            const ready = await signedPost(entry.challenge.url, {}, true);
             if (ready.status >= 400)
                 return { ok: false, domains, message: problem(ready) };
         }
-
-        // 4. Let the records propagate, then poll each authorization.
-        await new Promise((r) => setTimeout(r, 10_000));
         for (const authzUrl of order.body.authorizations || []) {
             await waitForAuthorization(authzUrl, (url, payload) => signedPost(url, payload, true), Date.now() + 120_000);
         }
