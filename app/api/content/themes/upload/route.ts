@@ -1,5 +1,6 @@
 import { fail, ok, auth } from "@/lib/api";
-import { parsePackage, PackageError } from "@/lib/theme/package";
+import { PackageError } from "@/lib/theme/package";
+import { prepareUploadPackage } from "@/lib/theme/auto-package";
 import { installPackage } from "@/lib/theme/install";
 
 export const runtime = "nodejs";
@@ -23,16 +24,21 @@ export async function POST(req: Request) {
         return fail("The package is larger than the 256 MB limit.");
 
     const buffer = Buffer.from(await file.arrayBuffer());
+    const confirmServerCode = String(form.get("confirm_server_code") || "") === "true";
+    const confirmSourceBuild = String(form.get("confirm_source_build") || "") === "true";
     let pkg;
     try {
-        pkg = parsePackage(buffer);
+        const auto = await prepareUploadPackage(buffer, file.name || "upload.zip", confirmSourceBuild);
+        if (auto.needs_confirmation)
+            return ok({ needs_confirmation: true, kind: auto.reason, message: auto.message }, 202);
+        pkg = auto.pkg;
     }
     catch (error) {
         const message = error instanceof PackageError ? error.message : `Invalid package: ${String(error)}`;
         return fail(message);
     }
 
-    const result = await installPackage(pkg, { confirmServerCode: String(form.get("confirm_server_code") || "") === "true" });
+    const result = await installPackage(pkg, { confirmServerCode });
     if (result.status === "pending_confirmation")
         return ok({ ...result, needs_confirmation: true }, 202);
     if (!result.ok)

@@ -201,6 +201,7 @@ function InstallTab({ reload, flash }: {
     const [progress, setProgress] = useState<string>("");
     const [pendingT3, setPendingT3] = useState<{ serial: string; message: string } | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
+    const [pendingUpload, setPendingUpload] = useState<{ file: File; kind: string; message: string } | null>(null);
     const [activeFrontend, setActiveFrontend] = useState("");
     const [installedFrontends, setInstalledFrontends] = useState<{ slug: string; entry: string | null }[]>([]);
 
@@ -297,23 +298,33 @@ function InstallTab({ reload, flash }: {
         setBusy(false);
     }
 
-    async function upload() {
-        const file = fileRef.current?.files?.[0];
+    async function upload(overrideFile?: File, opts?: { confirmSourceBuild?: boolean; confirmServerCode?: boolean }) {
+        const file = overrideFile || fileRef.current?.files?.[0];
         if (!file)
             return;
+        if (!overrideFile)
+            setPendingUpload(null);
         setBusy(true);
-        setProgress(tr("Uploading and verifying…"));
+        setProgress(opts?.confirmSourceBuild
+            ? tr("Building & installing frontend… (this may take 1–2 minutes)")
+            : tr("Uploading and verifying…"));
         try {
             const fd = new FormData();
             fd.append("file", file);
+            if (opts?.confirmSourceBuild)
+                fd.append("confirm_source_build", "true");
+            if (opts?.confirmServerCode)
+                fd.append("confirm_server_code", "true");
             // `api` attaches the CSRF token, which the mutating guard requires.
             const data = await api<any>("/api/content/themes/upload", { method: "POST", body: fd });
             if (data?.ok === false)
                 throw new Error(data?.message || "Upload failed.");
             if (data?.needs_confirmation) {
-                flash({ type: "error", text: data.message });
+                const kind = data?.kind === "source_build" ? "source_build" : "server_code";
+                setPendingUpload({ file, kind, message: data?.message || tr("This package needs confirmation before it can be installed.") });
             }
             else {
+                setPendingUpload(null);
                 flash({ type: "success", text: data.message || "Installed." });
                 await reload();
                 await loadVendor();
@@ -356,11 +367,25 @@ function InstallTab({ reload, flash }: {
 
       <div className="rm-admin-card p-5">
         <h3 className="font-semibold text-rm-dark text-sm mb-1">{tr("Install from a file")}</h3>
-        <p className="text-xs text-rm-muted mb-3">{tr("Have the package ZIP already? Upload it here — it is verified the same way.")}</p>
+        <p className="text-xs text-rm-muted mb-3">{tr("Upload a Rayomand package ZIP, a raw static build, or a React/Vite source ZIP — it is prepared, built if needed, and installed automatically.")}</p>
         <div className="flex flex-col sm:flex-row gap-2">
-          <input ref={fileRef} type="file" accept=".zip" className="rm-input flex-1 text-xs"/>
-          <button className="rm-btn rm-btn-secondary" onClick={upload} disabled={busy}>{tr("Upload & install")}</button>
+          <input ref={fileRef} type="file" accept=".zip" className="rm-input flex-1 text-xs" onChange={() => setPendingUpload(null)}/>
+          <button className="rm-btn rm-btn-secondary" onClick={() => upload()} disabled={busy}>{tr("Upload & install")}</button>
         </div>
+        {progress && <p className="text-xs text-rm-muted mt-2">{progress}</p>}
+        {pendingUpload && (<div className="mt-4 p-3 rounded border" style={{ background: "#fff7ed", borderColor: "#fdba74" }}>
+            <p className="text-sm font-semibold mb-1">
+              {pendingUpload.kind === "source_build" ? tr("This ZIP contains source code") : tr("This package runs its own server")}
+            </p>
+            <p className="text-xs text-rm-muted mb-2">{tr(pendingUpload.message)}</p>
+            <div className="flex flex-wrap gap-2">
+              <button className="rm-btn rm-btn-primary" disabled={busy}
+                onClick={() => upload(pendingUpload.file, pendingUpload.kind === "source_build" ? { confirmSourceBuild: true } : { confirmServerCode: true })}>
+                {pendingUpload.kind === "source_build" ? tr("Build & install") : tr("Confirm & install")}
+              </button>
+              <button className="rm-btn rm-btn-ghost" disabled={busy} onClick={() => setPendingUpload(null)}>{tr("Cancel")}</button>
+            </div>
+          </div>)}
       </div>
 
       <div className="rm-admin-card p-5">

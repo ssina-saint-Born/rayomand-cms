@@ -70,7 +70,7 @@ function findEocd(buf: Buffer): number {
     return -1;
 }
 
-function safeEntryName(name: string): string {
+export function safeEntryName(name: string): string {
     const normalized = name.replace(/\\/g, "/").replace(/^\/+/, "");
     if (!normalized || normalized.endsWith("/"))
         return "";
