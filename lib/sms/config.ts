@@ -3,7 +3,7 @@ import { sealGatewaySecret, openGatewaySecret } from "../access/gateways";
 import { isValidRecipientFormat, normalizeCountryCode, type RecipientFormat } from "./phone";
 
 export type SmsProviderMode = "protocol" | "legacy_bridge";
-export type SmsProfilePreset = "custom" | "basic_form" | "bearer_json" | "header_key_json" | "query_get" | "soap_xml" | "smsir_v1";
+export type SmsProfilePreset = "custom" | "basic_form" | "bearer_json" | "header_key_json" | "query_get" | "soap_xml";
 export type SmsProtocol = "rest_json" | "form_urlencoded" | "query_string" | "soap_xml";
 export type SmsMethod = "POST" | "GET" | "PUT";
 export type SmsMultiRecipientMode = "single_per_request" | "array" | "comma_separated";
@@ -177,27 +177,6 @@ export const SMS_PROTOCOL_PRESETS: {
         fields: ["endpointUrl", "soapOperation", "soapAction", "auth.username", "auth.password", "bodyTemplate", "successRule"],
         defaultHeaders: { "Content-Type": "text/xml; charset=utf-8", SOAPAction: "\"\"" },
         defaultBodyTemplate: { username: "{username}", password: "{password}", from: "{sender}", to: "{mobile}", text: "{message}" },
-    },
-    {
-        profilePreset: "smsir_v1",
-        label: "SMS.ir — API Key (v1)",
-        description: "SMS.ir v1 REST API (X-API-KEY): bulk send/bulk and pattern send/verify with an array of name/value parameters.",
-        protocol: "rest_json",
-        method: "POST",
-        authType: "api_key_header",
-        fields: ["endpointUrl", "auth.headerName", "auth.value", "sender", "bodyTemplate", "successRule", "patternSupport"],
-        defaultHeaders: { "Content-Type": "application/json", Accept: "application/json" },
-        defaultBodyTemplate: { lineNumber: "{sender}", messageText: "{message}", mobiles: "{mobiles}", sendDateTime: null },
-        defaultEndpointUrl: "https://api.sms.ir/v1/send/bulk",
-        defaultSuccessRule: { type: "json_path_truthy", path: "data.packId" },
-        defaultPatternSupport: {
-            enabled: true,
-            endpointUrl: "https://api.sms.ir/v1/send/verify",
-            templateIdField: "templateId",
-            paramsField: "parameters",
-            bodyTemplate: { mobile: "{mobile}", templateId: "{template_id_number}", parameters: "{vars_array}" },
-            successRule: { type: "json_path_truthy", path: "data.messageId" },
-        },
     },
 ];
 

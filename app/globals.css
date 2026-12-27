@@ -176,7 +176,7 @@ img { transition: transform 320ms var(--ry-ease), opacity 200ms var(--ry-ease); 
 .ry-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0; border: 1px solid var(--ry-outline); background: var(--ry-surface); border-radius: 14px; }
 .ry-icon-button:hover { background: var(--ry-primary-container); }
 .ry-menu-toggle, .ry-drawer-close { display: none; }
-.ry-admin-main { padding: 12px 32px 48px; max-width: 1640px; margin: 0 auto; }
+.ry-admin-main { padding: 12px 32px 48px; min-width: 0; max-width: min(100%, 1640px); margin: 0 auto; }
 .ry-admin-main > div { animation: ry-reveal 280ms var(--ry-ease); }
 .ry-admin-main h1 { font-size: clamp(25px, 2.3vw, 32px); line-height: 1.25; font-weight: 600; letter-spacing: -0.045em; }
 .ry-page-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 26px; }

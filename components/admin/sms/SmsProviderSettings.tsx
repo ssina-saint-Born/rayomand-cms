@@ -453,16 +453,21 @@ export default function SmsProviderSettings() {
           {tr("Enable the unified SMS provider")}
         </label>
         <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Mode" hint={draft.mode === "legacy_bridge" ? tr("Forwards every send to an existing legacy gateway instead of speaking a protocol directly.") : tr("Speaks the selected protocol directly against the provider endpoint.")}>
+          <Field
+            label={tr("SMS provider mode")}
+            hint={draft.mode === "legacy_bridge"
+              ? tr("Built-in gateway mode: sends through one of the built-in Iranian gateways listed equally in the Gateway dropdown (KaveNegar, MeliPayamak, MaxSMS, IranPayamak, PanelChi, pwsms, smsir, smsir-new, …).")
+              : tr("Generic protocol / custom provider mode: for international or unlisted providers — choose a neutral protocol preset (bearer JSON, API-key header, form, query GET, SOAP) or configure the endpoint, auth, body template, pattern support and success rule manually.")}
+          >
             <select className={inputCls} value={draft.mode} onChange={(e) => set("mode", e.target.value as SmsProviderMode)}>
-              <option value="protocol">{tr("Protocol")}</option>
-              <option value="legacy_bridge">{tr("Legacy bridge")}</option>
+              <option value="protocol">{tr("Generic protocol / custom provider (international or unlisted)")}</option>
+              <option value="legacy_bridge">{tr("Built-in gateway provider (Iranian gateways)")}</option>
             </select>
           </Field>
           {draft.mode === "legacy_bridge" && (
-            <Field label={tr("Legacy gateway")} hint={tr("Built-in gateway to bridge to. The unified gateway is excluded to prevent recursion.")}>
+            <Field label={tr("Built-in gateway")} hint={tr("All built-in gateways from the registry are listed equally here. The unified gateway is excluded to prevent recursion.")}>
               <select className={inputCls} value={draft.legacyGatewayId} onChange={(e) => set("legacyGatewayId", e.target.value)}>
-                <option value="">{tr("Select a gateway…")}</option>
+                <option value="">{tr("Select a built-in gateway…")}</option>
                 {draft.legacyGatewayId && !gateways.some((g) => g.id === draft.legacyGatewayId) && (
                   <option value={draft.legacyGatewayId}>{draft.legacyGatewayId}</option>
                 )}

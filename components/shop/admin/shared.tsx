@@ -47,7 +47,7 @@ export function Pager({ page, pages, onPage }: {
     const { t: tr } = useI18n();
     if (pages <= 1)
         return null;
-    return (<div className="flex items-center gap-2 text-sm">
+    return (<div className="flex flex-wrap items-center gap-2 text-sm min-w-0 max-w-full">
       <button className="rm-btn rm-btn-secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>{tr("‹ Prev")}</button>
       <span className="text-rm-muted">{tr("Page {0} of {1}", { "0": page, "1": pages })}</span>
       <button className="rm-btn rm-btn-secondary" disabled={page >= pages} onClick={() => onPage(page + 1)}>{tr("Next ›")}</button>

@@ -106,19 +106,19 @@ export default function ShopSmsContacts() {
       <ErrorNote error={error || bundleError}/>
       <OkNote msg={msg}/>
 
-      <div className="grid lg:grid-cols-3 gap-4 items-start">
-        <div className="lg:col-span-2 space-y-3">
-          <div className="flex flex-wrap gap-2 items-end">
-            <input className="rm-input !w-56" placeholder={tr("Search mobile or product ID…")} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}/>
-            <select className="rm-input !w-64" value={productId} onChange={(e) => { setProductId(e.target.value); setPage(1); }}>
+      <div className="grid lg:grid-cols-3 gap-4 items-start min-w-0 max-w-full">
+        <div className="lg:col-span-2 space-y-3 min-w-0 max-w-full">
+          <div className="flex flex-wrap gap-2 items-end min-w-0 max-w-full">
+            <input className="rm-input w-full max-w-full sm:!w-56" placeholder={tr("Search mobile or product ID…")} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}/>
+            <select className="rm-input w-full max-w-full sm:!w-64" value={productId} onChange={(e) => { setProductId(e.target.value); setPage(1); }}>
               <option value="">{tr("All products")}</option>
               {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
-            <div className="flex-1"/>
-            <button className="rm-btn rm-btn-secondary" disabled={!selected.length} onClick={removeSelected}>{tr("Delete selected")}</button>
+            <div className="hidden sm:block flex-1"/>
+            <button className="rm-btn rm-btn-secondary w-full sm:w-auto max-w-full" disabled={!selected.length} onClick={removeSelected}>{tr("Delete selected")}</button>
           </div>
 
-          {!data ? <Spinner /> : (<div className="rm-admin-card overflow-x-auto">
+          {!data ? <Spinner /> : (<div className="rm-admin-card w-full max-w-full overflow-x-auto min-w-0">
               <table className="rm-table min-w-[640px]">
                 <thead><tr>
                     <th className="w-8"><input type="checkbox" checked={allChecked} onChange={toggleAll}/></th>
@@ -128,10 +128,10 @@ export default function ShopSmsContacts() {
                   {data.items.map((r: any) => (<tr key={r.id}>
                       <td><input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggle(r.id)}/></td>
                       <td className="font-mono text-xs" dir="ltr">{r.mobile}</td>
-                      <td className="text-sm">{r.product_name || `#${r.product_id}`}</td>
-                      <td className="text-xs">
-                        <div className="flex flex-wrap gap-1">
-                          {String(r.groups || "").split(",").filter(Boolean).map((g) => (<span key={g} className="rounded bg-rm-gray px-1.5 py-0.5 font-mono">{g}</span>))}
+                      <td className="text-sm min-w-0 break-words">{r.product_name || `#${r.product_id}`}</td>
+                      <td className="text-xs min-w-0">
+                        <div className="flex flex-wrap gap-1 min-w-0">
+                          {String(r.groups || "").split(",").filter(Boolean).map((g) => (<span key={g} className="rounded bg-rm-gray px-1.5 py-0.5 font-mono break-words max-w-full">{g}</span>))}
                         </div>
                       </td>
                       <td className="text-rm-muted whitespace-nowrap text-xs">{fmtDateTime(r.created_at, locale)}</td>
@@ -143,7 +143,7 @@ export default function ShopSmsContacts() {
           <Pager page={page} pages={data?.pages || 1} onPage={setPage}/>
         </div>
 
-        <div className="rm-admin-card p-4 space-y-3">
+        <div className="rm-admin-card p-4 space-y-3 min-w-0 max-w-full">
           <h2 className="font-semibold text-sm text-rm-dark">{tr("Add subscriber manually")}</h2>
           <L label={tr("Product")}>
             <select className="rm-input mt-1" value={form.product_id} onChange={(e) => setForm((f) => ({ ...f, product_id: e.target.value }))}>
@@ -155,8 +155,8 @@ export default function ShopSmsContacts() {
           <div>
             <span className="block text-sm font-semibold text-rm-dark mb-1">{tr("Groups")}</span>
             {groupOptions.length ? (<div className="space-y-1">
-                {groupOptions.map((g) => (<label key={g.code} className="flex items-center gap-2 text-sm cursor-pointer">
-                    <input type="checkbox" checked={form.groups.includes(g.code)} onChange={() => toggleGroup(g.code)}/> {tr(g.label)} <code className="text-xs text-rm-muted">{g.code}</code>
+                {groupOptions.map((g) => (<label key={g.code} className="flex flex-wrap items-center gap-2 text-sm cursor-pointer min-w-0 max-w-full">
+                    <input type="checkbox" checked={form.groups.includes(g.code)} onChange={() => toggleGroup(g.code)}/> <span className="break-words min-w-0">{tr(g.label)}</span> <code className="text-xs text-rm-muted break-all">{g.code}</code>
                   </label>))}
               </div>) : <p className="text-xs text-rm-muted">{tr("Enable newsletter groups in the SMS settings first.")}</p>}
           </div>
