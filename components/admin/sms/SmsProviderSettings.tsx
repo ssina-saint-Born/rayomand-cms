@@ -172,6 +172,17 @@ function draftFromConfig(c: PublicSmsProviderConfig): Draft {
     };
 }
 
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+    const { t: tr } = useI18n();
+    return (
+        <label className="block text-sm">
+            <span className="font-medium text-rm-dark">{tr(label)}</span>
+            {children}
+            {hint && <span className="block text-xs text-rm-muted mt-1">{tr(hint)}</span>}
+        </label>
+    );
+}
+
 export default function SmsProviderSettings() {
     const { t: tr } = useI18n();
     const [config, setConfig] = useState<PublicSmsProviderConfig | null>(null);
@@ -414,13 +425,6 @@ export default function SmsProviderSettings() {
         setTestBusy(false);
     }
 
-    const Field = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
-        <label className="block text-sm">
-            <span className="font-medium text-rm-dark">{tr(label)}</span>
-            {children}
-            {hint && <span className="block text-xs text-rm-muted mt-1">{tr(hint)}</span>}
-        </label>
-    );
     const inputCls = "rm-input mt-1 w-full";
     const a = draft.auth;
     const hasToken = config.auth.has_token;
