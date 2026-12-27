@@ -207,6 +207,10 @@ export function parsePackage(buf: Buffer): ParsedPackage {
     const manifest = parseManifest(json);
 
     const listed = new Set(Object.keys(manifest.files));
+    if (manifest.install_class === "t2" && !manifest.entry)
+        throw new PackageError("A static package must declare an entry file.", "entry");
+    if (manifest.entry && !listed.has(manifest.entry))
+        throw new PackageError(`manifest.json entry "${manifest.entry}" is not listed in files.`, "entry");
     const files = new Map<string, Buffer>();
     for (const [path, bytes] of entries) {
         if (path === "manifest.json")

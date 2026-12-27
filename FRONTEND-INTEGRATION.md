@@ -1476,14 +1476,15 @@ This section inventories the public website, storefront, content, commerce, down
 | `/api/content/tags/{id}` | PATCH, DELETE | Editor+ | Same term mutation contract; no GET |
 | `/api/content/comments` | GET, POST | GET public/session-aware; POST public/session-aware | GET `post,status,page,per_page` → `{items,total}`; POST section 6 → `{id,status}`, 201 |
 | `/api/content/comments/{id}` | GET, PATCH, DELETE | GET approved/session-aware on visible published posts; writes editor+ | GET `Comment` with public email redaction; PATCH `{status}` → `Comment`; DELETE `{deleted:true,id}` |
-| `/api/content/media` | GET, POST | GET public; POST author+ | GET `Media[]`; multipart `file` POST → `Media`, 201 |
-| `/api/content/media/{id}` | GET, PATCH, DELETE | GET public; PATCH author+; DELETE owner or editor+ with author-level guard | PATCH `{alt?,caption?,title?}` → `Media`; DELETE `{deleted:true,id}` |
+| `/api/content/media` | GET, POST | Author+ | GET `Media[]` (requires `auth("author")`); multipart `file` (+ optional `visibility`, `access_role`) POST → `Media`, 201 |
+| `/api/content/media/{id}` | GET, PATCH, DELETE | Author+ (`canManageMedia`/`canViewMedia` for writes) | GET `Media`; PATCH `{alt?,caption?,title?}` → `Media`; DELETE `{deleted:true,id}` |
 | `/api/content/menus` | GET, POST | GET public; POST editor+ | GET `Menu[]`; POST `{name,location?}` → `Menu`, 201 |
 | `/api/content/menus/{id}` | GET, PUT, DELETE | GET public; writes editor+ | PUT `{name?,location?,items?}` → `Menu`; DELETE `{deleted:true,id}` |
 | `/api/content/users` | GET, POST | Administrator | GET `User[]`; POST `{username,email,password,display_name?,role?,bio?}` → `{id}`, 201 |
 | `/api/content/users/{id}` | GET, PATCH, DELETE | GET/PATCH owner or administrator; DELETE administrator except self | GET `User`; PATCH `{email?,display_name?,bio?,password?,role?}` → `User`, role admin-only; DELETE `{deleted:true,id}` |
 | `/api/content/settings` | GET, POST | Administrator | GET site settings; POST supported setting fields → updated settings; permalink pattern not writable |
 | `/api/content/themes` | GET, POST | GET public; POST administrator | GET `{themes,active,engine}`; POST `{activate:slug}` selects a canonical/resolved theme |
+| `/api/content/themes/frontend` | GET, POST, DELETE | Administrator | GET `{active,installed:[{slug,entry}]}`; POST `{slug}` activates an installed front-end (empty slug or DELETE restores the built-in site) |
 | `/api/content/search` | GET | Public | `search` or `s` → `{items:[{id,title,url,type}],total}`; bounded results |
 | `/api/content/health` | GET | Administrator | `{database:{engine,connected,name,version},storage,smtp,redis}`; not public bootstrap |
 | `/api/content/tools/export` | GET | Administrator | JSON download of content/options/menu data; not a complete database/storage backup |
@@ -1506,7 +1507,7 @@ This section inventories the public website, storefront, content, commerce, down
 | `/api/content/translation-services` | GET, POST | Administrator | Configured machine-translation services; credentials stay server-side |
 | `/api/content/translation-services/{id}` | GET, PATCH, DELETE | Administrator | Service detail/usage, update or remove |
 | `/api/content/users/{id}/languages` | GET, PATCH | Administrator | Per-user authoring language capabilities |
-| `/api/content/media/{id}/translations` | GET, POST | GET current media translation data; POST author+ | Media translation linkage workflow |
+| `/api/content/media/{id}/translations` | GET, POST | Author+ | Media translation linkage workflow (siblings/languages; create translation or `{set_lang}`) |
 
 **Content-write body:** `title`, `slug`, `content: Block[]`, `excerpt`, `status`, `author_id`, `parent_id`, `featured_media_id`, `comment_status`, `sticky`, `format`, `menu_order`, `category_ids: number[]`, `tag_ids: number[]`. The server chooses `type` from the collection path. Contributor publication requests are coerced to pending if their role cannot publish. Editor+ can choose author ID; lower roles cannot assign arbitrary ownership.
 
@@ -1525,8 +1526,13 @@ DELETE post/page defaults to trash. `?action=restore` restores to draft. `?force
 | `/api/public/categories` | GET, OPTIONS | Public | Site/theme metadata plus article `categories` and `tags` |
 | `/api/public/slug-map` | GET | Public | Language-keyed translated-to-canonical structural segments; 60-second public cache |
 | `/api/public/contact` | POST, OPTIONS | Public | Contact body with honeypot → `{sent,id}`, 202; durable Studio inbox record |
+| `/api/public/site` | GET | Public | Safe site bootstrap: `{site:{title,tagline,postsPerPage,homeMode,homePageId,registrationEnabled,publicIndexing,privacyPageId,iconUrl},theme,primaryMenu,storefront}`; never the full options table; 60-second public cache |
+| `/api/public/content` | GET | Public | `slug` and `type` (`post|page`, default `post`) → `{theme:{slug,tokens},site:{title},post:{id,type,slug,title,excerpt,blocks,html:null,published_at,updated_at,author,categories,tags}}`; published only; 404 when not published, 409 when the slug exists as both post and page (`Ambiguous slug`) |
+| `/api/public/creators/{username}` | GET | Public | Safe creator profile `{creator:{username,displayName,bio},posts:[{slug,title,excerpt,published_at}],total,page,perPage}` (first 20 published posts; no email/role/session fields) |
+| `/api/public/frontend` | GET | Public | `{slug,entry}` of the active uploaded front-end (`slug:""` and `entry:null` when none or missing); 60-second cache; read by the edge middleware to rewrite public paths |
+| `/api/public/profile-fields` | GET, OPTIONS | Public | `audience=register|dashboard` (default `register`) → `{fields}` configured in Rayomand Login profile fields; 30-second cache |
 
-These anonymous routes currently allow cross-origin reads but do not establish an authenticated cross-origin session contract. The posts/detail routes do not apply `x-rm-content-language` or accept a language query; use integrated language-aware reads or a reviewed adapter for localized headless output.
+These anonymous routes (plus `/api/content/themes` GET and `/api/content/themes/packs` GET) currently allow public/cross-origin reads but do not establish an authenticated cross-origin session contract. The posts/detail routes do not apply `x-rm-content-language` or accept a language query; use integrated language-aware reads or a reviewed adapter for localized headless output. `/api/public/site`, `/api/public/content` and `/api/public/creators/{username}` are implemented adapters (previously listed as proposals); `/api/public/content` applies entity access rules and strips private related-entity rows.
 
 ### 12.4 Storefront
 
@@ -1585,13 +1591,15 @@ These are for the CMS administration or a deliberately authorized management cli
 | `/api/commerce/contact-messages` | GET, PATCH, DELETE | Editor+ | Contact inbox list, handled state and deletion |
 | `/api/commerce/payments/test` | POST | Editor+ | Zarinpal connection test using configured callback base |
 | `/api/commerce/products/{id}/sms` | GET, PATCH, POST | Editor+ | Product SMS settings/groups and manual newsletter send |
-| `/api/commerce/sms/settings` | GET, POST | Editor+ | Operator-configured SMS gateway and event settings |
+| `/api/commerce/sms/settings` | GET, POST | Editor+ | Legacy non-gateway SMS event/template settings only; gateway and gateway-secret fields are stripped from GET/POST payloads (provider configuration lives in the SMS Center `/api/sms/provider`) |
 | `/api/commerce/sms/contacts` | GET, POST, DELETE | Editor+ | SMS newsletter contact list/add/remove |
 | `/api/commerce/sms/contacts/{id}` | GET, PATCH, DELETE | Editor+ | Contact detail/update/remove |
 | `/api/commerce/sms/send` | GET, POST | Editor+ | Send context and SMS dispatch |
 | `/api/commerce/sms/archive` | GET, POST, DELETE | Editor+ | SMS archive, retry/send operations and deletion |
 
 **Unified provider override:** when the Unified SMS Provider (section 12.9) is enabled and configured, Commerce SMS sends automatically route through it regardless of the legacy gateway selected in these settings. The legacy gateway fields below remain the fallback for installs that have not enabled the unified provider.
+
+**SMS Center (single source of provider configuration):** all operator SMS configuration now lives under the standalone SMS Center at `/studio/sms` (tabs Provider, Hub & OTP, Send, Archive, Contacts, Events & Templates). Administrators read/write the provider-agnostic configuration (`sms_provider_config`, encrypted secrets, protocol presets and built-in gateway credentials) via `GET/PUT /api/sms/provider`, and run connectivity tests via `POST /api/sms/provider {action:"test_send",to,message?}`. `GET` also returns `presets`, `gateways` (excluding `unified`) and `configured`. The legacy `/api/commerce/sms/settings` route no longer reads or accepts gateway credentials: it strips `sms_gateway*` fields (including secret headers) on both GET and POST and only stores non-gateway commerce event/template settings in `sms_settings`; the legacy gateway fields remain a read-only fallback inside the server when the unified provider is not enabled. OTP and transactional notification flows use `/api/sms/hub/*` together with `/api/sms/provider`.
 
 **Phone rules under auto-routing:** when Unified Provider auto-routing is active, every recipient passes through the strict E.164 mobile rules in `lib/sms/phone.ts`. Iranian landlines (for example `021...`) and local numbers without a configured `defaultCountryCode` are rejected fail-closed; they are not sent through the legacy Commerce gateway.
 
@@ -1666,7 +1674,7 @@ Rayomand Login adds passwordless and password authentication on top of the exist
 
 ### 12.9 Unified SMS Hub Protocol v1
 
-The SMS Hub is a language-agnostic, framework-agnostic HTTP/JSON protocol (Steps 2A–2C) so any frontend in any language can drive OTP and transactional notification flows. Administrators configure it under Studio → SMS Platform → SMS Hub; the Unified SMS Provider underneath it may be a REST/form/SOAP gateway or a legacy bridge.
+The SMS Hub is a language-agnostic, framework-agnostic HTTP/JSON protocol (Steps 2A–2C) so any frontend in any language can drive OTP and transactional notification flows. Administrators configure it in the standalone SMS Center (`/studio/sms`, Hub & OTP tab at `/studio/sms/hub`); provider-agnostic gateway configuration lives at `/api/sms/provider` (see section 12.5). The Unified SMS Provider underneath it may be a REST/form/SOAP gateway or a legacy bridge.
 
 **Envelope.** Every hub endpoint answers with the same two shapes; `protocol_version` is the stable string `"1"`:
 
@@ -1721,13 +1729,50 @@ curl -s -X POST "$BASE/api/sms/hub/send" \
   -d '{"to":["+989121234567","+989130000000"],"message":"Your order shipped."}'
 ```
 
+### 12.10 Assembly / Forum
+
+Assembly is the community forum subsystem (`ry_assembly_*` tables) with its own group-based capability model (not the global CMS role alone).
+
+| Path | Methods | Access | Contract |
+| --- | --- | --- | --- |
+| `/api/assembly` | GET, POST | GET public/session-aware; POST signed-in user + Assembly capability | GET `view=overview` returns `{enabled,forums,recent,recentTotal,members,memberTotal,tags,unread,accesses,groups,settings,email}` (manager-only fields empty/null for lower viewers); `view=forums|topics|members|tags|activity|email|moderation|sitemap|sitemap-index|feed`. POST `{action:"create-forum"|"update-forum"|"delete-forum"|"merge-forums"}` requires `manage_forums`; `settings`/`queue-email`/`flush-email`/`retry-email` require `manage_settings` |
+| `/api/assembly/topics` | GET, POST | GET public/session-aware; POST depends on capability (guest topic if `guestPosting`) | GET `topicId` → `{topic,forum,posts,subscribed,reactions,canEdit}`; list filters `forumId,tag,q,status,limit,offset,order`. POST actions: `create-topic`, `reply`, `edit-topic`, `delete-topic`, `move-topic`, `merge-topics`, `topic-flag`, `view`, `edit-post`, `delete-post`, `replace-attachments`, `post-status`, `answer`, `react`, `bookmark`, `follow`, `subscribe`, `revisions`; 503 when Assembly is disabled |
+| `/api/assembly/search` | GET | Public/session-aware | `q`, optional `tag`, `type`, `offset`; `view=tags` lists tags; scoped to accessible forums |
+| `/api/assembly/members` | GET, POST | GET public/session-aware; POST signed-in user + capabilities | GET `view=list|groups|me|profile|bookmarks|manage-members` (`manage-members` needs `manage_members`). POST `{action:"update-profile"|"follow"|"activity-read"|"activity-delete"|"rebuild-stats"|"save-group"|"delete-group"}` |
+| `/api/assembly/subscriptions` | GET, POST | Token or signed-in user | GET own topic/forum subscriptions (auth) or `?confirm_key=` token lookup; POST `{action:"confirm"|"unsubscribe"}` via token, or authenticated subscribe/unsubscribe operations |
+| `/api/assembly/phrases` | GET, POST, DELETE | GET public; writes `manage_settings` | GET `locale` → `{locale,phrases,values}`; POST/DELETE save/remove localized Assembly UI phrases |
+| `/api/assembly/prefixes` | GET, POST, DELETE | GET list; writes `manage_forums` or `moderate_content` | Topic prefixes; POST actions `create|save|upsert`, `update`, `delete|remove`, `reorder` |
+| `/api/assembly/attachments` | POST, DELETE | Signed-in user + forum `attach` capability | POST multipart `file,forumId,topicId?` → `{id,media_id,filename,mime,size,url:"/api/assembly/attachments/{id}"}` (private media, pending-upload cap); DELETE `?id=` own unattached upload |
+| `/api/assembly/attachments/{id}` | GET | Post visibility + uploader | Serves a private attachment file |
+| `/api/assembly/reports` | GET, POST | Signed-in user; moderation actions `moderate_content` | GET moderation report list (`moderate_content`); POST create report for an accessible topic/post, or `{action:"resolve"}` as moderator |
+| `/api/assembly/transfer` | GET, POST | `manage_settings` + `manage_forums` | GET downloadable JSON transfer bundle; POST `{bundle,mode:"upsert"|"replace",dryRun?}` (default `dryRun:true`, 2 MB limit) → plan/apply result |
+
+### 12.11 Learning / LMS
+
+Learning is the LMS subsystem (`ry_learning_*` tables) with course/instructor/admin access controls.
+
+| Path | Methods | Access | Contract |
+| --- | --- | --- | --- |
+| `/api/learning/courses` | GET, POST | GET public/session-aware; POST instructor or course manager | GET lists published courses by default (managers may filter any `status`); filters `categoryId,instructorId,q,limit,offset,order`; `id|slug` → `{course,curriculum,canManage}`. POST actions `save-course`, `duplicate-course`, `delete-course`, `save-section|delete-section`, `save-lesson|delete-lesson`, `save-quiz|delete-quiz`, `save-assignment|delete-assignment`, `save-question|delete-question`, `questions`, `curriculum` |
+| `/api/learning/progress` | GET, POST | GET public/session-aware; POST signed-in user (instructor/admin for grading/management) | GET `action=dashboard` (empty lists anonymous), `enrollments`, `certificates`, `verify-certificate`, `attempts`, `submissions` (instructor/admin), `assignments`, `curriculum`, `lesson-notes`. POST actions `enroll`, `update-enrollment` (instructor/admin), `delete-enrollment` (admin), `reset-progress`, `complete-lesson`, `start-attempt`, `submit-attempt`, `grade-attempt` (instructor/admin), `submit-assignment`, `grade-assignment` (instructor/admin), `certificate-revoke` (admin), `notify-read`, `save-note` |
+| `/api/learning/addons` | GET, POST | GET public/session-aware; POST signed-in user + role checks | GET `action=settings|bundles|bundle|plans|subscriptions|collections|content-items|reviews|analytics|gradebook|grade-scales|email-templates|email-queue|prerequisites|questions|notification-preferences` (`analytics`/`gradebook` instructor/admin; `email-*` admin; preferences auth). POST `save-settings|save-plan|delete-plan|save-grade-scale|save-email-template` admin; bundles/collections/content items/prerequisites instructor/admin; `enroll-bundle`, `subscribe`, `cancel-subscription`, `save-review`, `toggle-wishlist`, `ask-question`, `save-notification-preference`, `mark-notifications-read` signed-in user |
+| `/api/learning/checkout` | GET, POST | GET public; POST `start` signed-in user, `verify` session-aware | GET `courseId` → price/checkout info; POST `{action:"start",courseId,callbackUrl?}` (relative callback, defaults `/learning/my`) starts payment; `{action:"verify",orderId,authority}` verifies it |
+
+### 12.12 Public helper endpoints (profile fields, Network Gallery, Chat Desk)
+
+| Path | Methods | Access | Contract |
+| --- | --- | --- | --- |
+| `/api/public/profile-fields` | GET, OPTIONS | Public | `audience=register|dashboard` (default `register`) → `{fields}` (see section 12.3) |
+| `/api/socialfeeds/public` | GET | Public | `slug` → `{feed,items,total}` for a published Network Gallery feed; applies `layout/theme/columns/limit/size/sort/offset` query overrides, display filters (`hide_media`, `include_media`, `allow_hashtags`, `block_hashtags`), `disableSandbox` gating for custom CSS/JS and consent settings; 404 if missing/unpublished |
+| `/api/chatdesk/public` | GET, POST | Public | GET `path` (`/`) and `surface=widget|product` → `{hidden,agents,settings,commerce}` with per-agent availability and path display rules; POST `{action:"event",agentId?,eventType?,pageUrl?,pageTitle?,channelValue?,meta?}` logs a Chat Desk click event |
+
 ## 13. PostgreSQL schema and relationships
 
 ### 13.1 Connection rules
 
 - PostgreSQL is the only application database. Redis is not required.
 - `lib/db.ts` uses `pg`, a pool of up to 10 connections, parameterized queries and transaction-bound connections through AsyncLocalStorage.
-- Migrations initialize through a database advisory lock and `schema_migrations`; version 1 applies the base schema and forward-only migrations run through version 30. Migrations are not a rollback mechanism: take a PostgreSQL backup before upgrading.
+- Migrations initialize through a database advisory lock and `schema_migrations`; version 1 applies the base schema. Numbered forward-only migrations run through version 30 (v18–v30 described below), followed by the platform migration arrays applied from `lib/db.ts` (`DISCOVERY_MIGRATIONS`, `POST_PASSWORD_MIGRATIONS`, `IMAGE_MIGRATIONS`, `ASSEMBLY_MIGRATIONS`, `LEARNING_MIGRATIONS`, `SOCIAL_FEED_MIGRATIONS`, `CHATDESK_MIGRATIONS`, `MCP_MIGRATIONS`, `ACCESS_KEY_MIGRATIONS`, `AUDIT_MIGRATIONS`, `TWO_FACTOR_MIGRATIONS`, `PROFILE_FIELD_MIGRATIONS`, `HIGH_TRAFFIC_INDEXES`, `SMS_AND_V52_REMEDIATION`); the highest numbered migration version is currently 50 (SMS/2FA security migrations). Check `lib/db.ts` for the exact current set before assuming a schema state. Migrations are not a rollback mechanism: take a PostgreSQL backup before upgrading.
 - Current migration responsibilities include: v2 order access tokens; v3–v4 moderation/modeling; v5 slug history; v6 destination shipping/tax; v7 SMS and order consent; v8–v9 access/OTP/reset state; v10 native naming and user metadata; v11–v14 mail control/local mailbox/session/theme-delivery audit; v15 mobile/notification/package state; v16–v17 multilingual content and translation services; and the Phase 8 migrations below.
 - **v18** creates `tickets`, `ticket_messages` and `contact_messages`; **v19** creates `referral_codes` and `referral_attributions`; **v20** creates `payment_attempts`; **v21** creates `linked_identities`, adds `users.telegram_auth_at` and makes `users.email`/`users.password_hash` nullable for Telegram-native identities; **v22** adds `linked_identities.last_init_hash`; **v23** rewrites stored theme/theme-pack/theme-license slugs to canonical values and renames model indexes; **v24** adds durable Telegram replay records; **v25** adds scoped OTP metadata; **v26** adds payment/refund idempotency and coupon reservations; **v27** removes unsafe legacy staff broadcasts; **v28** adds `ticket_reads`; **v29** indexes contact rate-limit lookups; **v30** adds `order_event_deliveries` for idempotent payment-confirmation email, SMS and customer notification delivery.
 - Do not run a second automatic schema initializer with a different table design from a frontend project.
@@ -1917,14 +1962,16 @@ The former `twentytwentyfive`, `twentytwentyfour` and `twentytwentythree` slugs 
 
 For an integrated palette/layout, add a trusted built-in or validated declarative pack and activate it through **Studio → Appearance → Themes**. Preserve `LanguageProvider` and `StoreProvider`, reuse the documented CMS reads/writes, and scope public CSS so Studio/editor/login controls are unchanged. A palette alone does not create new route layouts; changing the integrated React layout is an application code change.
 
-Existing package routes are administrator-only:
+Existing theme/package routes:
 
-- `GET/POST/DELETE /api/content/themes/packs` — list, install/replace a JSON declarative pack, or remove an installed pack.
-- `POST /api/content/themes/upload` — multipart `file` plus optional `confirm_server_code`; validates package format v1, manifest, declared file hashes, safe paths and size limits before installation.
-- `GET/POST /api/content/themes/vendor` and `POST /api/content/themes/install` — configure an operator vendor, activate a serial, download and install a package.
-- `GET/POST/DELETE/PUT/PATCH /api/content/themes/licenses` — manage product licenses.
+- `GET/POST/DELETE /api/content/themes/packs` — `GET` is public (lists installed declarative pack summaries); `POST` (install/replace a JSON declarative pack) and `DELETE` (remove an installed pack) are administrator-only.
+- `POST /api/content/themes/upload` — administrator; multipart `file` plus optional `confirm_server_code`; validates package format v1, manifest, declared file hashes, entry presence, safe paths and size limits before installation.
+- `GET/POST /api/content/themes/vendor` and `POST /api/content/themes/install` — administrator; configure an operator vendor, activate a serial, download and install a package.
+- `GET/POST/DELETE /api/content/themes/licenses` — administrator; manage product licenses and engine mode.
+- `GET/POST/DELETE /api/content/themes/frontend` — administrator; inspect, switch or clear which installed prebuilt front-end serves the public site.
+- `GET /api/public/frontend` and `GET/OPTIONS /api/public/profile-fields` are public reads (sections 12.3 and 12.12).
 
-T1 installs a declarative theme; T2 installs static files under `public/frontends/<slug>/`; T3 writes a separate server package and requires explicit administrator confirmation before third-party Node code may be installed. T3 is recorded for an operator to supervise; it is not automatically executed by the CMS web process. T4 is rejected with an adapter explanation.
+T1 installs a declarative theme and activates it immediately; T2 installs static files under `public/frontends/<slug>/` (with injected `config.js`) and is activated immediately on upload; T3 writes a separate server package and requires explicit administrator confirmation before third-party Node code may be installed. T3 is recorded for an operator to supervise; it is not automatically executed by the CMS web process and `start.command` is never launched by the app. T4 is rejected with an adapter explanation.
 
 ### 14.3 Package and trust boundaries
 
@@ -2002,40 +2049,9 @@ Never shared-cache personalized product `state`, cart, checkout, order/account r
 
 ## 16. Explicit backend extensions and release blockers
 
-### 16.1 Optional integration adapters — not implemented endpoints
+### 16.1 Formerly proposed adapters — now implemented
 
-The names below are **proposals only**. A frontend must not call them until their backend implementation exists and is tested.
-
-| Proposed endpoint | Proposed purpose/contract |
-| --- | --- |
-| `GET /api/public/site` | Safe site bootstrap: allowlisted title/tagline/theme/page IDs/registration/public policy settings and primary menu, plus resolved public storefront settings; never all options |
-| `GET /api/public/content?slug={slug}&type={post-or-page}` | Exact type/slug resolver returning only published content and safe public author/media DTO; explicit 404 and collision policy |
-| `GET /api/public/creators/{username}` | Safe author identity and published archive; no private email/roles/session fields |
-
-For an integrated theme these HTTP adapters are optional because server functions can perform the reads. For a separate headless template they remove missing slug/bootstrap/author contracts. Implementing them requires explicit source changes; this document is not evidence that they are live.
-
-Suggested safe bootstrap fields:
-
-```ts
-{
-  site: {
-    title: string;
-    tagline: string;
-    postsPerPage: number;
-    homeMode: "posts" | "page";
-    homePageId: number | null;
-    registrationEnabled: boolean;
-    publicIndexing: boolean;
-    privacyPageId: number | null;
-    iconUrl: string | null;
-  };
-  theme: ThemeDef;
-  primaryMenu: Menu | null;
-  storefront: Record<string, unknown>;
-}
-```
-
-These camelCase fields are a **proposed adapter DTO**, not current `/api/content/settings` property names. Preserve this distinction in generated code.
+The three adapters formerly listed here as proposals (`GET /api/public/site`, `GET /api/public/content?slug={slug}&type={post-or-page}`, `GET /api/public/creators/{username}`) are now implemented and documented in section 12.3. A frontend may call them. They still expose a narrow public projection; do not assume any additional adapter endpoint exists unless it is listed in section 12.
 
 ### 16.2 Current safety gaps requiring backend attention
 
@@ -2044,7 +2060,7 @@ Do not claim production security solely because a new theme hides unsafe UI fiel
 | Observed source limitation | Required release action |
 | --- | --- |
 | Public post/page list and detail APIs and server-rendered archives are publication-filtered. Contributor+ content/mobile APIs intentionally expose nonpublished records by role. | Do not reuse staff-capable endpoints as public DTOs. |
-| Public comment detail remains unauthenticated and returns any moderation status without checking parent publication. Comment creation accepts any existing post with comments open and does not validate `parent_id`; review creation accepts any existing product and auto-approves. | Enforce approved/public detail, published targets, approved same-post parents, and an explicit review-moderation policy. |
+| Public comment detail is unauthenticated/session-aware but now restricts non-managers to `approved` comments on visible published content and redacts `author_email`; comment creation checks the target post is published/visible and comments open, and validates `parent_id` (same post, approved parent for non-managers). Review creation still accepts an existing product and auto-approves. | Keep the comment restrictions and parent checks; enforce an explicit review-moderation policy. |
 | Dedicated `/api/public` routes use reduced author DTOs, but general content/comment/review responses still expose emails; storefront products expose `files[].file`; customer-visible order responses include internal notes. | Apply context-specific safe projections at every public/customer boundary. |
 | Direct product detail rejects nonpublished products, but still accepts `catalog_visibility=hidden`; variation/grouped hydration includes children without status/visibility filters. | Apply one public visibility policy to direct, metadata, list, and nested reads. |
 | `/api/downloads/token` validates token state and product existence before returning metadata, while `/api/downloads/file` also requires publication. | Use a shared publication/visibility check before metadata delivery. |
@@ -2064,7 +2080,7 @@ Any backend hardening performed by the implementing AI should be explicit, scope
 - True scheduled publishing and publication events.
 - Object-storage downloads, immutable file IDs, large-file streaming and resume/range support.
 - Consent tracking, verified newsletter opt-in and self-service unsubscribe.
-- Public site bootstrap, exact type/slug content and author adapters for a separate frontend. The existing `/api/public/slug-map` returns translated structural segments, not full content resolution.
+- (Implemented) Public site bootstrap, exact type/slug content and author adapters are now live at `/api/public/site`, `/api/public/content` and `/api/public/creators/{username}` (section 12.3). The `/api/public/slug-map` endpoint still returns translated structural segments, not full content resolution.
 
 These must not appear as working frontend controls backed by guessed routes.
 

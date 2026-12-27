@@ -27,6 +27,16 @@ Two package kinds are supported:
 **Build a `t2` static front-end.** It gives you full control over layout and
 behaviour. A `t1` declarative theme only recolours the built-in site.
 
+> **Deliver `t2` only.** The CMS parser recognizes `t1`, `t2` and `t3`
+> (`install_class`), plus `t4` which is rejected. `t3` (server-rendered Node
+> package) requires explicit administrator confirmation and is only written and
+> recorded under `public/frontends/<slug>/` — the CMS never auto-executes
+> `start.command` or runs a Node server for it, so a `t3` package will not
+> serve a website by itself. AI builders **must** deliver a `t2` static React
+> SPA build (HTML/CSS/JS bundle with `index.html` entry). A `t2` package is
+> activated immediately on upload: visitors see it as the public site right
+> away, and the administrator can switch back later.
+
 ---
 
 ## 2. Required ZIP layout
@@ -87,7 +97,11 @@ decides what to show. So:
 
 The CMS keeps these for itself and never rewrites them:
 `/api/*`, `/studio/*`, `/auth/*`, `/login`, `/logout`, `/uploads/*`,
-`/downloads/*`, `/frontends/*`, `robots.txt`, `sitemap*.xml`, `llms.txt`.
+`/downloads/*`, `/frontends/*`, `/files-access`, `/files-ready`,
+`/discovery-graph.json`, `/robots.txt`, `/sitemap*.xml` (including
+`sitemap-news.xml` and `sitemap-video.xml`), `/llms.txt`, `/schemamap.xml`,
+`/favicon.ico`, plus any path starting with `/_next` or `/rayomand-`.
+The full reserved list is enforced in `lib/theme/frontend-route.ts`.
 
 ---
 
@@ -213,10 +227,11 @@ whole package validates.
 
 ## 9. Switching or undoing
 
-After install, the CMS asks which front-end serves the site. The manager can:
+A successful upload immediately makes the new front-end serve the public site
+(it is activated on install). The manager can later:
 
 - switch to another uploaded package,
 - or hand the site back to the built-in one with **Use the built-in site instead**.
 
-Removing a package that is currently serving puts the built-in site back rather
-than leaving the site pointing at files that no longer exist.
+There is currently no UI/API to delete an installed `t2` front-end folder; the
+**Use the built-in site instead** control only clears the active selection.
