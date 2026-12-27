@@ -208,7 +208,15 @@ async function buildSourcePackage(fileName: string, normalized: Map<string, Buff
             TMPDIR: tempDir,
         };
         writeSourceFiles(tempDir, normalized);
-        await runNpm(["install", "--no-audit", "--no-fund"], tempDir, INSTALL_TIMEOUT_MS, "install", buildEnv);
+        try {
+            await runNpm(["install", "--no-audit", "--no-fund"], tempDir, INSTALL_TIMEOUT_MS, "install", buildEnv);
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (!/ERESOLVE|Conflicting peer dependency|could not resolve dependency/i.test(message))
+                throw error;
+            await runNpm(["install", "--no-audit", "--no-fund", "--legacy-peer-deps"], tempDir, INSTALL_TIMEOUT_MS, "install", buildEnv);
+        }
         await runNpm(["run", "build"], tempDir, BUILD_TIMEOUT_MS, "build", buildEnv);
         let outputDir: string | null = null;
         for (const candidate of ["dist", "build", "out"]) {
