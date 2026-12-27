@@ -428,6 +428,7 @@ export default function SmsProviderSettings() {
     const hasValue = config.auth.has_value;
     const hasApiKey = config.auth.has_api_key;
     const hasQueryValue = config.has_query_value;
+    const legacyCredKind = a.type === "api_key_header" ? "api_key_header" : a.type === "none" ? "none" : "basic_auth";
 
     return (<div className="max-w-4xl space-y-4">
       <div>
@@ -509,6 +510,40 @@ export default function SmsProviderSettings() {
         </label>
       </div>
 
+      {draft.mode === "legacy_bridge" && (
+        <div className="rm-admin-card p-5 space-y-4">
+          <h2 className="font-semibold text-sm text-rm-dark">{tr("Built-in gateway credentials")}</h2>
+          <p className="text-xs text-rm-muted">{tr("Stored encrypted in the SMS provider configuration and passed directly to the selected built-in gateway. Leave a stored secret blank to keep it.")}</p>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label={tr("Credential type")}>
+              <select className={inputCls} value={legacyCredKind} onChange={(e) => setAuth({ type: e.target.value as SmsAuth["type"] })}>
+                <option value="none">{tr("None (use legacy gateway settings)")}</option>
+                <option value="basic_auth">{tr("Username and password")}</option>
+                <option value="api_key_header">{tr("API key")}</option>
+              </select>
+            </Field>
+            {legacyCredKind === "api_key_header" ? (
+              <Field label={tr("API key")} hint={hasApiKey ? tr("A key is stored. Leave blank to keep it.") : tr("Stored encrypted; never returned to the browser.")}>
+                <input className={inputCls} dir="ltr" type="password" autoComplete="new-password" placeholder={hasApiKey ? "••••••••" : ""} value={a.value} onChange={(e) => setAuth({ ...(a.type === "api_key_header" ? {} : { type: "api_key_header" }), value: e.target.value })}/>
+                {hasApiKey && <label className="flex items-center gap-2 text-xs mt-1 cursor-pointer"><input type="checkbox" checked={draft.clearSecrets.includes("api_key")} onChange={(e) => setDraft((d) => d ? { ...d, clearSecrets: e.target.checked ? [...d.clearSecrets, "api_key"] : d.clearSecrets.filter((x) => x !== "api_key") } : d)}/>{tr("Clear the stored key on save")}</label>}
+              </Field>
+            ) : legacyCredKind === "basic_auth" ? (<>
+              <Field label={tr("Username / API Key")} hint={tr("Most Iranian gateways use the panel username or API key here.")}>
+                <input className={inputCls} dir="ltr" autoComplete="off" value={a.username} onChange={(e) => setAuth({ ...(a.type === "basic_auth" || a.type === "body_fields" ? {} : { type: "basic_auth" }), username: e.target.value })}/>
+              </Field>
+              <Field label={tr("Password")} hint={hasPassword ? tr("A password is stored. Leave blank to keep it.") : tr("Optional for gateways that only use a username / API key.")}>
+                <input className={inputCls} dir="ltr" type="password" autoComplete="new-password" placeholder={hasPassword ? "••••••••" : ""} value={a.password} onChange={(e) => setAuth({ ...(a.type === "basic_auth" || a.type === "body_fields" ? {} : { type: "basic_auth" }), password: e.target.value })}/>
+                {hasPassword && <label className="flex items-center gap-2 text-xs mt-1 cursor-pointer"><input type="checkbox" checked={draft.clearSecrets.includes("password")} onChange={(e) => setDraft((d) => d ? { ...d, clearSecrets: e.target.checked ? [...d.clearSecrets, "password"] : d.clearSecrets.filter((x) => x !== "password") } : d)}/>{tr("Clear the stored password on save")}</label>}
+              </Field>
+            </>) : (
+              <p className="text-xs text-rm-muted self-end pb-2">{tr("No SMS Center credentials are sent; the gateway falls back to its legacy stored credentials.")}</p>
+            )}
+          </div>
+          <p className="text-xs text-rm-muted">{tr("The Sender field in the General card above is passed directly to the selected built-in gateway.")}</p>
+        </div>
+      )}
+
+      {draft.mode === "protocol" && (<>
       <div className="rm-admin-card p-5 space-y-3">
         <h2 className="font-semibold text-sm text-rm-dark">{tr("Protocol presets")}</h2>
         <p className="text-xs text-rm-muted">{tr("Applying a preset sets the protocol, method, auth type and default headers/body template. Your endpoint URLs and stored secrets are kept.")}</p>
@@ -733,6 +768,7 @@ export default function SmsProviderSettings() {
           </div>
         )}
       </div>
+      </>)}
 
       <div className="rm-admin-card p-5 space-y-3">
         <h2 className="font-semibold text-sm text-rm-dark">{tr("Test send")}</h2>

@@ -143,10 +143,31 @@ async function dispatchLegacyBridge(
         const legacyMessage = input.templateId
             ? legacyPatternMessage(message, input.templateId, msgVars)
             : message;
+        // Credentials configured in the SMS Center override legacy gateway
+        // settings for this hop; omitted (undefined) values keep that fallback.
+        let gatewayUsername: string | undefined;
+        let gatewayPassword: string | undefined;
+        const auth = config.auth;
+        if (auth.type === "basic_auth" || auth.type === "body_fields") {
+            if (auth.username)
+                gatewayUsername = auth.username;
+            if (auth.password)
+                gatewayPassword = auth.password;
+        }
+        else if (auth.type === "api_key_header" || auth.type === "query_param") {
+            if (auth.value)
+                gatewayUsername = auth.value;
+        }
+        else if (auth.type === "bearer_token") {
+            if (auth.token)
+                gatewayUsername = auth.token;
+        }
         const res = await registry.sendSms({
             mobile: recipients.map((r) => r.e164),
             message: legacyMessage,
             gateway: config.legacyGatewayId,
+            ...(gatewayUsername !== undefined ? { gateway_username: gatewayUsername } : {}),
+            ...(gatewayPassword !== undefined ? { gateway_password: gatewayPassword } : {}),
             gateway_sender: input.sender || config.sender || undefined,
             sensitive: !!input.sensitive,
             // Cycle guard: the registry must never auto-route this hop back
