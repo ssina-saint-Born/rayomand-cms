@@ -3,7 +3,7 @@ import { sealGatewaySecret, openGatewaySecret } from "../access/gateways";
 import { isValidRecipientFormat, normalizeCountryCode, type RecipientFormat } from "./phone";
 
 export type SmsProviderMode = "protocol" | "legacy_bridge";
-export type SmsProfilePreset = "custom" | "basic_form" | "bearer_json" | "header_key_json" | "query_get" | "soap_xml";
+export type SmsProfilePreset = "custom" | "basic_form" | "bearer_json" | "header_key_json" | "query_get" | "soap_xml" | "smsir_v1";
 export type SmsProtocol = "rest_json" | "form_urlencoded" | "query_string" | "soap_xml";
 export type SmsMethod = "POST" | "GET" | "PUT";
 export type SmsMultiRecipientMode = "single_per_request" | "array" | "comma_separated";
@@ -30,6 +30,10 @@ export interface SmsPatternSupport {
     endpointUrl?: string;
     templateIdField?: string;
     paramsField?: string;
+    // Optional pattern-specific request body and success rule; when omitted the
+    // main bodyTemplate/successRule is used.
+    bodyTemplate?: Record<string, any> | string;
+    successRule?: SmsSuccessRule;
 }
 
 export interface SmsProviderConfig {
@@ -60,7 +64,8 @@ export const SMS_PROVIDER_OPTION_KEY = "sms_provider_config";
 export const REDACTED_SENTINEL = "__REDACTED__";
 
 const PLACEHOLDERS = new Set([
-    "mobile", "mobiles", "message", "sender", "code", "template_id", "vars_json", "username", "password", "api_key",
+    "mobile", "mobiles", "message", "sender", "code", "template_id", "template_id_number",
+    "vars_json", "vars_array", "username", "password", "api_key",
 ]);
 
 const FORBIDDEN_HEADERS = new Set([
@@ -103,6 +108,9 @@ export const SMS_PROTOCOL_PRESETS: {
     fields: string[];
     defaultHeaders: Record<string, string>;
     defaultBodyTemplate: Record<string, any> | string;
+    defaultEndpointUrl?: string;
+    defaultSuccessRule?: SmsSuccessRule;
+    defaultPatternSupport?: Partial<SmsPatternSupport>;
 }[] = [
     {
         profilePreset: "custom",
@@ -169,6 +177,27 @@ export const SMS_PROTOCOL_PRESETS: {
         fields: ["endpointUrl", "soapOperation", "soapAction", "auth.username", "auth.password", "bodyTemplate", "successRule"],
         defaultHeaders: { "Content-Type": "text/xml; charset=utf-8", SOAPAction: "\"\"" },
         defaultBodyTemplate: { username: "{username}", password: "{password}", from: "{sender}", to: "{mobile}", text: "{message}" },
+    },
+    {
+        profilePreset: "smsir_v1",
+        label: "SMS.ir — API Key (v1)",
+        description: "SMS.ir v1 REST API (X-API-KEY): bulk send/bulk and pattern send/verify with an array of name/value parameters.",
+        protocol: "rest_json",
+        method: "POST",
+        authType: "api_key_header",
+        fields: ["endpointUrl", "auth.headerName", "auth.value", "sender", "bodyTemplate", "successRule", "patternSupport"],
+        defaultHeaders: { "Content-Type": "application/json", Accept: "application/json" },
+        defaultBodyTemplate: { lineNumber: "{sender}", messageText: "{message}", mobiles: "{mobiles}", sendDateTime: null },
+        defaultEndpointUrl: "https://api.sms.ir/v1/send/bulk",
+        defaultSuccessRule: { type: "json_path_truthy", path: "data.packId" },
+        defaultPatternSupport: {
+            enabled: true,
+            endpointUrl: "https://api.sms.ir/v1/send/verify",
+            templateIdField: "templateId",
+            paramsField: "parameters",
+            bodyTemplate: { mobile: "{mobile}", templateId: "{template_id_number}", parameters: "{vars_array}" },
+            successRule: { type: "json_path_truthy", path: "data.messageId" },
+        },
     },
 ];
 
@@ -444,6 +473,32 @@ function parseClearFlags(input: unknown): Set<string> {
     return out;
 }
 
+function parseBodyTemplateValue(
+    raw: unknown,
+    protocol: SmsProtocol,
+    fallback: Record<string, any> | string,
+    label: string,
+): { ok: true; value: Record<string, any> | string } | { ok: false; error: string } {
+    let template = raw !== undefined ? raw : fallback;
+    if (typeof template === "string" && protocol === "rest_json") {
+        try {
+            const parsed = JSON.parse(template);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+                return { ok: false, error: `${label} must be a JSON object.` };
+            template = parsed;
+        }
+        catch {
+            return { ok: false, error: `${label} must be valid JSON.` };
+        }
+    }
+    if (protocol === "rest_json" && (typeof template !== "object" || template === null || Array.isArray(template)))
+        return { ok: false, error: `${label} must be an object.` };
+    const err = validateTemplate(template, 0);
+    if (err)
+        return { ok: false, error: err.replace(/^bodyTemplate/i, label) };
+    return { ok: true, value: template as Record<string, any> | string };
+}
+
 export function parseSmsProviderConfig(
     input: unknown,
     existing: SmsProviderConfig = defaultSmsProviderConfig(),
@@ -548,23 +603,10 @@ export function parseSmsProviderConfig(
     if (sender.length > 64 || /[\r\n\0]/.test(sender))
         return { ok: false, error: "sender is invalid." };
 
-    let bodyTemplate: Record<string, any> | string = raw.bodyTemplate !== undefined ? raw.bodyTemplate : base.bodyTemplate;
-    if (typeof bodyTemplate === "string" && protocol === "rest_json") {
-        try {
-            const parsed = JSON.parse(bodyTemplate);
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-                return { ok: false, error: "rest_json bodyTemplate must be a JSON object." };
-            bodyTemplate = parsed;
-        }
-        catch {
-            return { ok: false, error: "rest_json bodyTemplate must be valid JSON." };
-        }
-    }
-    if (protocol === "rest_json" && (typeof bodyTemplate !== "object" || bodyTemplate === null || Array.isArray(bodyTemplate)))
-        return { ok: false, error: "rest_json bodyTemplate must be an object." };
-    const tplErr = validateTemplate(bodyTemplate, 0);
-    if (tplErr)
-        return { ok: false, error: tplErr };
+    const bodyRes = parseBodyTemplateValue(raw.bodyTemplate, protocol, base.bodyTemplate, "bodyTemplate");
+    if (!bodyRes.ok)
+        return bodyRes;
+    const bodyTemplate = bodyRes.value;
 
     const soapOperation = asString(raw.soapOperation || "Send").trim() || "Send";
     if (protocol === "soap_xml" && !/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(soapOperation))
@@ -585,11 +627,27 @@ export function parseSmsProviderConfig(
     const paramsField = asString(inputPattern.paramsField).trim() || "vars_json";
     if (!validFieldName(templateIdField) || !validFieldName(paramsField))
         return { ok: false, error: "patternSupport field names are invalid." };
+    let patternBodyTemplate: Record<string, any> | string | undefined;
+    if (inputPattern.bodyTemplate !== undefined && inputPattern.bodyTemplate !== null) {
+        const patternBodyRes = parseBodyTemplateValue(inputPattern.bodyTemplate, protocol, base.bodyTemplate, "patternSupport.bodyTemplate");
+        if (!patternBodyRes.ok)
+            return patternBodyRes;
+        patternBodyTemplate = patternBodyRes.value;
+    }
+    let patternSuccessRule: SmsSuccessRule | undefined;
+    if (inputPattern.successRule !== undefined && inputPattern.successRule !== null) {
+        const patternRuleRes = parseSuccessRule(inputPattern.successRule);
+        if (!patternRuleRes.ok)
+            return { ok: false, error: `patternSupport.${patternRuleRes.error}` };
+        patternSuccessRule = patternRuleRes.rule;
+    }
     const patternSupport: SmsPatternSupport = {
         enabled: patternEnabled,
         ...(patternUrl ? { endpointUrl: patternUrl } : {}),
         templateIdField,
         paramsField,
+        ...(patternBodyTemplate !== undefined ? { bodyTemplate: patternBodyTemplate } : {}),
+        ...(patternSuccessRule !== undefined ? { successRule: patternSuccessRule } : {}),
     };
 
     const ruleRes = parseSuccessRule(raw.successRule);

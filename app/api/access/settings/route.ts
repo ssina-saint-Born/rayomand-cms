@@ -10,7 +10,7 @@ import { maskPhone } from "@/lib/sms/phone";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const GATEWAYS = ["logger", "kavenegar", "maxsms", "melipayamak", "iranpayamak", "panelchi", "pwsms"];
+const GATEWAYS = ["logger", "kavenegar", "maxsms", "melipayamak", "iranpayamak", "panelchi", "pwsms", "smsir-new", "smsir", "unified"];
 const TEST_CHANNELS = ["sms", "email", "call", "bale"];
 
 export async function GET() {

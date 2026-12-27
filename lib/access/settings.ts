@@ -25,6 +25,8 @@ export const ACCESS_SMS_GATEWAYS = [
     "iranpayamak",
     "panelchi",
     "pwsms",
+    "smsir-new",
+    "smsir",
     "unified",
 ] as const;
 

@@ -1,22 +1,16 @@
 "use client";
-import { useI18n } from "@/components/LanguageProvider";
+import { SmsPlatformHeader } from "@/components/admin/sms/SmsPlatformHeader";
 
-import Link from "next/link";
+const LEGACY_TAB_MAP: Record<string, string> = {
+    settings: "templates",
+    send: "send",
+    archive: "archive",
+    contacts: "contacts",
+};
 
-const TABS = [
-    { id: "settings", href: "/studio/commerce/sms/settings", label: "Settings" },
-    { id: "send", href: "/studio/commerce/sms/send", label: "Send SMS" },
-    { id: "archive", href: "/studio/commerce/sms/archive", label: "Archive" },
-    { id: "contacts", href: "/studio/commerce/sms/contacts", label: "Subscribers" },
-];
-
+/** Legacy Commerce SMS header now renders the unified SMS Center tab bar. */
 export function SmsHeader({ tab }: {
     tab: string;
 }) {
-    const { t: tr } = useI18n();
-    return (<div className="ry-tab-strip mb-4" aria-label={tr("SMS sections")}>
-      {TABS.map((t) => (<Link key={t.id} href={t.href} className="ry-tab" aria-current={tab === t.id ? "page" : undefined} style={tab === t.id ? { borderColor: "#656080", color: "#656080" } : undefined}>
-          {tr(t.label)}
-        </Link>))}
-    </div>);
+    return <SmsPlatformHeader tab={LEGACY_TAB_MAP[tab] || tab}/>;
 }

@@ -8,6 +8,7 @@ import {
     toPublicSmsProviderConfig,
 } from "@/lib/sms/config";
 import { listProtocolPresets, testUnifiedSms } from "@/lib/sms/service";
+import { gatewayOptions } from "@/lib/shop/sms-gateways-registry";
 import { maskPhone, normalizePhone } from "@/lib/sms/phone";
 
 export const runtime = "nodejs";
@@ -22,6 +23,7 @@ export async function GET() {
         return ok({
             config: toPublicSmsProviderConfig(config),
             presets: listProtocolPresets(),
+            gateways: gatewayOptions().filter((g) => g.id !== "unified"),
             configured: isSmsProviderConfigured(config),
         });
     }

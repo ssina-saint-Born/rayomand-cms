@@ -229,6 +229,16 @@ async function sendViaGateway(gateway: string, mobile: string, message: string, 
         throw new Error(typeof res === "string" ? res : "خطا در ارسال پیامک");
     }
 
+    if (G === "smsir-new" || G === "smsir") {
+        // Legacy fallback: delegate to the registered Commerce gateway (bulk
+        // and pattern support live in SmsIrGateway / the smsir HTTP gateway).
+        const { sendSms } = await import("../shop/sms-gateways-registry");
+        const res = await sendSms({ mobile, message, gateway: G, type: 1, sensitive: true });
+        if (res === true)
+            return true;
+        throw new Error(typeof res === "string" ? res : "خطا در ارسال پیامک");
+    }
+
     throw new Error(`درگاه پیامکی «${gateway}» یافت نشد.`);
 }
 

@@ -3,7 +3,7 @@ import { useI18n } from "@/components/LanguageProvider";
 
 // Type-only imports: the client bundle never loads lib/sms/config, but the
 // draft is bound 1-to-1 to the server contract so a drift fails tsc.
-import type { PublicSmsProviderConfig, SmsAuth, SmsMethod, SmsMultiRecipientMode, SmsProfilePreset, SmsProtocol, SmsProviderMode, SmsSuccessRule } from "@/lib/sms/config";
+import type { PublicSmsProviderConfig, SmsAuth, SmsMethod, SmsMultiRecipientMode, SmsPatternSupport, SmsProfilePreset, SmsProtocol, SmsProviderMode, SmsSuccessRule } from "@/lib/sms/config";
 import type { RecipientFormat } from "@/lib/sms/phone";
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
@@ -19,6 +19,9 @@ interface ProviderPreset {
     fields: string[];
     defaultHeaders: Record<string, string>;
     defaultBodyTemplate: Record<string, any> | string;
+    defaultEndpointUrl?: string;
+    defaultSuccessRule?: SmsSuccessRule;
+    defaultPatternSupport?: Partial<SmsPatternSupport>;
 }
 
 interface AuthDraft {
@@ -55,6 +58,9 @@ interface PatternDraft {
     endpointUrl: string;
     templateIdField: string;
     paramsField: string;
+    bodyTemplate: string;
+    bodyTemplateIsObject: boolean;
+    successRule: RuleDraft;
 }
 
 interface Draft {
@@ -84,7 +90,7 @@ interface Draft {
 }
 
 // The exact placeholder allowlist enforced by lib/sms/config.ts.
-const PLACEHOLDER_CHIPS = ["{mobile}", "{mobiles}", "{message}", "{sender}", "{code}", "{template_id}", "{vars_json}", "{username}", "{password}", "{api_key}"];
+const PLACEHOLDER_CHIPS = ["{mobile}", "{mobiles}", "{message}", "{sender}", "{code}", "{template_id}", "{template_id_number}", "{vars_json}", "{vars_array}", "{username}", "{password}", "{api_key}"];
 
 const RULE_TYPES: SmsSuccessRule["type"][] = ["http_2xx_only", "json_path_equals", "json_path_truthy", "json_path_non_empty", "text_contains", "xml_tag_equals", "numeric_gt"];
 
@@ -157,6 +163,9 @@ function draftFromConfig(c: PublicSmsProviderConfig): Draft {
             endpointUrl: c.patternSupport.endpointUrl ?? "",
             templateIdField: c.patternSupport.templateIdField ?? "template_id",
             paramsField: c.patternSupport.paramsField ?? "vars_json",
+            bodyTemplate: c.patternSupport.bodyTemplate === undefined ? "" : typeof c.patternSupport.bodyTemplate === "string" ? c.patternSupport.bodyTemplate : JSON.stringify(c.patternSupport.bodyTemplate, null, 2),
+            bodyTemplateIsObject: c.patternSupport.bodyTemplate !== undefined && typeof c.patternSupport.bodyTemplate !== "string",
+            successRule: ruleToDraft(c.patternSupport.successRule ?? c.successRule),
         },
         successRule: ruleToDraft(c.successRule),
         clearSecrets: [],
@@ -167,6 +176,7 @@ export default function SmsProviderSettings() {
     const { t: tr } = useI18n();
     const [config, setConfig] = useState<PublicSmsProviderConfig | null>(null);
     const [presets, setPresets] = useState<ProviderPreset[]>([]);
+    const [gateways, setGateways] = useState<{ id: string; name: string }[]>([]);
     const [configured, setConfigured] = useState(false);
     const [draft, setDraft] = useState<Draft | null>(null);
     const [loadError, setLoadError] = useState("");
@@ -181,9 +191,10 @@ export default function SmsProviderSettings() {
     useEffect(() => {
         (async () => {
             try {
-                const res = await api<{ config: PublicSmsProviderConfig; presets: ProviderPreset[]; configured: boolean }>("/api/sms/provider");
+                const res = await api<{ config: PublicSmsProviderConfig; presets: ProviderPreset[]; gateways?: { id: string; name: string }[]; configured: boolean }>("/api/sms/provider");
                 setConfig(res.config);
                 setPresets(res.presets);
+                setGateways(res.gateways || []);
                 setConfigured(res.configured);
                 setDraft(draftFromConfig(res.config));
             }
@@ -206,6 +217,7 @@ export default function SmsProviderSettings() {
     const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => d ? { ...d, [key]: value } : d);
     const setAuth = (patch: Partial<AuthDraft>) => setDraft((d) => d ? { ...d, auth: { ...d.auth, ...patch } } : d);
     const setPattern = (patch: Partial<PatternDraft>) => setDraft((d) => d ? { ...d, patternSupport: { ...d.patternSupport, ...patch } } : d);
+    const setPatternRule = (patch: Partial<RuleDraft>) => setDraft((d) => d ? { ...d, patternSupport: { ...d.patternSupport, successRule: { ...d.patternSupport.successRule, ...patch } } } : d);
     const setRule = (patch: Partial<RuleDraft>) => setDraft((d) => d ? { ...d, successRule: { ...d.successRule, ...patch } } : d);
 
     // query_string forces GET, soap_xml forces POST, and GET is only legal
@@ -251,6 +263,18 @@ export default function SmsProviderSettings() {
                 }
             }
             const staleClears = new Set(Array.from(presetNames).map((n) => "header:" + n));
+            const dp = p.defaultPatternSupport;
+            const patternSupport: PatternDraft = dp ? {
+                enabled: dp.enabled ?? d.patternSupport.enabled,
+                endpointUrl: dp.endpointUrl ?? d.patternSupport.endpointUrl,
+                templateIdField: dp.templateIdField ?? d.patternSupport.templateIdField,
+                paramsField: dp.paramsField ?? d.patternSupport.paramsField,
+                bodyTemplate: dp.bodyTemplate !== undefined
+                    ? (typeof dp.bodyTemplate === "string" ? dp.bodyTemplate : JSON.stringify(dp.bodyTemplate, null, 2))
+                    : d.patternSupport.bodyTemplate,
+                bodyTemplateIsObject: dp.bodyTemplate !== undefined ? typeof dp.bodyTemplate !== "string" : d.patternSupport.bodyTemplateIsObject,
+                successRule: dp.successRule ? ruleToDraft(dp.successRule) : d.patternSupport.successRule,
+            } : d.patternSupport;
             return {
                 ...d,
                 profilePreset: p.profilePreset,
@@ -259,8 +283,11 @@ export default function SmsProviderSettings() {
                 auth: { ...d.auth, type: p.authType },
                 headers: merged,
                 clearSecrets: d.clearSecrets.filter((c) => !staleClears.has(c)),
+                endpointUrl: p.defaultEndpointUrl ?? d.endpointUrl,
+                successRule: p.defaultSuccessRule ? ruleToDraft(p.defaultSuccessRule) : d.successRule,
                 bodyTemplate: typeof p.defaultBodyTemplate === "string" ? p.defaultBodyTemplate : JSON.stringify(p.defaultBodyTemplate, null, 2),
                 bodyTemplateIsObject: typeof p.defaultBodyTemplate !== "string",
+                patternSupport,
             };
         });
     }
@@ -342,6 +369,10 @@ export default function SmsProviderSettings() {
                 ...(d.patternSupport.endpointUrl.trim() ? { endpointUrl: d.patternSupport.endpointUrl.trim() } : {}),
                 templateIdField: d.patternSupport.templateIdField,
                 paramsField: d.patternSupport.paramsField,
+                ...(d.patternSupport.bodyTemplate.trim()
+                    ? { bodyTemplate: d.patternSupport.bodyTemplateIsObject ? JSON.parse(d.patternSupport.bodyTemplate) : d.patternSupport.bodyTemplate }
+                    : {}),
+                successRule: draftToRule(d.patternSupport.successRule),
             },
             successRule: draftToRule(d.successRule),
             clearSecrets,
@@ -406,6 +437,12 @@ export default function SmsProviderSettings() {
 
       {!configured && <Notice type="warning">{tr("The provider is not fully configured yet. Complete the required fields and save before running a test send.")}</Notice>}
       <Notice type="info">{tr("Status:")}&nbsp;<strong>{draft.enabled ? tr("Enabled") : tr("Disabled")}</strong>{" · "}{configured ? tr("Configured") : tr("Not configured")}</Notice>
+      {draft.mode === "protocol" && draft.profilePreset === "custom" && (
+        <Notice type="info">
+          {tr("Custom provider placeholders:")}{" "}
+          <code dir="ltr">{PLACEHOLDER_CHIPS.join(", ")}</code>
+        </Notice>
+      )}
       {error && <Notice type="error">{error}</Notice>}
       {msg && <Notice type="success">{msg}</Notice>}
 
@@ -423,8 +460,14 @@ export default function SmsProviderSettings() {
             </select>
           </Field>
           {draft.mode === "legacy_bridge" && (
-            <Field label="Legacy gateway id" hint={tr("Id of the legacy gateway to bridge to. It cannot point back to the unified gateway.")}>
-              <input className={inputCls} dir="ltr" value={draft.legacyGatewayId} onChange={(e) => set("legacyGatewayId", e.target.value)}/>
+            <Field label={tr("Legacy gateway")} hint={tr("Built-in gateway to bridge to. The unified gateway is excluded to prevent recursion.")}>
+              <select className={inputCls} value={draft.legacyGatewayId} onChange={(e) => set("legacyGatewayId", e.target.value)}>
+                <option value="">{tr("Select a gateway…")}</option>
+                {draft.legacyGatewayId && !gateways.some((g) => g.id === draft.legacyGatewayId) && (
+                  <option value={draft.legacyGatewayId}>{draft.legacyGatewayId}</option>
+                )}
+                {gateways.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.id})</option>)}
+              </select>
             </Field>
           )}
           <Field label={tr("Default country code")} hint={tr("E.164 country code used to normalize local numbers, e.g. +98.")}>
@@ -608,10 +651,49 @@ export default function SmsProviderSettings() {
           {tr("Enable pattern/template sends")}
         </label>
         {draft.patternSupport.enabled && (
-          <div className="grid sm:grid-cols-3 gap-3">
-            <Field label={tr("Pattern endpoint URL")}><input className={inputCls} dir="ltr" type="url" value={draft.patternSupport.endpointUrl} onChange={(e) => setPattern({ endpointUrl: e.target.value })}/></Field>
-            <Field label={tr("Template id field")}><input className={inputCls} dir="ltr" value={draft.patternSupport.templateIdField} onChange={(e) => setPattern({ templateIdField: e.target.value })}/></Field>
-            <Field label={tr("Parameters field")}><input className={inputCls} dir="ltr" value={draft.patternSupport.paramsField} onChange={(e) => setPattern({ paramsField: e.target.value })}/></Field>
+          <div className="space-y-3">
+            <div className="grid sm:grid-cols-3 gap-3">
+              <Field label={tr("Pattern endpoint URL")}><input className={inputCls} dir="ltr" type="url" value={draft.patternSupport.endpointUrl} onChange={(e) => setPattern({ endpointUrl: e.target.value })}/></Field>
+              <Field label={tr("Template id field")}><input className={inputCls} dir="ltr" value={draft.patternSupport.templateIdField} onChange={(e) => setPattern({ templateIdField: e.target.value })}/></Field>
+              <Field label={tr("Parameters field")}><input className={inputCls} dir="ltr" value={draft.patternSupport.paramsField} onChange={(e) => setPattern({ paramsField: e.target.value })}/></Field>
+            </div>
+            <div className="space-y-2 border-t border-rm-border pt-3">
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                <input type="checkbox" checked={draft.patternSupport.bodyTemplateIsObject} onChange={(e) => setPattern({ bodyTemplateIsObject: e.target.checked })}/>
+                {tr("Treat the pattern template as a JSON object")}
+              </label>
+              <Field label={tr("Pattern request body template")} hint={tr("Optional separate body for pattern/template sends. Leave empty to reuse the main body template.")}>
+                <textarea className="rm-input font-mono text-xs min-h-[100px]" dir="ltr" spellCheck={false} value={draft.patternSupport.bodyTemplate} onChange={(e) => setPattern({ bodyTemplate: e.target.value })}/>
+              </Field>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <Field label={tr("Pattern success rule")}>
+                  <select className={inputCls} value={draft.patternSupport.successRule.type} onChange={(e) => setPatternRule({ type: e.target.value as RuleDraft["type"] })}>
+                    {RULE_TYPES.map((ruleType) => <option key={ruleType} value={ruleType}>{tr(ruleType)}</option>)}
+                  </select>
+                </Field>
+                {(draft.patternSupport.successRule.type === "json_path_equals" || draft.patternSupport.successRule.type === "json_path_truthy" || draft.patternSupport.successRule.type === "json_path_non_empty") && (
+                  <Field label={tr("JSON path")}><input className={inputCls} dir="ltr" value={draft.patternSupport.successRule.path} onChange={(e) => setPatternRule({ path: e.target.value })}/></Field>
+                )}
+                {draft.patternSupport.successRule.type === "json_path_equals" && (
+                  <Field label={tr("Expected value")}><input className={inputCls} dir="ltr" value={draft.patternSupport.successRule.expected} onChange={(e) => setPatternRule({ expected: e.target.value })}/></Field>
+                )}
+                {draft.patternSupport.successRule.type === "text_contains" && (
+                  <Field label={tr("Text contains")}><input className={inputCls} dir="ltr" value={draft.patternSupport.successRule.text} onChange={(e) => setPatternRule({ text: e.target.value })}/></Field>
+                )}
+                {draft.patternSupport.successRule.type === "xml_tag_equals" && (
+                  <>
+                    <Field label={tr("XML tag")}><input className={inputCls} dir="ltr" value={draft.patternSupport.successRule.tag} onChange={(e) => setPatternRule({ tag: e.target.value })}/></Field>
+                    <Field label={tr("Expected value")}><input className={inputCls} dir="ltr" value={draft.patternSupport.successRule.expected} onChange={(e) => setPatternRule({ expected: e.target.value })}/></Field>
+                  </>
+                )}
+                {draft.patternSupport.successRule.type === "numeric_gt" && (
+                  <>
+                    <Field label={tr("JSON path")}><input className={inputCls} dir="ltr" value={draft.patternSupport.successRule.path} onChange={(e) => setPatternRule({ path: e.target.value })}/></Field>
+                    <Field label={tr("Value greater than")}><input className={inputCls} dir="ltr" value={draft.patternSupport.successRule.value} onChange={(e) => setPatternRule({ value: e.target.value })}/></Field>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

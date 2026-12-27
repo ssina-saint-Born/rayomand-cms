@@ -2,18 +2,24 @@
 import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { api } from "@/lib/client";
 import { ErrorNote, L, OkNote, ShopHeader } from "./shared";
-import { useSmsBundle } from "./ShopSmsSettings";
 
 export default function ShopSmsSend() {
     const { t: tr } = useI18n();
-    const { bundle } = useSmsBundle();
     const [mobile, setMobile] = useState("");
     const [message, setMessage] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [msg, setMsg] = useState("");
+    const [provider, setProvider] = useState<{ enabled: boolean; configured: boolean } | null>(null);
+
+    useEffect(() => {
+        api<any>("/api/sms/provider")
+            .then((res) => { if (res?.config) setProvider({ enabled: !!res.config.enabled, configured: !!res.configured }); })
+            .catch(() => setProvider(null));
+    }, []);
 
     // Prefill recipients from the selected order IDs in the URL.
     useEffect(() => {
@@ -43,7 +49,6 @@ export default function ShopSmsSend() {
         setBusy(false);
     }
 
-    const gateway = String(bundle?.settings?.sms_gateway ?? "logger");
     return (<div>
       <ShopHeader title={tr("Send SMS")} sub={tr("Test the gateway connection and send a single or bulk message.")}/>
       <ErrorNote error={error}/>
@@ -51,12 +56,12 @@ export default function ShopSmsSend() {
 
       <div className="rm-admin-card p-5 max-w-2xl space-y-4">
         <div className="rounded border border-rm-border bg-rm-gray/60 px-3 py-2 text-xs text-rm-muted">
-          {tr("Active gateway:")}{" "}
-          <span className="font-semibold text-rm-dark">{bundle?.gateways.find((g) => g.id === gateway)?.name || gateway}</span>
-          {" — "}
-          {gateway === "logger"
-            ? tr("messages are written to the local log only, nothing leaves the server.")
-            : tr("messages are sent to the live gateway.")}
+          {tr("Delivery is managed by the SMS Center provider.")}{" "}
+          <Link href="/studio/sms/provider" className="text-rm-blue hover:underline font-semibold">{tr("Open SMS Center provider settings")}</Link>
+          {provider && <span>
+            {" — "}
+            {provider.enabled && provider.configured ? tr("Active") : tr("Not configured")}
+          </span>}
         </div>
         <L label={tr("Recipients")} hint={tr("Mobile numbers separated by commas. Persian digits are accepted.")}>
           <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" placeholder="09121234567, 09351234567" value={mobile} onChange={(e) => setMobile(e.target.value)}/>

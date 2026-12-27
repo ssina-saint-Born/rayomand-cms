@@ -1,9 +1,7 @@
-import ShopSmsSend from "@/components/shop/admin/ShopSmsSend";
-import { SmsHeader } from "@/components/shop/admin/SmsHeader";
+import { redirect } from "next/navigation";
+
 export const dynamic = "force-dynamic";
-export default function Page() {
-    return (<>
-      <SmsHeader tab="send"/>
-      <ShopSmsSend />
-    </>);
+
+export default function LegacyCommerceSmsSendPage() {
+    redirect("/studio/sms/send");
 }

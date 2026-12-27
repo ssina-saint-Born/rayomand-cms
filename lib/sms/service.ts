@@ -133,6 +133,8 @@ async function dispatchLegacyBridge(
 ): Promise<{ ok: boolean; statusCode: number; providerMessageId: string | null; error?: string; attempts: number }> {
     if (!config.legacyGatewayId)
         return { ok: false, statusCode: 0, providerMessageId: null, error: "legacyGatewayId is not configured.", attempts: 0 };
+    if (config.legacyGatewayId === "unified")
+        return { ok: false, statusCode: 0, providerMessageId: null, error: "The legacy bridge cannot target the unified gateway.", attempts: 0 };
     try {
         const registry = await import("../shop/sms-gateways-registry");
         const gateway = registry.gatewayById(config.legacyGatewayId);
@@ -326,5 +328,8 @@ export function listProtocolPresets() {
         fields: [...p.fields],
         defaultHeaders: { ...p.defaultHeaders },
         defaultBodyTemplate: p.defaultBodyTemplate,
+        ...(p.defaultEndpointUrl ? { defaultEndpointUrl: p.defaultEndpointUrl } : {}),
+        ...(p.defaultSuccessRule ? { defaultSuccessRule: p.defaultSuccessRule } : {}),
+        ...(p.defaultPatternSupport ? { defaultPatternSupport: p.defaultPatternSupport } : {}),
     }));
 }

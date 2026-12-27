@@ -9,7 +9,7 @@ import { ErrorNote, L, OkNote, Toggle, ShopHeader } from "./shared";
 
 export interface SmsSettingsBundle {
     settings: Record<string, any>;
-    gateways: { id: string; name: string }[];
+    gateways?: { id: string; name: string }[];
     buyerStatuses: { value: string; label: string }[];
     adminStatuses: { value: string; label: string }[];
     shortcodes: Record<string, Record<string, string>>;
@@ -70,7 +70,6 @@ function ShortcodeHelp({ groups }: {
 }
 
 const SECTION_TABS = [
-    { id: "gateway", label: "Webservice" },
     { id: "super", label: "Super admin" },
     { id: "buyer", label: "Customer" },
     { id: "product", label: "Product manager" },
@@ -80,7 +79,7 @@ const SECTION_TABS = [
 export default function ShopSmsSettings() {
     const { t: tr } = useI18n();
     const { bundle, setBundle, error, setError } = useSmsBundle();
-    const [tab, setTab] = useState<string>("gateway");
+    const [tab, setTab] = useState<string>("super");
     const [msg, setMsg] = useState("");
     const [busy, setBusy] = useState(false);
     const [dirty, setDirty] = useState(false);
@@ -184,13 +183,15 @@ export default function ShopSmsSettings() {
     const buyer = bundle.buyerStatuses;
     const admin = bundle.adminStatuses;
     return (<div className="space-y-4">
-      <ShopHeader title={tr("SMS notifications")} sub={tr("Gateways, per-status message texts, manager alerts and the product newsletter.")}/>
-      {unifiedActive && (
-        <Notice type="info">
-          <span>{tr("The Unified SMS Provider is currently active and automatically overrides the legacy Commerce SMS gateways below.")}</span>{" "}
-          <Link href="/studio/sms/provider" className="underline font-semibold">{tr("Open Unified SMS Provider settings")}</Link>
-        </Notice>
-      )}
+      <ShopHeader title={tr("Events & Templates")} sub={tr("Per-status message texts, manager alerts and the product newsletter. Provider credentials live in the SMS Center.")}/>
+      <Notice type={unifiedActive ? "info" : "warning"}>
+        <span>
+          {unifiedActive
+            ? tr("The Unified SMS Center provider is active and handles all SMS delivery.")
+            : tr("The Unified SMS Center provider is not configured yet. Configure a provider in SMS Center before sending.")}
+        </span>{" "}
+        <Link href="/studio/sms/provider" className="underline font-semibold">{tr("Open SMS Center provider settings")}</Link>
+      </Notice>
       <ErrorNote error={error}/>
       <OkNote msg={msg}/>
 
@@ -199,37 +200,6 @@ export default function ShopSmsSettings() {
           {SECTION_TABS.map((t) => (<button key={t.id} className="ry-tab" aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{tr(t.label)}</button>))}
         </div>
         <div className="p-5 max-w-3xl space-y-4">
-          {tab === "gateway" && (<>
-              <L label={tr("SMS gateway")} hint={tr("“Test gateway (log only)” writes messages to a local log instead of sending them, so you can walk through every flow safely.")}>
-                <select className="rm-input mt-1" value={String(s.sms_gateway ?? "logger")} onChange={(e) => set("sms_gateway", e.target.value)}>
-                  <option value="none">{tr("— Disabled —")}</option>
-                  {bundle.gateways.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                </select>
-              </L>
-              <div className="grid sm:grid-cols-2 gap-3">
-                {secretField("sms_gateway_username", "Username",
-                  <input className="rm-input mt-1" dir="ltr" placeholder={secretStored("sms_gateway_username") ? tr("Stored — leave blank to keep") : ""} value={secretValue("sms_gateway_username")} onChange={(e) => setSecret("sms_gateway_username", e.target.value)}/>)}
-                {secretField("sms_gateway_password", "Password / API key",
-                  <input className="rm-input mt-1" dir="ltr" type="password" placeholder={secretStored("sms_gateway_password") ? tr("Stored — leave blank to keep") : ""} value={secretValue("sms_gateway_password")} onChange={(e) => setSecret("sms_gateway_password", e.target.value)}/>)}
-              </div>
-              <L label={tr("Sender number")}><input className="rm-input mt-1" dir="ltr" value={String(s.sms_gateway_sender ?? "")} onChange={(e) => set("sms_gateway_sender", e.target.value)}/></L>
-              <Toggle checked={!!s.enable_admin_bar} onChange={(v) => set("enable_admin_bar", v ? 1 : 0)} label="Show a test-send bar to administrators"/>
-              <div className="grid sm:grid-cols-2 gap-3 border-t border-rm-border pt-4">
-                <L label={tr("Custom gateway URL")} hint={tr("Only used by the custom HTTP gateway.")}><input className="rm-input mt-1" dir="ltr" value={String(s.sms_gateway_custom_url ?? "")} onChange={(e) => set("sms_gateway_custom_url", e.target.value)}/></L>
-                <L label={tr("Custom gateway method")}>
-                  <select className="rm-input mt-1" value={String(s.sms_gateway_custom_method || "POST")} onChange={(e) => set("sms_gateway_custom_method", e.target.value)}>
-                    <option value="POST">POST</option><option value="GET">GET</option>
-                  </select>
-                </L>
-              </div>
-              {secretField("sms_gateway_custom_headers", "Custom gateway headers",
-                <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" placeholder={secretStored("sms_gateway_custom_headers") ? tr("Stored — leave blank to keep") : ""} value={secretValue("sms_gateway_custom_headers")} onChange={(e) => setSecret("sms_gateway_custom_headers", e.target.value)}/>,
-                'Custom gateway expects a JSON object of headers, e.g. {"X-API-Key": "your-key"}.')}
-              <L label={tr("Custom gateway body")} hint={tr("Placeholders: {mobile}, {message}, {sender}.")}>
-                <textarea className="rm-input mt-1 font-mono text-xs" rows={3} dir="ltr" value={String(s.sms_gateway_custom_body ?? "")} onChange={(e) => set("sms_gateway_custom_body", e.target.value)}/>
-              </L>
-            </>)}
-
           {tab === "super" && (<>
               <L label={tr("Super admin mobiles")} hint={tr("Comma-separated. These numbers receive the manager notifications below.")}>
                 <input className="rm-input mt-1" dir="ltr" value={Array.isArray(s.super_admin_phone) ? s.super_admin_phone.join(",") : String(s.super_admin_phone ?? "")} onChange={(e) => set("super_admin_phone", e.target.value)}/>

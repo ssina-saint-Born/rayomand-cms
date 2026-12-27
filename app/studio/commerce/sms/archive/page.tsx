@@ -1,9 +1,7 @@
-import ShopSmsArchive from "@/components/shop/admin/ShopSmsArchive";
-import { SmsHeader } from "@/components/shop/admin/SmsHeader";
+import { redirect } from "next/navigation";
+
 export const dynamic = "force-dynamic";
-export default function Page() {
-    return (<>
-      <SmsHeader tab="archive"/>
-      <ShopSmsArchive />
-    </>);
+
+export default function LegacyCommerceSmsArchivePage() {
+    redirect("/studio/sms/archive");
 }

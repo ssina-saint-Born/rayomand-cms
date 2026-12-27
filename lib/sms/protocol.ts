@@ -27,7 +27,9 @@ interface PlaceholderContext {
     sender: string;
     code: string;
     template_id: string;
+    template_id_number: string | number;
     vars_json: string | Record<string, unknown>;
+    vars_array: Array<{ name: string; value: string }>;
     username: string;
     password: string;
     api_key: string;
@@ -223,13 +225,17 @@ function templateHasPlaceholder(template: unknown, names: string[]): boolean {
 }
 
 function effectiveTemplate(config: SmsProviderConfig, input: ProtocolSendInput): Record<string, any> | string {
-    let template = config.bodyTemplate;
     const isPattern = !!input.pattern || !!input.templateId;
+    const usePatternBody = isPattern && config.patternSupport?.enabled && config.patternSupport.bodyTemplate !== undefined;
+    let template = usePatternBody ? config.patternSupport!.bodyTemplate! : config.bodyTemplate;
     if (isPattern && config.patternSupport?.enabled) {
-        const idPlaceholder = templateHasPlaceholder(template, ["template_id", "code"]);
-        const varsPlaceholder = templateHasPlaceholder(template, ["vars_json"]);
         const idField = config.patternSupport.templateIdField || "template_id";
         const paramsField = config.patternSupport.paramsField || "vars_json";
+        const objTemplate = typeof template === "object" && template !== null && !Array.isArray(template)
+            ? template as Record<string, unknown>
+            : null;
+        const idPlaceholder = templateHasPlaceholder(template, ["template_id", "template_id_number", "code"]) || !!(objTemplate && idField in objTemplate);
+        const varsPlaceholder = templateHasPlaceholder(template, ["vars_json", "vars_array"]) || !!(objTemplate && paramsField in objTemplate);
         if (config.protocol === "rest_json") {
             const obj: Record<string, unknown> = typeof template === "string" ? JSON.parse(template) : { ...(template as Record<string, unknown>) };
             if (!idPlaceholder)
@@ -410,14 +416,19 @@ function placeholderCtx(config: SmsProviderConfig, input: ProtocolSendInput): Pl
     const formatted = input.recipientsFormatted.length ? input.recipientsFormatted : input.recipients;
     const joined = formatted.join(",");
     const vars = input.vars || {};
+    const templateIdRaw = input.templateId ?? input.code ?? "";
+    const templateIdText = String(templateIdRaw);
+    const templateIdNumber = /^\d+$/.test(templateIdText) ? Number(templateIdText) : templateIdText;
     return {
         mobile: formatted.length === 1 ? formatted[0] : joined,
         mobiles: config.multiRecipientMode === "array" && config.protocol === "rest_json" ? formatted : joined,
         message: input.message,
         sender: input.sender || config.sender || "",
         code: input.code ?? "",
-        template_id: input.templateId ?? input.code ?? "",
+        template_id: String(templateIdRaw),
+        template_id_number: templateIdNumber,
         vars_json: config.protocol === "rest_json" ? vars : JSON.stringify(vars),
+        vars_array: Object.entries(vars).map(([name, value]) => ({ name, value: String(value) })),
         username,
         password,
         api_key: apiKey,
@@ -660,7 +671,8 @@ export async function executeProtocolRequest(
             const snippet = res.bodyText.slice(0, 240).trim();
             return fail(`Provider returned HTTP ${res.statusCode}${snippet ? `: ${snippet}` : ""}`, res.statusCode);
         }
-        const ruleRes = evaluateSuccessRule(config.successRule, {
+        const rule = isPattern && config.patternSupport?.successRule ? config.patternSupport.successRule : config.successRule;
+        const ruleRes = evaluateSuccessRule(rule, {
             statusCode: res.statusCode,
             bodyText: res.bodyText,
             json,

@@ -73,7 +73,6 @@ const NAV: NavItem[] = [
             { label: "Reviews", href: "/studio/commerce/reviews" },
             { label: "Reports", href: "/studio/commerce/reports" },
             { label: "Referrals", href: "/studio/commerce/referrals" },
-            { label: "SMS", href: "/studio/commerce/sms/settings" },
             { label: "Settings", href: "/studio/commerce/settings" },
         ],
     },
@@ -130,13 +129,7 @@ const NAV: NavItem[] = [
         ]
     },
     { label: "Mobile", href: "/studio/mobile", icon: "mobile", min: 5, children: [{ label: "App & tokens", href: "/studio/mobile" }] },
-    {
-        label: "SMS Platform", href: "/studio/sms/provider", icon: "settings", min: 5,
-        children: [
-            { label: "Unified SMS Provider", href: "/studio/sms/provider" },
-            { label: "SMS Hub", href: "/studio/sms/hub" },
-        ],
-    },
+    { label: "SMS Center", href: "/studio/sms", icon: "settings", min: 4 },
     { label: "Tools", href: "/studio/tools", icon: "tool", min: 4, children: [{ label: "Available Tools", href: "/studio/tools" }] },
     { label: "Search Intelligence", href: "/studio/discovery", icon: "tool", min: 3 },
     { label: "Media Care", href: "/studio/media-care", icon: "tool", min: 3 },
