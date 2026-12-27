@@ -167,7 +167,7 @@ function collectBuiltFiles(dir: string, base = ""): Map<string, Buffer> {
     return out;
 }
 
-async function runNpm(args: string[], cwd: string, timeout: number, reason: string): Promise<void> {
+async function runNpm(args: string[], cwd: string, timeout: number, reason: string, env: NodeJS.ProcessEnv): Promise<void> {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";
     try {
         await execFileAsync(npm, args, {
@@ -176,7 +176,7 @@ async function runNpm(args: string[], cwd: string, timeout: number, reason: stri
             maxBuffer: 10 * 1024 * 1024,
             encoding: "utf8",
             windowsHide: true,
-            env: { ...process.env, CI: "1" },
+            env,
         });
     }
     catch (error: any) {
@@ -191,9 +191,25 @@ async function buildSourcePackage(fileName: string, normalized: Map<string, Buff
     const slug = deriveSlug(fileName, typeof pkgJson?.name === "string" ? pkgJson.name : undefined);
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "ry-fe-build-"));
     try {
+        const npmHome = path.join(tempDir, ".npm-home");
+        const npmCache = path.join(tempDir, ".npm-cache");
+        const npmLogs = path.join(tempDir, ".npm-logs");
+        for (const dir of [npmHome, npmCache, npmLogs])
+            fs.mkdirSync(dir, { recursive: true });
+        const buildEnv: NodeJS.ProcessEnv = {
+            ...process.env,
+            CI: "1",
+            HOME: npmHome,
+            npm_config_cache: npmCache,
+            npm_config_logs_dir: npmLogs,
+            npm_config_update_notifier: "false",
+            npm_config_audit: "false",
+            npm_config_fund: "false",
+            TMPDIR: tempDir,
+        };
         writeSourceFiles(tempDir, normalized);
-        await runNpm(["install", "--no-audit", "--no-fund"], tempDir, INSTALL_TIMEOUT_MS, "install");
-        await runNpm(["run", "build"], tempDir, BUILD_TIMEOUT_MS, "build");
+        await runNpm(["install", "--no-audit", "--no-fund"], tempDir, INSTALL_TIMEOUT_MS, "install", buildEnv);
+        await runNpm(["run", "build"], tempDir, BUILD_TIMEOUT_MS, "build", buildEnv);
         let outputDir: string | null = null;
         for (const candidate of ["dist", "build", "out"]) {
             const dir = path.join(tempDir, candidate);
