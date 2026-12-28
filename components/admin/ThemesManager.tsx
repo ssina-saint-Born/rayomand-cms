@@ -4,6 +4,11 @@ import { useI18n } from "@/components/LanguageProvider";
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import { PageHeader, Spinner, Notice } from "./ui";
+import {
+    buildAiFixPrompt,
+    buildAiStarterPrompt,
+    type ContractWarning,
+} from "@/lib/theme/public-api-contract";
 
 interface ThemeListing {
     slug: string;
@@ -202,6 +207,7 @@ function InstallTab({ reload, flash }: {
     const [pendingT3, setPendingT3] = useState<{ serial: string; message: string } | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
     const [pendingUpload, setPendingUpload] = useState<{ file: File; kind: string; message: string } | null>(null);
+    const [uploadWarnings, setUploadWarnings] = useState<ContractWarning[]>([]);
     const [activeFrontend, setActiveFrontend] = useState("");
     const [installedFrontends, setInstalledFrontends] = useState<{ slug: string; entry: string | null }[]>([]);
 
@@ -254,6 +260,35 @@ function InstallTab({ reload, flash }: {
     }
     useEffect(() => { loadVendor(); loadFrontends(); }, []);
 
+    /** Copy text to the clipboard with a plain-HTTP fallback; never throws. */
+    async function copyText(text: string, done: string) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+                flash({ type: "success", text: done });
+                return;
+            }
+            throw new Error("navigator.clipboard is unavailable");
+        }
+        catch (e: any) {
+            // Insecure-context fallback (plain HTTP) via a temporary textarea.
+            try {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+                flash({ type: "success", text: done });
+            }
+            catch {
+                flash({ type: "error", text: tr("The clipboard is unavailable in this browser. Ask for the integration guide and copy the prompt from the Public API Cheat Sheet section instead.") });
+            }
+        }
+    }
+
     async function saveVendor() {
         setBusy(true);
         try {
@@ -305,6 +340,7 @@ function InstallTab({ reload, flash }: {
         if (!overrideFile)
             setPendingUpload(null);
         setBusy(true);
+        setUploadWarnings([]);
         setProgress(opts?.confirmSourceBuild
             ? tr("Building & installing frontend… (this may take 1–2 minutes)")
             : tr("Uploading and verifying…"));
@@ -326,6 +362,10 @@ function InstallTab({ reload, flash }: {
             else {
                 setPendingUpload(null);
                 flash({ type: "success", text: data.message || "Installed." });
+                // Advisory API-contract warnings from the upload scanner. They
+                // never block installation; the box below offers a one-click AI
+                // fix prompt to repair them.
+                setUploadWarnings(Array.isArray(data?.warnings) ? data.warnings : []);
                 await reload();
                 await loadVendor();
                 await loadFrontends();
@@ -372,6 +412,14 @@ function InstallTab({ reload, flash }: {
           <input ref={fileRef} type="file" accept=".zip" className="rm-input flex-1 text-xs" onChange={() => setPendingUpload(null)}/>
           <button className="rm-btn rm-btn-secondary" onClick={() => upload()} disabled={busy}>{tr("Upload & install")}</button>
         </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button className="rm-btn rm-btn-secondary" onClick={() =>
+            copyText(buildAiStarterPrompt(), tr("AI starter prompt copied — paste it into Google AI Studio, Lovable or Bolt."))
+          } disabled={busy}>
+            {tr("Copy AI starter prompt")}
+          </button>
+          <span className="text-[11px] text-rm-muted">{tr("No developer handy? Ask Google AI Studio, Lovable or Bolt to build the frontend ZIP from this prompt and upload the result above.")}</span>
+        </div>
         {progress && <p className="text-xs text-rm-muted mt-2">{progress}</p>}
         {pendingUpload && (<div className="mt-4 p-3 rounded border" style={{ background: "#fff7ed", borderColor: "#fdba74" }}>
             <p className="text-sm font-semibold mb-1">
@@ -387,6 +435,27 @@ function InstallTab({ reload, flash }: {
             </div>
           </div>)}
       </div>
+
+      {uploadWarnings.length > 0 && (
+        <div className="p-4 rounded border" style={{ background: "#fffbeb", borderColor: "#f59e0b" }}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-amber-800 mb-1">{tr("Public API contract warnings (non-blocking)")}</p>
+              <p className="text-xs text-amber-700 mb-2 max-w-xl">{tr("The frontend installed successfully, but its source references the CMS public API in ways that may not work once deployed. Copy the fix prompt and paste it into Google AI Studio, Lovable or Bolt together with your frontend source to repair it automatically.")}</p>
+            </div>
+            <button className="rm-btn rm-btn-primary shrink-0" disabled={busy}
+              onClick={() => copyText(buildAiFixPrompt(uploadWarnings), tr("Fix prompt copied — paste it into Google AI Studio, Lovable or Bolt with your frontend source."))}>
+              {tr("Copy fix prompt for AI")}
+            </button>
+          </div>
+          <ul className="text-xs font-mono text-amber-800 space-y-1 max-h-40 overflow-auto" dir="ltr">
+            {uploadWarnings.map((w) => (
+              <li key={`${w.id}-${w.file}-${w.line}`}>{w.summary}{w.file ? ` — ${w.file}${w.line ? `:${w.line}` : ""}` : ""}</li>
+            ))}
+          </ul>
+          <p className="text-[11px] text-amber-700 mt-2">{tr("These are advisory checks only — your website keeps serving the newly installed frontend.")}</p>
+        </div>
+      )}
 
       <div className="rm-admin-card p-5">
         <h3 className="font-semibold text-rm-dark text-sm mb-1">{tr("What your visitors see")}</h3>

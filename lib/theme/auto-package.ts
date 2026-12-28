@@ -13,6 +13,11 @@ import {
     type ParsedPackage,
     type PackageManifest,
 } from "./package";
+import {
+    CONTRACT_MISMATCH_RULES,
+    matchesPublicApiPath,
+    type ContractWarning,
+} from "./public-api-contract";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,10 +33,12 @@ export interface AutoPackageConfirmation {
     needs_confirmation: true;
     reason: "source_build";
     message: string;
+    /** Advisory API-contract warnings, never blocking the workflow. */
+    warnings: ContractWarning[];
 }
 
 export type AutoPackageResult =
-    | { needs_confirmation: false; mode: AutoPackageMode; pkg: ParsedPackage }
+    | { needs_confirmation: false; mode: AutoPackageMode; pkg: ParsedPackage; warnings: ContractWarning[] }
     | AutoPackageConfirmation;
 
 function isJunkPath(rel: string): boolean {
@@ -238,6 +245,100 @@ async function buildSourcePackage(fileName: string, normalized: Map<string, Buff
     }
 }
 
+const SCANABLE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs"]);
+const MAX_SCANNED_FILE_BYTES = 512 * 1024;
+const MAX_CONTRACT_WARNINGS = 15;
+
+/**
+ * Advisory scan of an uploaded frontend's readable source files against the
+ * verified Rayomand public API contract (see ./public-api-contract). It flags
+ * referenced `/api/public/*` paths that match no real endpoint and known
+ * wrong-field / camelCase mistakes, with file and approximate line.
+ *
+ * ALWAYS NON-BLOCKING: the scan itself never throws (unexpected errors surface
+ * as an empty warning list), and warnings only travel as metadata — packaging,
+ * building and installation are completely unaffected by their presence.
+ */
+export function scanFrontendContract(files: Map<string, Buffer>): ContractWarning[] {
+    const warnings: ContractWarning[] = [];
+    const seen = new Set<string>();
+    try {
+        const pathRule = CONTRACT_MISMATCH_RULES.find((r) => r.kind === "wrong-path")!;
+        scanLoop:
+        for (const [name, data] of files) {
+            const lower = name.toLowerCase();
+            if (lower.includes("node_modules/") || lower.includes("node_modules\\") || lower.endsWith(".map"))
+                continue;
+            const dot = lower.lastIndexOf(".");
+            if (dot < 0 || !SCANABLE_EXTENSIONS.has(lower.slice(dot)))
+                continue;
+            if (data.length > MAX_SCANNED_FILE_BYTES)
+                continue; // large minified bundles are skipped
+            const text = data.toString("utf8");
+            const lines = text.split(/\r?\n/);
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                // Referenced /api/public/* paths that no route implements ------
+                pathRule.match.lastIndex = 0;
+                let m: RegExpExecArray | null;
+                while ((m = pathRule.match.exec(line))) {
+                    // Only string/template-literal literals count as fetches; this
+                    // skips docs URLs such as "https://cms.example/api/public/…".
+                    const prev = m.index > 0 ? line[m.index - 1] : "";
+                    if (prev !== '"' && prev !== "'" && prev !== "`" && prev !== "(")
+                        continue;
+                    // Split keeps the leading "api"/"public"; matchesPublicApiPath
+                    // normalizes both sides, so pass the raw segments through.
+                    const segments = m[0].split("/").filter(Boolean);
+                    if (!segments.length || matchesPublicApiPath(segments))
+                        continue;
+                    const rawPath = m[0].endsWith("${") ? `${m[0]}…` : m[0];
+                    const key = `unknown:${m[0]}|${name}|${i + 1}`;
+                    if (seen.has(key))
+                        continue;
+                    seen.add(key);
+                    warnings.push({
+                        id: "unknown-endpoint",
+                        severity: "warning",
+                        summary: `${pathRule.summary} Used: "${rawPath}".`,
+                        file: name,
+                        line: i + 1,
+                        fixInstruction: pathRule.fixInstruction,
+                    });
+                    if (warnings.length >= MAX_CONTRACT_WARNINGS)
+                        break scanLoop;
+                }
+                // Known wrong fields / camelCase on public responses ------------
+                for (const rule of CONTRACT_MISMATCH_RULES) {
+                    if (rule.kind === "wrong-path")
+                        continue;
+                    rule.match.lastIndex = 0;
+                    if (rule.match.test(line)) {
+                        const key = `${rule.id}|${name}|${i + 1}`;
+                        if (seen.has(key))
+                            continue;
+                        seen.add(key);
+                        warnings.push({
+                            id: rule.id,
+                            severity: "warning",
+                            summary: rule.summary,
+                            file: name,
+                            line: i + 1,
+                            fixInstruction: rule.fixInstruction,
+                        });
+                        if (warnings.length >= MAX_CONTRACT_WARNINGS)
+                            break scanLoop;
+                    }
+                }
+            }
+        }
+    }
+    catch {
+        return []; // advisory scan must never break an upload/build/install
+    }
+    return warnings;
+}
+
 export async function prepareUploadPackage(
     buffer: Buffer,
     fileName: string,
@@ -246,7 +347,7 @@ export async function prepareUploadPackage(
     const raw = readZip(buffer);
     if (raw.has("manifest.json")) {
         const pkg = parsePackage(buffer);
-        return { needs_confirmation: false, mode: "rayomand", pkg };
+        return { needs_confirmation: false, mode: "rayomand", pkg, warnings: [] };
     }
 
     const normalized = detectSingleRootWrapper(raw);
@@ -272,15 +373,21 @@ export async function prepareUploadPackage(
                 needs_confirmation: true,
                 reason: "source_build",
                 message: "This ZIP contains frontend source code (package.json). It will be built with `npm install && npm run build` into a static T2 frontend and then installed. This may take 1–2 minutes.",
+                // Advisory contract scan of the AI-authored source; warnings are
+                // metadata only and never block the confirmation, build or install.
+                warnings: scanFrontendContract(normalized),
             };
         }
         const pkg = await buildSourcePackage(fileName, normalized, pkgJson);
-        return { needs_confirmation: false, mode: "source_spa", pkg };
+        return { needs_confirmation: false, mode: "source_spa", pkg, warnings: scanFrontendContract(normalized) };
     }
 
     if (normalized.has("index.html")) {
+        // Scan readable JS of a raw static build too (large minified bundles
+        // are skipped inside the scanner). Defaults to [] when nothing readable
+        // exists, and never blocks packaging or installation.
         const pkg = staticFromFiles(normalized, fileName);
-        return { needs_confirmation: false, mode: "static_raw", pkg };
+        return { needs_confirmation: false, mode: "static_raw", pkg, warnings: scanFrontendContract(normalized) };
     }
 
     throw new PackageError("Unrecognized ZIP: expected manifest.json, or a static build with index.html, or a source project with package.json.", "detect");

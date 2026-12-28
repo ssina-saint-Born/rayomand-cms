@@ -397,6 +397,135 @@ or accepting a language query. A separate frontend that needs locale-filtered
 headless content must use a reviewed adapter/backend change or the integrated
 server functions; do not claim those public routes already implement it.
 
+*Internal CMS DB/editor types (Section 5.2) differ from `/api/public/*` JSON responses — frontends MUST consume the exact `/api/public/*` shapes below. All shapes below are verified against the route handlers in `app/api/public/**/`.*
+
+### 4.7 Public API Contract Cheat Sheet
+
+Read this before any of the TypeScript contracts in Section 5. The internal editor/DB entities (Post.featured_media, author objects, WYSIWYG HTML, …) are **not** what a separate frontend receives; the public routes project a deliberately smaller, snake_case JSON wire shape (with two deliberate camelCase exceptions called out below).
+
+#### 4.7.1 Endpoint index (read-only JSON unless noted)
+
+| Endpoint | What it returns |
+| --- | --- |
+| `GET /api/public/posts?page&perPage(&q,&category,&tag)` | Published post list + site/theme metadata |
+| `GET /api/public/post/{slug}` | One published post/page (`blocks`, `featured_image`) |
+| `GET /api/public/content?slug&type=post\|page` | Exact type/slug resolver (409 on ambiguous slugs) |
+| `GET /api/public/categories` | Category + tag lists with counts |
+| `GET /api/public/site` | Safe site bootstrap (barely-scoped settings, tokens, menu, storefront) |
+| `GET /api/public/contact` (**POST**) | Honeypot contact form → `{sent,id}`, 202 |
+| `GET /api/public/creators/{username}` | Safe creator profile + first 20 published posts |
+| `GET /api/public/profile-fields?audience=register\|dashboard` | Login-form fields configured in the CMS |
+| `GET /api/public/slug-map` | Language-keyed slug translations (middleware-facing) |
+| `GET /api/public/frontend` | `{slug,entry}` of the active uploaded front-end (middleware-facing) |
+
+#### 4.7.2 Exact JSON examples
+
+**`GET /api/public/posts`** — `page` (default 1), `perPage` (default 10, max 50), `q`, `category` / `tag` (numeric term ids):
+
+```json
+{
+  "site": { "title": "My Site", "tagline": "…", "locale": "en" },
+  "theme": { "slug": "my-theme", "tokens": { "bg": "#fff" }, "layout": { } },
+  "page": 1, "perPage": 10, "total": 42, "totalPages": 5,
+  "posts": [{
+    "id": 128,
+    "slug": "spring-collection",
+    "title": "Spring Collection",
+    "excerpt": "…",
+    "url": "/read/spring-collection",
+    "published_at": "2026-11-30T08:12:00.000Z",
+    "updated_at": "2026-12-02T09:00:00.000Z",
+    "author": { "name": "Mina", "username": "mina" },
+    "categories": [{ "slug": "news", "name": "News" }],
+    "tags": [{ "slug": "sale", "name": "Sale" }],
+    "featured_image": "/uploads/spring.jpg"
+  }]
+}
+```
+
+**`GET /api/public/post/{slug}`** — 404 `{ "error": "Not found" }` when unpublished/private:
+
+```json
+{
+  "theme": { "slug": "my-theme", "tokens": { } },
+  "site": { "title": "My Site", "locale": "en" },
+  "post": {
+    "id": 128, "type": "post", "slug": "spring-collection",
+    "title": "Spring Collection", "excerpt": "…",
+    "blocks": [ { } ],
+    "resolved_links": [ ],
+    "html": null,
+    "published_at": "2026-11-30T08:12:00.000Z",
+    "updated_at": "2026-12-02T09:00:00.000Z",
+    "author": { "name": "Mina", "username": "mina", "bio": "…" },
+    "categories": [{ "slug": "news", "name": "News" }],
+    "tags": [{ "slug": "sale", "name": "Sale" }],
+    "featured_image": "/uploads/spring.jpg"
+  }
+}
+```
+
+**`GET /api/public/content?slug=spring-collection&type=post`** — unlike `/api/public/post/{slug}` the type is explicit; 409 `{ "error": "Ambiguous slug", "message": "…" }` when the slug exists as both post and page:
+
+```json
+{
+  "theme": { "slug": "my-theme", "tokens": { } },
+  "site": { "title": "My Site" },
+  "post": {
+    "id": 128, "type": "post", "slug": "spring-collection",
+    "title": "Spring Collection", "excerpt": "…",
+    "blocks": [ { } ],
+    "html": null,
+    "published_at": "2026-11-30T08:12:00.000Z",
+    "updated_at": "2026-12-02T09:00:00.000Z",
+    "author": { "name": "Mina", "username": "mina", "bio": "…" },
+    "categories": [{ "slug": "news", "name": "News" }],
+    "tags": [{ "slug": "sale", "name": "Sale" }]
+  }
+}
+```
+
+**`GET /api/public/categories`:**
+
+```json
+{
+  "site": { "title": "My Site", "tagline": "…" },
+  "theme": { "slug": "my-theme", "tokens": { }, "layout": { } },
+  "categories": [{ "id": 3, "slug": "news", "name": "News", "description": "…", "count": 12 }],
+  "tags": [{ "id": 7, "slug": "sale", "name": "Sale", "count": 4 }]
+}
+```
+
+**`GET /api/public/site`** — note these `site` keys are the **only camelCase** keys in the whole public API (plus `creator.displayName` below):
+
+```json
+{
+  "site": {
+    "title": "My Site", "tagline": "…",
+    "postsPerPage": 10, "homeMode": "posts", "homePageId": null,
+    "registrationEnabled": false, "publicIndexing": true,
+    "privacyPageId": null, "iconUrl": "https://cms.example/icon.png"
+  },
+  "theme": { "slug": "my-theme", "tokens": { }, "layout": { } },
+  "primaryMenu": { },
+  "storefront": { "currency": "…", "currency_pos": "…", "enable_coupons": false, "…": "…" }
+}
+```
+
+Also verified one-liners — `POST /api/public/contact` body `{name,email,subject,message}` plus hidden honeypot `website` (leave empty) → 202 `{sent,id}`, field errors `{error,message_key,code}`; `GET /api/public/creators/{username}` → `{creator:{username,displayName,bio},posts:[{slug,title,excerpt,published_at}],total,page,perPage}` (email/role/session never exposed); `GET /api/public/profile-fields?audience=register|dashboard` (default `register`) → `{fields}`.
+
+#### 4.7.3 Common AI mistakes to avoid
+
+| ❌ Wrong | ✅ Right | Why |
+| --- | --- | --- |
+| `post.featured_media.url` (internal media object) | `post.featured_image` — a **relative string URL** like `"/uploads/spring.jpg"` (or `null`) | Public post responses never include `featured_media`; prefix the string with your origin (`new URL(img, window.location.origin)`) |
+| `featured_image` rendered only on the article detail page | Render `featured_image` on **BOTH** listing-card images **AND** the article detail page, with a placeholder when `null` | `/api/public/posts` already ships it per item; card-only or detail-only rendering wastes a designed field |
+| `featuredImage`, `publishedAt`, `updatedAt` (camelCase) | `featured_image`, `published_at`, `updated_at` (snake_case) | The public wire is snake_case; the only exceptions are `/api/public/site` `site.*` and `creator.displayName` |
+| Fetching other paths (`/api/posts`, `/api/public/pages`, `/api/public/post/{id}`, `/api/public/authors/…`, …) | Only the 10 endpoints in 4.7.1 exist | Unknown paths 404; `/api/public/creators/{username}` is the author-facing route |
+| Rendering `post.html` for the body | Render the `blocks` array | `html` is currently `null` on every public detail route |
+| Treating `featured_image` as an object (`featured_image.url`) | Use the string directly | It is `string \| null`, not a media record |
+| Reusing Section 5.2 editor/DTO TypeScript types verbatim | Code against the JSON in 4.7.2 | Internal hydrated types (e.g. `featured_media`, editor fields) are not the public projection |
+
 ## 5. Entity names, identifiers and TypeScript contracts
 
 ### 5.1 Identifier namespace table
