@@ -41,8 +41,15 @@ const nextConfig = {
         headers: apiHeaders,
       },
       {
+        // Upload disposition/sandboxing is minted per request by
+        // app/uploads/[...path]/route.ts, which serves safe raster images
+        // inline, forces everything else to attachment with a sandboxed CSP,
+        // and applies max-age=0 revalidation for optimizeMedia() output. Static
+        // headers must not blanket-force downloads here, so only the nosniff
+        // hardening layer applies; the attachment policy below stays for the
+        // sitemap entry points that use it.
         source: "/uploads/:path*",
-        headers: uploadHeaders,
+        headers: [{ key: "X-Content-Type-Options", value: "nosniff" }],
       },
       {
         source: "/sitemap.xml",
