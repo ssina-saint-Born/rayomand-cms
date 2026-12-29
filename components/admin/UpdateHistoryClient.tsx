@@ -164,7 +164,7 @@ export default function UpdateHistoryClient() {
                 <span className={`shrink-0 ${running ? "rm-badge rm-badge-green" : state.status === "failed" ? "rm-badge rm-badge-red" : state.updateAvailable ? "rm-badge" : "rm-badge rm-badge-green"}`}>
                     {running ? tr("Updating…") : scheduled ? tr("Update scheduled") : state.status === "failed" ? tr("Update failed") : state.updateAvailable ? tr("Update available") : tr("Up to date")}
                 </span>
-                <p className="text-sm flex-1 min-w-0">
+                <p className="text-sm flex-1 min-w-0 overflow-wrap break-words">
                     {running
                         ? tr("The blue-green update is running; the site stays online.")
                         : scheduled && state.scheduledFor
@@ -173,17 +173,17 @@ export default function UpdateHistoryClient() {
                                 ? tr("A new version of Rayomand CMS ({version}) can be installed without downtime.", { version: state.latestVersion || state.latestRef || "?" })
                                 : tr("This installation is on the newest version the update service knows about.")}
                 </p>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
                     {state.updateAvailable && !running && !scheduled ? (
                         <>
-                            <button className="rm-btn rm-btn-primary" onClick={updateNow} disabled={busy}>{busy ? tr("Updating…") : tr("Update now")}</button>
-                            <button className="rm-btn rm-btn-secondary" onClick={() => setShowSchedule(!showSchedule)} disabled={busy}>{tr("Schedule update")}</button>
+                            <button className="rm-btn rm-btn-primary whitespace-nowrap" onClick={updateNow} disabled={busy}>{busy ? tr("Updating…") : tr("Update now")}</button>
+                            <button className="rm-btn rm-btn-secondary whitespace-nowrap" onClick={() => setShowSchedule(!showSchedule)} disabled={busy}>{tr("Schedule update")}</button>
                         </>
                     ) : null}
                     {scheduled ? (
-                        <button className="rm-btn rm-btn-secondary" onClick={cancel} disabled={busy}>{tr("Cancel schedule")}</button>
+                        <button className="rm-btn rm-btn-secondary whitespace-nowrap" onClick={cancel} disabled={busy}>{tr("Cancel schedule")}</button>
                     ) : null}
-                    <button className="rm-btn rm-btn-ghost" onClick={checkAgain} disabled={busy || running}>{tr("Check again")}</button>
+                    <button className="rm-btn rm-btn-ghost whitespace-nowrap" onClick={checkAgain} disabled={busy || running}>{tr("Check again")}</button>
                 </div>
             </div>
 
@@ -215,7 +215,7 @@ export default function UpdateHistoryClient() {
             {history.length === 0 ? (
                 <p className="text-sm text-rm-muted">{tr("No releases recorded yet. The history starts filling in with the first update this installer performs.")}</p>
             ) : (
-                <table className="w-full text-sm">
+                <table className="w-full text-sm min-w-[640px]">
                     <thead>
                         <tr className="text-xs text-rm-muted text-left">
                             <th className="py-2 pe-3">{tr("Version")}</th>
@@ -235,22 +235,22 @@ export default function UpdateHistoryClient() {
                             return (<tr key={entry.id}>
                                 <td className="py-2 pe-3 font-medium" dir="ltr">{entry.version}</td>
                                 <td className="py-2 pe-3 text-rm-muted" dir="ltr">{entry.ref || "—"}{entry.sha ? ` · ${entry.sha}` : ""}</td>
-                                <td className="py-2 pe-3 text-rm-muted">{entry.installedAt ? new Date(entry.installedAt).toLocaleString() : "—"}</td>
-                                <td className="py-2 pe-3 text-rm-muted" dir="ltr">
+                                <td className="py-2 pe-3 text-rm-muted whitespace-nowrap">{entry.installedAt ? new Date(entry.installedAt).toLocaleString() : "—"}</td>
+                                <td className="py-2 pe-3 text-rm-muted whitespace-nowrap" dir="ltr">
                                     {entry.schemaVersionAfter === null ? "—" : `${entry.schemaVersionBefore ?? "?"}→${entry.schemaVersionAfter}`}
                                 </td>
-                                <td className="py-2 pe-3 text-rm-muted">{formatSize(entry.sizeBytes)}</td>
+                                <td className="py-2 pe-3 text-rm-muted whitespace-nowrap">{formatSize(entry.sizeBytes)}</td>
                                 <td className="py-2 pe-3 text-rm-muted">
                                     {entry.dbBackupPath
                                         ? <span className="rm-badge rm-badge-green">{tr("Available")}</span>
                                         : <span className="rm-badge">{tr("None")}</span>}
                                 </td>
-                                <td className="py-2 pe-3">
+                                <td className="py-2 pe-3 whitespace-nowrap">
                                     <span className={statusTone(entry.status)}>{tr(STATUS_LABEL[entry.status] || entry.status)}</span>
                                 </td>
                                 <td className="py-2 text-right">
                                     {canRollback ? (
-                                        <button className="rm-btn rm-btn-secondary" onClick={() => rollback(entry)} disabled={busy}>{tr("Roll back to this version")}</button>
+                                        <button className="rm-btn rm-btn-secondary whitespace-nowrap" onClick={() => rollback(entry)} disabled={busy}>{tr("Roll back to this version")}</button>
                                     ) : isActive ? (
                                         <span className="text-xs text-rm-muted">{tr("Serving now")}</span>
                                     ) : null}
