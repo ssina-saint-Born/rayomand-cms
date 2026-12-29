@@ -246,7 +246,8 @@ async function buildSourcePackage(fileName: string, normalized: Map<string, Buff
 }
 
 const SCANABLE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs"]);
-const MAX_SCANNED_FILE_BYTES = 512 * 1024;
+const MAX_SCANNED_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_TOTAL_SCANNED_BYTES = 16 * 1024 * 1024;
 const MAX_CONTRACT_WARNINGS = 15;
 
 /**
@@ -262,6 +263,7 @@ const MAX_CONTRACT_WARNINGS = 15;
 export function scanFrontendContract(files: Map<string, Buffer>): ContractWarning[] {
     const warnings: ContractWarning[] = [];
     const seen = new Set<string>();
+    let totalScannedBytes = 0;
     try {
         const pathRule = CONTRACT_MISMATCH_RULES.find((r) => r.kind === "wrong-path")!;
         scanLoop:
@@ -274,6 +276,9 @@ export function scanFrontendContract(files: Map<string, Buffer>): ContractWarnin
                 continue;
             if (data.length > MAX_SCANNED_FILE_BYTES)
                 continue; // large minified bundles are skipped
+            if (totalScannedBytes + data.length > MAX_TOTAL_SCANNED_BYTES)
+                break scanLoop; // bound synchronous scan work per upload
+            totalScannedBytes += data.length;
             const text = data.toString("utf8");
             const lines = text.split(/\r?\n/);
             for (let i = 0; i < lines.length; i++) {
