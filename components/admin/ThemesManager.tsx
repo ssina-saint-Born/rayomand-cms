@@ -258,6 +258,22 @@ function InstallTab({ reload, flash }: {
         }
         setBusy(false);
     }
+
+    /** Permanently delete an inactive uploaded front-end from disk. */
+    async function deleteFrontend(slug: string) {
+        if (!confirm(`Delete front-end "${slug}"? This permanently removes its files and cannot be undone.`))
+            return;
+        setBusy(true);
+        try {
+            await api<any>(`/api/content/themes/frontend?slug=${encodeURIComponent(slug)}`, { method: "DELETE" });
+            flash({ type: "success", text: `Front-end "${slug}" was deleted.` });
+            await loadFrontends();
+        }
+        catch (e: any) {
+            flash({ type: "error", text: e.message });
+        }
+        setBusy(false);
+    }
     useEffect(() => { loadVendor(); loadFrontends(); }, []);
 
     /** Copy text to the clipboard with a plain-HTTP fallback; never throws. */
@@ -477,14 +493,21 @@ function InstallTab({ reload, flash }: {
             </button>
           )}
         </div>
-        {installedFrontends.length > 1 && (
+        {installedFrontends.some((item) => item.slug !== activeFrontend) && (
           <div className="mt-4">
             <p className="text-xs text-rm-muted mb-2">{tr("Switch to another uploaded front-end:")}</p>
             <div className="flex flex-wrap gap-2">
               {installedFrontends.filter((item) => item.slug !== activeFrontend).map((item) => (
-                <button key={item.slug} className="rm-btn rm-btn-secondary text-xs" onClick={() => switchFrontend(item.slug)} disabled={busy} dir="ltr">
-                  {item.slug}
-                </button>
+                <span key={item.slug} className="inline-flex items-center gap-1">
+                  <button className="rm-btn rm-btn-secondary text-xs" onClick={() => switchFrontend(item.slug)} disabled={busy} dir="ltr">
+                    {item.slug}
+                  </button>
+                  {/* Delete is only ever offered for inactive front-ends; the
+                      active one (serving the site) is filtered out above. */}
+                  <button className="rm-btn rm-btn-ghost text-xs" onClick={() => deleteFrontend(item.slug)} disabled={busy} title={tr("Delete this front-end permanently")}>
+                    {tr("Delete")}
+                  </button>
+                </span>
               ))}
             </div>
           </div>

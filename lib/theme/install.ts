@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { normalizeTheme, toActiveTheme } from "./spec";
-import { listPacks, savePacks, type StoredPack } from "./store";
+import { listPacks, savePacks, getActiveFrontend, type StoredPack } from "./store";
 import { getDb, now } from "@/lib/db";
 import { cmsMajor, type ParsedPackage, type InstallClass } from "./package";
 
@@ -49,9 +49,56 @@ async function recordInstalled(pkg: ParsedPackage, status: string, log: string):
     );
 }
 
+// A crashed install can leave a `<slug>.staging-<timestamp>` directory behind
+// (the normal path renames it into place or removes it in the catch block).
+// The timestamp in the name is when the staging dir was created, so anything
+// older than maxAgeMs is certainly orphaned — an install in flight is never
+// touched. Pure housekeeping: it never throws and never fails an install.
+export async function cleanupStaleStagingDirs(maxAgeMs = 60 * 60 * 1000): Promise<void> {
+    try {
+        const entries = await readdir(FRONTEND_ROOT, { withFileTypes: true });
+        const cutoff = Date.now() - maxAgeMs;
+        for (const e of entries) {
+            const m = /^(.+)\.staging-(\d+)$/.exec(e.name);
+            if (!e.isDirectory() || !m) continue;
+            const createdAt = Number(m[2]);
+            if (!Number.isFinite(createdAt) || createdAt > cutoff) continue;
+            const target = path.join(FRONTEND_ROOT, e.name);
+            const rel = path.relative(FRONTEND_ROOT, target);
+            if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+            await rm(target, { recursive: true, force: true });
+        }
+    } catch { /* housekeeping must never break an install or a listing */ }
+}
+
+/**
+ * Permanently delete an installed front-end's directory under
+ * public/frontends/<slug>. Strictly validated: the slug must be a plain name
+ * (letters, digits, dashes — no dots, slashes or traversal), it must not be
+ * the front-end currently serving the site, and the resolved path must stay
+ * inside FRONTEND_ROOT. Throws on any rejection so callers can map it to an
+ * HTTP error.
+ */
+export async function deleteInstalledFrontend(slug: string): Promise<void> {
+    const clean = String(slug || "").trim();
+    if (!/^[a-z0-9][a-z0-9-]{1,63}$/.test(clean))
+        throw new Error("That is not a valid front-end name.");
+    const active = await getActiveFrontend();
+    if (active && active === clean)
+        throw new Error("That front-end is serving the site. Switch to another one (or the built-in site) before deleting it.");
+    const target = path.join(FRONTEND_ROOT, clean);
+    const rel = path.relative(FRONTEND_ROOT, target);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel))
+        throw new Error("Unsafe front-end path.");
+    await rm(target, { recursive: true, force: true });
+}
+
 export async function installPackage(pkg: ParsedPackage, opts: InstallOptions = {}): Promise<InstallResult> {
     const { manifest, files, theme } = pkg;
     const base = { slug: manifest.slug, installClass: manifest.install_class };
+    // Opportunistic housekeeping: sweep staging dirs orphaned by earlier
+    // crashes before writing new ones. Never fails an install.
+    await cleanupStaleStagingDirs();
 
     if (!cmsCompatible(manifest.cms_major)) {
         return { ...base, ok: false, status: "rejected", message: `This package targets CMS v${manifest.cms_major}, newer than this installation (v${cmsMajor()}). Update the CMS first.` };
@@ -163,6 +210,9 @@ export async function installPackage(pkg: ParsedPackage, opts: InstallOptions = 
 }
 
 export async function listInstalledFrontends(): Promise<{ slug: string; entry: string | null }[]> {
+    // Opportunistic housekeeping: sweep staging dirs orphaned by earlier
+    // crashes so the listing (and the disk) stays clean. Never fails.
+    await cleanupStaleStagingDirs();
     try {
         const entries = await readdir(FRONTEND_ROOT, { withFileTypes: true });
         const out: { slug: string; entry: string | null }[] = [];

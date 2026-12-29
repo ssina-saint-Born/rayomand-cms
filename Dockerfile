@@ -18,7 +18,11 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+# .next/cache is only needed while compiling; the runtime (`next start` via
+# scripts/serve.ts) never reads it and Next.js recreates whatever it needs on
+# demand. Stripping it here keeps hundreds of MB of webpack/swc cache out of
+# the final image, which copies .next from this stage.
+RUN npm run build && rm -rf .next/cache
 
 FROM node:24-bookworm-slim AS runner
 WORKDIR /app

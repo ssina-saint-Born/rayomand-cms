@@ -42,6 +42,10 @@ CADDY_CUT=0
 # Set while unwinding a failed promotion: rollback must never re-enter itself
 # (a Caddy failure inside rollback would otherwise recurse through die()).
 IN_ROLLBACK=0
+# Set the moment the promote phase starts. A failed release may only be
+# cleaned up while this is 0: after promotion the release is (or was about to
+# be) the live one and must never be removed.
+PROMOTE_STARTED=0
 
 REPO="" REF="" APP_DIR="" STATE_FILE="" LOCK_FILE="" STANDBY_PORT=""
 REQUEST_FILE=""
@@ -91,7 +95,12 @@ die() { # die <message> — records failure state, rolls back if mid-promotion, 
     if [ -n "$RELEASE_DIR" ] && [ -n "$HISTORY_FILE" ] && [ "$ACTION" = "update" ]; then
         history_mark "$(basename "$RELEASE_DIR")" "failed" || true
     fi
+    # The half-built release directory itself is dead weight: remove it so
+    # broken builds never pile up on disk. Guarded to never touch the active,
+    # displaced, or rolled-back-to release. Never fatal from here. Runs after
+    # cleanup_green so the standby process is gone before its tree is removed.
     cleanup_green
+    cleanup_failed_release || true
     if [ "$PHASE" = "promote" ]; then
         rollback_promotion
     fi
@@ -136,6 +145,41 @@ cleanup_green() {
         kill -KILL "$GREEN_PID" 2>/dev/null || true
     fi
     GREEN_PID=""
+}
+
+# Remove the release directory a failed update was building, so broken builds
+# never pile up on disk. Only ever the release this run created: it must sit
+# directly under releases/ with a valid id, the promotion must not have
+# started (after promotion the release is live or being rolled back from), and
+# it must not be the directory the unit is serving from. The active release,
+# a rollback target, and any pre-existing backup outside the failed release
+# are never touched.
+cleanup_failed_release() {
+    [ "$ACTION" = "update" ] || return 0
+    [ "$PROMOTE_STARTED" = "0" ] || return 0
+    [ -n "$RELEASE_DIR" ] || return 0
+    local name cur
+    name="$(basename "$RELEASE_DIR")"
+    release_id_ok "$name" || return 0
+    case "$RELEASE_DIR" in
+        "$RELEASES_DIR"/*) : ;;
+        *) return 0 ;;
+    esac
+    # Never remove what the unit is serving, even if the ids somehow match.
+    cur="$(active_release_dir 2>/dev/null || true)"
+    if [ -n "$cur" ] \
+        && [ "$(readlink -f "$cur" 2>/dev/null || echo "$cur")" = "$(readlink -f "$RELEASE_DIR" 2>/dev/null || echo "$RELEASE_DIR")" ]; then
+        return 0
+    fi
+    if rm -rf "$RELEASE_DIR"; then
+        echo "[update] Removed failed release $name from $RELEASES_DIR."
+        # The directory is gone, so the history entry (already marked failed
+        # by die()) would point at a path that no longer exists.
+        history_drop "$name" || true
+    else
+        echo "[update] WARN: could not remove failed release $RELEASE_DIR." >&2
+    fi
+    return 0
 }
 
 restore_caddy() { # point Caddy back at the active port (no-op when not cut yet)
@@ -977,6 +1021,26 @@ npm_unpriv() { # npm_unpriv <npm args…>
     ( cd "$STAGING_DIR" && as_unpriv env HOME="$NPM_HOME" npm_config_cache="$NPM_CACHE" npm "$@" ) >/dev/null 2>&1
 }
 
+# Build-only caches are dead weight in a promoted release: npm recreates its
+# caches on the next install and Next.js recreates .next/cache on demand.
+# Pruning them reclaims hundreds of MB before promotion. Every path is verified
+# (after symlink resolution) to stay strictly inside the release directory,
+# and symlinked paths are skipped entirely so shared/ data is never touched.
+prune_build_caches() { # prune_build_caches <release_dir>
+    local release="$1" sub target real
+    [ -n "$release" ] && [ -d "$release" ] || return 0
+    for sub in .npm-home .npm-cache .next/cache; do
+        target="$release/$sub"
+        [ -L "$target" ] && continue
+        real="$(readlink -f "$target" 2>/dev/null || true)"
+        [ -n "$real" ] || continue
+        case "$real" in
+            "$release"/*) rm -rf "$target" ;;
+        esac
+    done
+    return 0
+}
+
 # A rollback serves a release that is already installed and built, so the whole
 # dependency/build block is skipped; only the standby and promote steps run.
 if [ "$ACTION" = "update" ]; then
@@ -998,6 +1062,11 @@ if [ "$ACTION" = "update" ]; then
         chown -R -h "$UNPRIV_USER:$UNPRIV_GROUP" "$STAGING_DIR" 2>/dev/null \
             || echo "[update] WARN: could not re-assign $STAGING_DIR to $UNPRIV_USER:$UNPRIV_GROUP." >&2
     fi
+
+    # Reclaim the build-only caches now, while the release is still being
+    # staged: the promoted instance never needs npm's caches and Next.js
+    # recreates .next/cache on demand. Best effort — never fatal.
+    prune_build_caches "$RELEASE_DIR" || true
 fi
 
 # Record the schema the outgoing release is on and snapshot the database BEFORE
@@ -1039,6 +1108,9 @@ if [ -n "$CADDY_BIN_CONFIG" ]; then
 fi
 
 PHASE="promote"
+# From here the release is being made live (or is already live): failed-release
+# cleanup must never remove it again.
+PROMOTE_STARTED=1
 UNIT_BACKUP="$UNIT_FILE.bak-bluegreen"
 cp -f "$UNIT_FILE" "$UNIT_BACKUP"
 # Remember what is being displaced, before the unit stops describing it.
