@@ -59,6 +59,7 @@ export async function GET(req: Request) {
       author: post.author ? { name: post.author.display_name, username: post.author.username, bio: post.author.bio } : null,
       categories: (post.categories || []).map((c: any) => ({ slug: c.slug, name: c.name })),
       tags: (post.tags || []).map((t: any) => ({ slug: t.slug, name: t.name })),
+      featured_image: post.featured_media?.url || null,
     },
   });
 }
