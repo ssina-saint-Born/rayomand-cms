@@ -358,6 +358,9 @@ function InstallTab({ reload, flash }: {
             if (data?.needs_confirmation) {
                 const kind = data?.kind === "source_build" ? "source_build" : "server_code";
                 setPendingUpload({ file, kind, message: data?.message || tr("This package needs confirmation before it can be installed.") });
+                // Surface contract warnings during confirmation too; they stay
+                // non-blocking and are re-confirmed on the final install response.
+                setUploadWarnings(Array.isArray(data?.warnings) ? data.warnings : []);
             }
             else {
                 setPendingUpload(null);

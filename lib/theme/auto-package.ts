@@ -347,7 +347,9 @@ export async function prepareUploadPackage(
     const raw = readZip(buffer);
     if (raw.has("manifest.json")) {
         const pkg = parsePackage(buffer);
-        return { needs_confirmation: false, mode: "rayomand", pkg, warnings: [] };
+        // t2/manifest ZIPs get the same advisory contract scan as the other
+        // modes; warnings stay metadata and never affect install.
+        return { needs_confirmation: false, mode: "rayomand", pkg, warnings: scanFrontendContract(raw) };
     }
 
     const normalized = detectSingleRootWrapper(raw);
