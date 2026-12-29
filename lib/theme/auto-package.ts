@@ -15,6 +15,7 @@ import {
 } from "./package";
 import {
     CONTRACT_MISMATCH_RULES,
+    buildAiFixPrompt,
     matchesPublicApiPath,
     type ContractWarning,
 } from "./public-api-contract";
@@ -37,8 +38,18 @@ export interface AutoPackageConfirmation {
     warnings: ContractWarning[];
 }
 
+export interface AutoPackageRejection {
+    needs_confirmation: false;
+    rejected: true;
+    code: "contract_mismatch";
+    message: string;
+    warnings: ContractWarning[];
+    fix_prompt: string;
+}
+
 export type AutoPackageResult =
-    | { needs_confirmation: false; mode: AutoPackageMode; pkg: ParsedPackage; warnings: ContractWarning[] }
+    | { needs_confirmation: false; rejected?: false; mode: AutoPackageMode; pkg: ParsedPackage; warnings: ContractWarning[] }
+    | AutoPackageRejection
     | AutoPackageConfirmation;
 
 function isJunkPath(rel: string): boolean {
@@ -251,14 +262,13 @@ const MAX_TOTAL_SCANNED_BYTES = 16 * 1024 * 1024;
 const MAX_CONTRACT_WARNINGS = 15;
 
 /**
- * Advisory scan of an uploaded frontend's readable source files against the
+ * Strict scan of an uploaded frontend's readable source files against the
  * verified Rayomand public API contract (see ./public-api-contract). It flags
  * referenced `/api/public/*` paths that match no real endpoint and known
  * wrong-field / camelCase mistakes, with file and approximate line.
  *
- * ALWAYS NON-BLOCKING: the scan itself never throws (unexpected errors surface
- * as an empty warning list), and warnings only travel as metadata — packaging,
- * building and installation are completely unaffected by their presence.
+ * FAIL-CLOSED: an unexpected internal scan error throws PackageError so the
+ * caller blocks installation rather than silently bypassing the gate.
  */
 export function scanFrontendContract(files: Map<string, Buffer>): ContractWarning[] {
     const warnings: ContractWarning[] = [];
@@ -339,9 +349,20 @@ export function scanFrontendContract(files: Map<string, Buffer>): ContractWarnin
         }
     }
     catch {
-        return []; // advisory scan must never break an upload/build/install
+        throw new PackageError("Contract safety scan failed; installation was blocked.", "contract_scan");
     }
     return warnings;
+}
+
+function contractRejection(warnings: ContractWarning[]): AutoPackageRejection {
+    return {
+        needs_confirmation: false,
+        rejected: true,
+        code: "contract_mismatch",
+        message: `Installation blocked: the frontend does not match the Rayomand Public API contract (${warnings.length} issue${warnings.length === 1 ? "" : "s"}).`,
+        warnings,
+        fix_prompt: buildAiFixPrompt(warnings),
+    };
 }
 
 export async function prepareUploadPackage(
@@ -351,10 +372,11 @@ export async function prepareUploadPackage(
 ): Promise<AutoPackageResult> {
     const raw = readZip(buffer);
     if (raw.has("manifest.json")) {
+        const warnings = scanFrontendContract(raw);
+        if (warnings.length)
+            return contractRejection(warnings);
         const pkg = parsePackage(buffer);
-        // t2/manifest ZIPs get the same advisory contract scan as the other
-        // modes; warnings stay metadata and never affect install.
-        return { needs_confirmation: false, mode: "rayomand", pkg, warnings: scanFrontendContract(raw) };
+        return { needs_confirmation: false, mode: "rayomand", pkg, warnings };
     }
 
     const normalized = detectSingleRootWrapper(raw);
@@ -375,26 +397,27 @@ export async function prepareUploadPackage(
         const buildScript = pkgJson?.scripts && typeof pkgJson.scripts === "object" ? pkgJson.scripts.build : undefined;
         if (typeof buildScript !== "string" || !buildScript.trim())
             throw new PackageError("The ZIP contains package.json but no build script (\"scripts.build\").", "build");
+        const warnings = scanFrontendContract(normalized);
+        if (warnings.length)
+            return contractRejection(warnings);
         if (!confirmSourceBuild) {
             return {
                 needs_confirmation: true,
                 reason: "source_build",
                 message: "This ZIP contains frontend source code (package.json). It will be built with `npm install && npm run build` into a static T2 frontend and then installed. This may take 1–2 minutes.",
-                // Advisory contract scan of the AI-authored source; warnings are
-                // metadata only and never block the confirmation, build or install.
-                warnings: scanFrontendContract(normalized),
+                warnings,
             };
         }
         const pkg = await buildSourcePackage(fileName, normalized, pkgJson);
-        return { needs_confirmation: false, mode: "source_spa", pkg, warnings: scanFrontendContract(normalized) };
+        return { needs_confirmation: false, mode: "source_spa", pkg, warnings };
     }
 
     if (normalized.has("index.html")) {
-        // Scan readable JS of a raw static build too (large minified bundles
-        // are skipped inside the scanner). Defaults to [] when nothing readable
-        // exists, and never blocks packaging or installation.
+        const warnings = scanFrontendContract(normalized);
+        if (warnings.length)
+            return contractRejection(warnings);
         const pkg = staticFromFiles(normalized, fileName);
-        return { needs_confirmation: false, mode: "static_raw", pkg, warnings: scanFrontendContract(normalized) };
+        return { needs_confirmation: false, mode: "static_raw", pkg, warnings };
     }
 
     throw new PackageError("Unrecognized ZIP: expected manifest.json, or a static build with index.html, or a source project with package.json.", "detect");

@@ -208,6 +208,7 @@ function InstallTab({ reload, flash }: {
     const fileRef = useRef<HTMLInputElement>(null);
     const [pendingUpload, setPendingUpload] = useState<{ file: File; kind: string; message: string } | null>(null);
     const [uploadWarnings, setUploadWarnings] = useState<ContractWarning[]>([]);
+    const [fixPrompt, setFixPrompt] = useState<string | null>(null);
     const [activeFrontend, setActiveFrontend] = useState("");
     const [installedFrontends, setInstalledFrontends] = useState<{ slug: string; entry: string | null }[]>([]);
 
@@ -353,10 +354,10 @@ function InstallTab({ reload, flash }: {
         const file = overrideFile || fileRef.current?.files?.[0];
         if (!file)
             return;
-        if (!overrideFile)
-            setPendingUpload(null);
-        setBusy(true);
+        setPendingUpload(null);
         setUploadWarnings([]);
+        setFixPrompt(null);
+        setBusy(true);
         setProgress(opts?.confirmSourceBuild
             ? tr("Building & installing frontend… (this may take 1–2 minutes)")
             : tr("Uploading and verifying…"));
@@ -367,23 +368,27 @@ function InstallTab({ reload, flash }: {
                 fd.append("confirm_source_build", "true");
             if (opts?.confirmServerCode)
                 fd.append("confirm_server_code", "true");
-            // `api` attaches the CSRF token, which the mutating guard requires.
-            const data = await api<any>("/api/content/themes/upload", { method: "POST", body: fd });
-            if (data?.ok === false)
+            const res = await fetch("/api/content/themes/upload", { method: "POST", body: fd, credentials: "same-origin" });
+            const data: any = await res.json().catch(() => ({}));
+            if (res.status === 422 && data?.code === "contract_mismatch") {
+                const warnings: ContractWarning[] = Array.isArray(data.warnings) ? data.warnings : [];
+                setPendingUpload(null);
+                setUploadWarnings(warnings);
+                setFixPrompt(typeof data.fix_prompt === "string" ? data.fix_prompt : buildAiFixPrompt(warnings));
+                flash({ type: "error", text: "Installation was blocked due to a Public API contract mismatch — nothing was installed." });
+            }
+            else if (!res.ok)
+                throw new Error(data?.message_key || data?.error || res.statusText);
+            else if (data?.ok === false)
                 throw new Error(data?.message || "Upload failed.");
-            if (data?.needs_confirmation) {
+            else if (data?.needs_confirmation) {
                 const kind = data?.kind === "source_build" ? "source_build" : "server_code";
                 setPendingUpload({ file, kind, message: data?.message || tr("This package needs confirmation before it can be installed.") });
-                // Surface contract warnings during confirmation too; they stay
-                // non-blocking and are re-confirmed on the final install response.
                 setUploadWarnings(Array.isArray(data?.warnings) ? data.warnings : []);
             }
             else {
                 setPendingUpload(null);
                 flash({ type: "success", text: data.message || "Installed." });
-                // Advisory API-contract warnings from the upload scanner. They
-                // never block installation; the box below offers a one-click AI
-                // fix prompt to repair them.
                 setUploadWarnings(Array.isArray(data?.warnings) ? data.warnings : []);
                 await reload();
                 await loadVendor();
@@ -456,23 +461,22 @@ function InstallTab({ reload, flash }: {
       </div>
 
       {uploadWarnings.length > 0 && (
-        <div className="p-4 rounded border" style={{ background: "#fffbeb", borderColor: "#f59e0b" }}>
+        <div className="p-4 rounded border" style={{ background: "#fef2f2", borderColor: "#dc2626" }}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold text-amber-800 mb-1">{tr("Public API contract warnings (non-blocking)")}</p>
-              <p className="text-xs text-amber-700 mb-2 max-w-xl">{tr("The frontend installed successfully, but its source references the CMS public API in ways that may not work once deployed. Copy the fix prompt and paste it into Google AI Studio, Lovable or Bolt together with your frontend source to repair it automatically.")}</p>
+              <p className="text-sm font-semibold text-red-800 mb-1">{tr("Installation blocked: Public API contract mismatch")}</p>
+              <p className="text-xs text-red-700 mb-2 max-w-xl">{tr("Installation was stopped and nothing was installed. The frontend must be fixed before it can be installed. Copy the fix prompt and paste it into Google AI Studio, Lovable or Bolt together with your frontend source.")}</p>
             </div>
             <button className="rm-btn rm-btn-primary shrink-0" disabled={busy}
-              onClick={() => copyText(buildAiFixPrompt(uploadWarnings), tr("Fix prompt copied — paste it into Google AI Studio, Lovable or Bolt with your frontend source."))}>
+              onClick={() => copyText(fixPrompt || buildAiFixPrompt(uploadWarnings), tr("Fix prompt copied — paste it into Google AI Studio, Lovable or Bolt with your frontend source."))}>
               {tr("Copy fix prompt for AI")}
             </button>
           </div>
-          <ul className="text-xs font-mono text-amber-800 space-y-1 max-h-40 overflow-auto" dir="ltr">
+          <ul className="text-xs font-mono text-red-800 space-y-1 max-h-40 overflow-auto" dir="ltr">
             {uploadWarnings.map((w) => (
               <li key={`${w.id}-${w.file}-${w.line}`}>{w.summary}{w.file ? ` — ${w.file}${w.line ? `:${w.line}` : ""}` : ""}</li>
             ))}
           </ul>
-          <p className="text-[11px] text-amber-700 mt-2">{tr("These are advisory checks only — your website keeps serving the newly installed frontend.")}</p>
         </div>
       )}
 
