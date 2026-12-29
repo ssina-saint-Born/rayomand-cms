@@ -32,6 +32,19 @@ export function primeCsrf(): void {
     void ensureCsrfToken().catch(() => undefined);
 }
 
+/**
+ * CSRF-aware raw fetch for callers that need to inspect status and error bodies
+ * (for example, 422 contract warnings) instead of receiving a collapsed Error.
+ */
+export async function apiFetch(path: string, opts?: RequestInit): Promise<Response> {
+    const method = (opts?.method || "GET").toUpperCase();
+    const headers: Record<string, string> = { ...(opts?.body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...((opts?.headers as Record<string, string>) || {}) };
+    if (method !== "GET" && method !== "HEAD" && !headers["x-csrf-token"]) {
+        try { headers["x-csrf-token"] = await ensureCsrfToken(); } catch { /* never block a request on CSRF priming */ }
+    }
+    return fetch(withBase(path), { ...opts, headers });
+}
+
 export async function api<T = any>(path: string, opts?: RequestInit): Promise<T> {
     const method = (opts?.method || "GET").toUpperCase();
     const headers: Record<string, string> = { ...(opts?.body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...((opts?.headers as Record<string, string>) || {}) };

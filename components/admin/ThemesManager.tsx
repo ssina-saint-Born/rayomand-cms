@@ -2,7 +2,7 @@
 import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/client";
+import { api, apiFetch } from "@/lib/client";
 import { PageHeader, Spinner, Notice } from "./ui";
 import {
     buildAiFixPrompt,
@@ -368,7 +368,7 @@ function InstallTab({ reload, flash }: {
                 fd.append("confirm_source_build", "true");
             if (opts?.confirmServerCode)
                 fd.append("confirm_server_code", "true");
-            const res = await fetch("/api/content/themes/upload", { method: "POST", body: fd, credentials: "same-origin" });
+            const res = await apiFetch("/api/content/themes/upload", { method: "POST", body: fd, credentials: "same-origin" });
             const data: any = await res.json().catch(() => ({}));
             if (res.status === 422 && data?.code === "contract_mismatch") {
                 const warnings: ContractWarning[] = Array.isArray(data.warnings) ? data.warnings : [];
