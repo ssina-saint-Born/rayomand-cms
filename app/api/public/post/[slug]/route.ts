@@ -6,7 +6,7 @@ import { currentUser } from "@/lib/auth";
 import { canViewEntity, getEntityAccessContext } from "@/lib/modeling/access";
 import { listLayouts } from "@/lib/modeling/layouts";
 import { resolveBlockReferences } from "@/lib/block-references";
-import { redactRelatedEntityRows } from "@/lib/structured-blocks";
+import { serializePublicPostDetail } from "@/lib/public-post-serializer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,25 +40,6 @@ export async function GET(_req: Request, { params }: { params: { slug: string } 
     return Response.json({
         theme: { slug: theme.slug, tokens: theme.tokens },
         site: { title: settings.site_title, locale: getLocale() },
-        post: {
-            id: post.id,
-            type: post.type,
-            slug: post.slug,
-            title: post.title,
-            excerpt: post.excerpt,
-            // Blocks are the canonical content; a client renders them or reads
-            // `html` if it only needs a flat view.
-            // Entity labels are resolved through public ACLs instead of exposing
-            // cached titles for entities that may have become private.
-            blocks: redactRelatedEntityRows(post.content),
-            resolved_links: resolvedLinks,
-            html: null,
-            published_at: post.published_at,
-            updated_at: post.updated_at,
-            author: post.author ? { name: post.author.display_name, username: post.author.username, bio: post.author.bio } : null,
-            categories: (post.categories || []).map((c) => ({ slug: c.slug, name: c.name })),
-            tags: (post.tags || []).map((t) => ({ slug: t.slug, name: t.name })),
-            featured_image: post.featured_media?.url || null,
-        },
+        post: serializePublicPostDetail(post, resolvedLinks, user),
     }, { headers: cors() });
 }

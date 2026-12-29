@@ -14,6 +14,7 @@
     "serve": "tsx scripts/serve.ts",
     "db:setup": "node setup-database.mjs",
     "typecheck": "tsc --noEmit",
+    "test:public-contract": "node --import tsx --test scripts/public-post-contract.test.mts",
     "test:blocks:structured": "node --import tsx --test lib/structured-blocks.test.ts",
     "test:blocks:security": "node --import tsx --test scripts/block-security.test.mts",
     "test:assembly": "node --import tsx --test scripts/assembly-boundaries.test.mts",

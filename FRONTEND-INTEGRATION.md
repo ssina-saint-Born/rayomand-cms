@@ -443,6 +443,8 @@ Read this before any of the TypeScript contracts in Section 5. The internal edit
 }
 ```
 
+`excerpt` semantics differ by route: `GET /api/public/posts` falls back to `blocksToPlainText(blocks).slice(0, 240)` when the authored `excerpt` is empty, whereas both detail routes (`GET /api/public/post/{slug}` and `GET /api/public/content`) return the authored `excerpt` unchanged (so a theme rendering both `excerpt` and `blocks` does not duplicate the opening paragraph).
+
 **`GET /api/public/post/{slug}`** — 404 `{ "error": "Not found" }` when unpublished/private:
 
 ```json
@@ -453,7 +455,7 @@ Read this before any of the TypeScript contracts in Section 5. The internal edit
     "id": 128, "type": "post", "slug": "spring-collection",
     "title": "Spring Collection", "excerpt": "…",
     "blocks": [ { } ],
-    "resolved_links": [ ],
+    "resolved_links": { },
     "html": null,
     "published_at": "2026-11-30T08:12:00.000Z",
     "updated_at": "2026-12-02T09:00:00.000Z",
@@ -465,22 +467,26 @@ Read this before any of the TypeScript contracts in Section 5. The internal edit
 }
 ```
 
+`resolved_links` is a block-id-keyed object map (`Record<string, Array<{ title, url } | null>>`), not an array: keys are block `id`s and each value holds the resolved link slots for that block (`null` where a referenced entity is not publicly readable).
+
 **`GET /api/public/content?slug=spring-collection&type=post`** — unlike `/api/public/post/{slug}` the type is explicit; 409 `{ "error": "Ambiguous slug", "message": "…" }` when the slug exists as both post and page:
 
 ```json
 {
   "theme": { "slug": "my-theme", "tokens": { } },
-  "site": { "title": "My Site" },
+  "site": { "title": "My Site", "locale": "en" },
   "post": {
     "id": 128, "type": "post", "slug": "spring-collection",
     "title": "Spring Collection", "excerpt": "…",
     "blocks": [ { } ],
+    "resolved_links": { },
     "html": null,
     "published_at": "2026-11-30T08:12:00.000Z",
     "updated_at": "2026-12-02T09:00:00.000Z",
     "author": { "name": "Mina", "username": "mina", "bio": "…" },
     "categories": [{ "slug": "news", "name": "News" }],
-    "tags": [{ "slug": "sale", "name": "Sale" }]
+    "tags": [{ "slug": "sale", "name": "Sale" }],
+    "featured_image": "/uploads/spring.jpg"
   }
 }
 ```
@@ -1656,12 +1662,12 @@ DELETE post/page defaults to trash. `?action=restore` restores to draft. `?force
 | `/api/public/slug-map` | GET | Public | Language-keyed translated-to-canonical structural segments; 60-second public cache |
 | `/api/public/contact` | POST, OPTIONS | Public | Contact body with honeypot → `{sent,id}`, 202; durable Studio inbox record |
 | `/api/public/site` | GET | Public | Safe site bootstrap: `{site:{title,tagline,postsPerPage,homeMode,homePageId,registrationEnabled,publicIndexing,privacyPageId,iconUrl},theme,primaryMenu,storefront}`; never the full options table; 60-second public cache |
-| `/api/public/content` | GET | Public | `slug` and `type` (`post|page`, default `post`) → `{theme:{slug,tokens},site:{title},post:{id,type,slug,title,excerpt,blocks,html:null,published_at,updated_at,author,categories,tags}}`; published only; 404 when not published, 409 when the slug exists as both post and page (`Ambiguous slug`) |
+| `/api/public/content` | GET | Public | `slug` and `type` (`post|page`, default `post`) → `{theme:{slug,tokens},site:{title,locale},post:{id,type,slug,title,excerpt,blocks,resolved_links,html:null,published_at,updated_at,author,categories,tags,featured_image}}`; published only; 404 when not published, 409 when the slug exists as both post and page (`Ambiguous slug`) |
 | `/api/public/creators/{username}` | GET | Public | Safe creator profile `{creator:{username,displayName,bio},posts:[{slug,title,excerpt,published_at}],total,page,perPage}` (first 20 published posts; no email/role/session fields) |
 | `/api/public/frontend` | GET | Public | `{slug,entry}` of the active uploaded front-end (`slug:""` and `entry:null` when none or missing); 60-second cache; read by the edge middleware to rewrite public paths |
 | `/api/public/profile-fields` | GET, OPTIONS | Public | `audience=register|dashboard` (default `register`) → `{fields}` configured in Rayomand Login profile fields; 30-second cache |
 
-These anonymous routes (plus `/api/content/themes` GET and `/api/content/themes/packs` GET) currently allow public/cross-origin reads but do not establish an authenticated cross-origin session contract. The posts/detail routes do not apply `x-rm-content-language` or accept a language query; use integrated language-aware reads or a reviewed adapter for localized headless output. `/api/public/site`, `/api/public/content` and `/api/public/creators/{username}` are implemented adapters (previously listed as proposals); `/api/public/content` applies entity access rules and strips private related-entity rows.
+These anonymous routes (plus `/api/content/themes` GET and `/api/content/themes/packs` GET) are public reads but do not establish an authenticated cross-origin session contract. `/api/public/posts` and `/api/public/post/{slug}` emit route-level CORS headers (`Access-Control-Allow-Origin: *`) and implement `OPTIONS`; `/api/public/content` does not define its own CORS/`OPTIONS` handler. The posts/detail routes do not apply `x-rm-content-language` or accept a language query; use integrated language-aware reads or a reviewed adapter for localized headless output. `/api/public/site`, `/api/public/content` and `/api/public/creators/{username}` are implemented adapters (previously listed as proposals); `/api/public/content` applies entity access rules and strips private related-entity rows.
 
 ### 12.4 Storefront
 

@@ -3,7 +3,10 @@ import { getSettings } from "@/lib/options";
 import { resolveActiveTheme } from "@/lib/theme/resolve";
 import { currentUser } from "@/lib/auth";
 import { canViewEntity, getEntityAccessContext } from "@/lib/modeling/access";
-import { redactRelatedEntityRows } from "@/lib/structured-blocks";
+import { listLayouts } from "@/lib/modeling/layouts";
+import { resolveBlockReferences } from "@/lib/block-references";
+import { getLocale } from "@/lib/i18n-server";
+import { serializePublicPostDetail } from "@/lib/public-post-serializer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,37 +32,30 @@ export async function GET(req: Request) {
   if (!post || post.status !== "publish")
     return Response.json({ error: "Not found" }, { status: 404 });
 
-  const other = await getPostBySlug(slug, type === "post" ? "page" : "post");
-  if (other && other.status === "publish")
-    return Response.json(
-      { error: "Ambiguous slug", message: `"${slug}" exists as both a ${type} and a ${other.type}. Pass the type you want.` },
-      { status: 409 },
-    );
-
   const user = await currentUser();
   const context = await getEntityAccessContext("posts", post.id);
   if (!context.row || !canViewEntity(user, context))
     return Response.json({ error: "Not found" }, { status: 404 });
 
+  const other = await getPostBySlug(slug, type === "post" ? "page" : "post");
+  if (other && other.status === "publish") {
+    const otherContext = await getEntityAccessContext("posts", other.id);
+    if (otherContext.row && canViewEntity(user, otherContext))
+      return Response.json(
+        { error: "Ambiguous slug", message: `"${slug}" exists as both a ${type} and a ${other.type}. Pass the type you want.` },
+        { status: 409 },
+      );
+  }
+
   const settings = await getSettings();
   const { theme } = await resolveActiveTheme(settings.theme);
+  const layouts = await listLayouts(post.lang);
+  const resolvedLinks = await resolveBlockReferences(post.content, {
+    post, viewer: user, currentLang: post.lang || getLocale(), layouts,
+  });
   return Response.json({
     theme: { slug: theme.slug, tokens: theme.tokens },
-    site: { title: settings.site_title },
-    post: {
-      id: post.id,
-      type: post.type,
-      slug: post.slug,
-      title: post.title,
-      excerpt: post.excerpt,
-      blocks: redactRelatedEntityRows(post.content),
-      html: null,
-      published_at: post.published_at,
-      updated_at: post.updated_at,
-      author: post.author ? { name: post.author.display_name, username: post.author.username, bio: post.author.bio } : null,
-      categories: (post.categories || []).map((c: any) => ({ slug: c.slug, name: c.name })),
-      tags: (post.tags || []).map((t: any) => ({ slug: t.slug, name: t.name })),
-      featured_image: post.featured_media?.url || null,
-    },
+    site: { title: settings.site_title, locale: getLocale() },
+    post: serializePublicPostDetail(post, resolvedLinks, user),
   });
 }

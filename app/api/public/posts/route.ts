@@ -1,9 +1,9 @@
 import { listPosts } from "@/lib/posts";
 import { getSettings } from "@/lib/options";
 import { resolveActiveTheme } from "@/lib/theme/resolve";
-import { blocksToPlainText } from "@/lib/blocks";
 import { getLocale } from "@/lib/i18n-server";
 import { currentUser } from "@/lib/auth";
+import { serializePublicPostSummary } from "@/lib/public-post-serializer";
 
 // Headless route 3: a read-only JSON API for a separate frontend. It exposes
 // published content filtered for the current viewer, plus public theme tokens.
@@ -43,18 +43,6 @@ export async function GET(req: Request) {
         site: { title: settings.site_title, tagline: settings.tagline, locale: getLocale() },
         theme: { slug: theme.slug, tokens: theme.tokens, layout: theme.layout },
         page, perPage, total, totalPages: Math.max(1, Math.ceil(total / perPage)),
-        posts: items.map((p) => ({
-            id: p.id,
-            slug: p.slug,
-            title: p.title,
-            excerpt: p.excerpt || blocksToPlainText(p.content).slice(0, 240),
-            url: `/read/${p.slug}`,
-            published_at: p.published_at,
-            updated_at: p.updated_at,
-            author: p.author ? { name: p.author.display_name, username: p.author.username } : null,
-            categories: (p.categories || []).map((c) => ({ slug: c.slug, name: c.name })),
-            tags: (p.tags || []).map((t) => ({ slug: t.slug, name: t.name })),
-            featured_image: p.featured_media?.url || null,
-        })),
+        posts: items.map((p) => serializePublicPostSummary(p, viewer)),
     }, { headers: cors() });
 }
