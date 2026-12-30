@@ -3,6 +3,7 @@ import { getSettings } from "@/lib/options";
 import { resolveOrigin, absoluteUrl } from "@/lib/seo";
 import { ensureDefaultLanguage, getDefaultLanguage, getLanguages, localizedPath } from "@/lib/languages";
 import { compilePostViewAccessPredicate } from "@/lib/posts";
+import { SQL_NOT_PASSWORD_PROTECTED_POST } from "@/lib/post-password";
 import { compileProductViewAccessPredicate } from "@/lib/shop/products";
 import { getShopSettings } from "@/lib/shop/core";
 import { getDiscoverySettings } from "../settings";
@@ -174,7 +175,7 @@ export async function getDiscoveryCatalog(): Promise<DiscoveryCatalog> {
   const postRows = await db.many(
     `SELECT p.id,p.type,p.title,p.slug,p.lang,p.translation_id,p.excerpt,p.content,p.created_at,p.updated_at,p.published_at,m.stored_name AS image,m.alt AS image_alt
      FROM posts p LEFT JOIN media m ON m.id=p.featured_media_id
-     WHERE p.status='publish' AND ${postAccess} ORDER BY p.translation_id,p.lang,p.id`, ...postParams,
+     WHERE p.status='publish' AND ${postAccess} AND ${SQL_NOT_PASSWORD_PROTECTED_POST} ORDER BY p.translation_id,p.lang,p.id`, ...postParams,
   ) as any[];
   const productParams: unknown[] = [];
   const productAccess = compileProductViewAccessPredicate(contentTypes, null, productParams);
@@ -198,7 +199,7 @@ export async function getDiscoveryCatalog(): Promise<DiscoveryCatalog> {
   const authorRows = await db.many(
     `SELECT u.id,u.username,u.display_name,u.bio,u.created_at,MAX(p.updated_at) AS modified
      FROM users u JOIN posts p ON p.author_id=u.id
-     WHERE p.status='publish' AND p.type='post' AND ${postAccess}
+     WHERE p.status='publish' AND p.type='post' AND ${postAccess} AND ${SQL_NOT_PASSWORD_PROTECTED_POST}
      GROUP BY u.id,u.username,u.display_name,u.bio,u.created_at ORDER BY u.id`, ...postParams,
   ) as any[];
   const entities = [

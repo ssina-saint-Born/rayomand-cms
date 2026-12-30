@@ -1,7 +1,8 @@
 import { getPostBySlug } from "@/lib/posts";
 import { getSettings } from "@/lib/options";
 import { resolveActiveTheme } from "@/lib/theme/resolve";
-import { currentUser } from "@/lib/auth";
+import { canEdit, currentUser } from "@/lib/auth";
+import { getContentPasswordState } from "@/lib/post-password";
 import { canViewEntity, getEntityAccessContext } from "@/lib/modeling/access";
 import { listLayouts } from "@/lib/modeling/layouts";
 import { resolveBlockReferences } from "@/lib/block-references";
@@ -46,6 +47,13 @@ export async function GET(req: Request) {
         { status: 409 },
       );
   }
+
+  const passwordState = await getContentPasswordState(post.id, req);
+  if (passwordState.protected && !passwordState.unlocked && !canEdit(user))
+    return Response.json(
+      { error: "This content is password-protected.", message_key: "This content is password-protected.", code: "password_required", password_protected: true, post_id: post.id },
+      { status: 403, headers: { "cache-control": "no-store" } },
+    );
 
   const settings = await getSettings();
   const { theme } = await resolveActiveTheme(settings.theme);

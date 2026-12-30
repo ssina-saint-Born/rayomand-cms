@@ -6,6 +6,7 @@ import { parseAccessRules } from "./modeling/access";
 import type { DcContentType } from "./modeling/contentTypes";
 import { resolveBundleEntityType } from "./modeling/entityTypes";
 import { recordDiscoverySlugRedirect } from "./discovery/redirects/history";
+import { SQL_NOT_PASSWORD_PROTECTED_POST } from "./post-password";
 function parseBlocks(raw: string): Block[] {
     try {
         const v = JSON.parse(raw || "[]");
@@ -168,6 +169,7 @@ export interface ListQuery {
     // Undefined preserves unrestricted management reads. A defined viewer,
     // including null for anonymous reads, enforces bundle ACLs before slicing.
     viewer?: User | null;
+    excludePasswordProtected?: boolean;
 }
 export async function listPosts(q: ListQuery): Promise<{
     items: Post[];
@@ -218,6 +220,9 @@ export async function listPosts(q: ListQuery): Promise<{
     }
     if (q.viewer !== undefined) {
         where.push(await loadPostViewAccessPredicate(q.viewer, params));
+    }
+    if (q.excludePasswordProtected) {
+        where.push(SQL_NOT_PASSWORD_PROTECTED_POST);
     }
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const total = ((await db.one(`SELECT COUNT(*) AS c FROM posts p ${whereSql}`, ...params)) as {

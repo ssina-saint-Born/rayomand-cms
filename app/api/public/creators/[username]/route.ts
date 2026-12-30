@@ -1,5 +1,7 @@
 import { getUserByUsername } from "@/lib/users";
 import { listPosts } from "@/lib/posts";
+import { canEdit, currentUser } from "@/lib/auth";
+import { getProtectedPostIds } from "@/lib/post-password";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,13 +21,18 @@ export async function GET(_req: Request, { params }: { params: { username: strin
 
   const page = 1;
   const perPage = 20;
+  const viewer = await currentUser();
   const { items, total } = await listPosts({
     author: user.id,
     type: "post",
     status: "publish",
     page,
     perPage,
+    viewer,
   });
+  const protectedIds = !canEdit(viewer) && items.length > 0
+    ? await getProtectedPostIds(items.map((post: any) => Number(post.id)))
+    : new Set<number>();
 
   return Response.json({
     creator: {
@@ -36,7 +43,7 @@ export async function GET(_req: Request, { params }: { params: { username: strin
     posts: items.map((post: any) => ({
       slug: post.slug,
       title: post.title,
-      excerpt: post.excerpt,
+      excerpt: protectedIds.has(Number(post.id)) ? "" : post.excerpt,
       published_at: post.published_at,
     })),
     total,

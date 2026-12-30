@@ -183,6 +183,9 @@ function postsHarness(contentTypes: Array<Record<string, unknown>> = []): any {
     "./modeling/access": { parseAccessRules },
     "./modeling/entityTypes": { resolveBundleEntityType },
     "./discovery/redirects/history": { recordDiscoverySlugRedirect: async () => undefined },
+    "./post-password": {
+      SQL_NOT_PASSWORD_PROTECTED_POST: "NOT EXISTS (SELECT 1 FROM post_password_protection pp WHERE pp.post_id = p.id AND pp.password_version > 0 AND pp.password_hash IS NOT NULL AND pp.password_hash <> '')",
+    },
     "./types": { ROLE_RANK },
   });
   return { posts, queries };
@@ -229,6 +232,7 @@ test("missing viewer preserves unrestricted management lists and publication fil
 test("public list callers resolve and pass viewers while management studio stays unrestricted", () => {
   const paths = [
     "../app/api/public/posts/route.ts",
+    "../app/api/public/creators/[username]/route.ts",
     "../app/api/content/search/route.ts",
     "../app/(site)/page.tsx",
     "../app/(site)/topics/[slug]/page.tsx",
@@ -252,7 +256,7 @@ test("public list callers resolve and pass viewers while management studio stays
   assert.match(mobile, /status: canSeeAll \? \(status as any\) : "any"/);
 
   const studio = source("../app/studio/page.tsx");
-  assert.doesNotMatch(studio, /currentUser\(\)/);
+  assert.doesNotMatch(studio, /listPosts\([^)]*\bviewer\b/);
   assert.match(studio, /listPosts\(\{ type: "post", status: "any", perPage: 5 \}\)/);
 });
 
@@ -261,6 +265,11 @@ test("post details, metadata, locale alternates, redirects, and adjacent links e
   assert.match(api, /currentUser\(\)/);
   assert.match(api, /canViewEntity\(user, context\)/);
   assert.match(api, /post\.status !== "publish"/);
+
+  const content = source("../app/api/public/content/route.ts");
+  assert.match(content, /currentUser\(\)/);
+  assert.match(content, /canViewEntity\(user, context\)/);
+  assert.match(content, /post\.status !== "publish"/);
 
   const read = source("../app/(site)/read/[slug]/page.tsx");
   assert.equal((read.match(/canViewEntity\(viewer, context\)/g) || []).length, 2);
@@ -277,14 +286,19 @@ test("post details, metadata, locale alternates, redirects, and adjacent links e
   assert.match(languages, /viewer\?: User \| null/);
   assert.match(languages, /if \(viewer === undefined\) return rows/);
   assert.match(languages, /canViewEntity\(viewer, context\)/);
-  assert.match(source("../app/(site)/layout.tsx"), /switcherLinksForPath\(lang, getCurrentPath\(\), viewer\)/);
+  const layout = source("../app/(site)/layout.tsx");
+  assert.match(layout, /const path = getCurrentPath\(\);/);
+  assert.match(layout, /switcherLinksForPath\(lang, path, viewer\)/);
 });
 
 test("sitemap post rows and author URLs use anonymous bundle ACLs", () => {
   const sitemap = source("../app/sitemap.ts");
-  assert.match(sitemap, /compilePostViewAccessPredicate\(accessTypes, null, accessParams\)/);
-  assert.match(sitemap, /FROM posts p WHERE status='publish' AND \$\{postAccessSql\}/);
-  assert.match(sitemap, /p\.status='publish' AND p\.type='post' AND \$\{postAccessSql\}/);
+  assert.match(sitemap, /getDiscoveryCatalog\(\)/);
+  const catalog = source("../lib/discovery/outputs/catalog.ts");
+  assert.match(catalog, /compilePostViewAccessPredicate\(contentTypes, null, postParams\)/);
+  assert.match(catalog, /SQL_NOT_PASSWORD_PROTECTED_POST/);
+  assert.match(catalog, /FROM posts p[\s\S]*?WHERE p\.status='publish' AND \$\{postAccess\}[\s\S]*?SQL_NOT_PASSWORD_PROTECTED_POST/);
+  assert.match(catalog, /p\.status='publish' AND p\.type='post' AND \$\{postAccess\}[\s\S]*?SQL_NOT_PASSWORD_PROTECTED_POST/);
 });
 
 test("post list source places viewer ACL compilation before shared count and page SQL", () => {

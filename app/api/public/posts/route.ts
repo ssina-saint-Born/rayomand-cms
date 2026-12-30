@@ -2,7 +2,8 @@ import { listPosts } from "@/lib/posts";
 import { getSettings } from "@/lib/options";
 import { resolveActiveTheme } from "@/lib/theme/resolve";
 import { getLocale } from "@/lib/i18n-server";
-import { currentUser } from "@/lib/auth";
+import { canEdit, currentUser } from "@/lib/auth";
+import { getProtectedPostIds } from "@/lib/post-password";
 import { serializePublicPostSummary } from "@/lib/public-post-serializer";
 
 // Headless route 3: a read-only JSON API for a separate frontend. It exposes
@@ -38,11 +39,16 @@ export async function GET(req: Request) {
     const { items, total } = await listPosts({
         type: "post", status: "publish", page, perPage, search: search || undefined, category, tag, viewer,
     });
+    const protectedIds = !canEdit(viewer) && items.length > 0
+        ? await getProtectedPostIds(items.map((p) => p.id))
+        : new Set<number>();
 
     return Response.json({
         site: { title: settings.site_title, tagline: settings.tagline, locale: getLocale() },
         theme: { slug: theme.slug, tokens: theme.tokens, layout: theme.layout },
         page, perPage, total, totalPages: Math.max(1, Math.ceil(total / perPage)),
-        posts: items.map((p) => serializePublicPostSummary(p, viewer)),
+        posts: items.map((p) => (protectedIds.has(p.id)
+            ? serializePublicPostSummary(p, viewer, { redactContent: true })
+            : serializePublicPostSummary(p, viewer))),
     }, { headers: cors() });
 }

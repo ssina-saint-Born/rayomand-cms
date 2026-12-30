@@ -49,10 +49,17 @@ function serializePublicPostBase(post: Post, viewer: User | null = null): Public
   };
 }
 
-export function serializePublicPostSummary(post: Post, viewer: User | null = null): PublicPostSummary {
+export function serializePublicPostSummary(
+  post: Post,
+  viewer: User | null = null,
+  opts?: { redactContent?: boolean },
+): PublicPostSummary {
+  const base = serializePublicPostBase(post, viewer);
+  const redact = opts?.redactContent === true;
   return {
-    ...serializePublicPostBase(post, viewer),
-    excerpt: post.excerpt || blocksToPlainText(post.content).slice(0, 240),
+    ...base,
+    featured_image: redact ? null : base.featured_image,
+    excerpt: redact ? "" : (post.excerpt || blocksToPlainText(post.content).slice(0, 240)),
     url: `/read/${post.slug}`,
     author: post.author ? { name: post.author.display_name, username: post.author.username } : null,
   };

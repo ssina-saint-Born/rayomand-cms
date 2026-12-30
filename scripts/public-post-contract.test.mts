@@ -208,7 +208,13 @@ function loadContentRoute(options: {
     "@/lib/theme/resolve": {
       resolveActiveTheme: async () => ({ theme: { slug: "my-theme", tokens: { bg: "#fff" }, layout: {} } }),
     },
-    "@/lib/auth": { currentUser: async () => options.viewer },
+    "@/lib/auth": {
+      currentUser: async () => options.viewer,
+      canEdit: (u: User | null) => !!u && ["administrator", "editor", "author", "contributor"].includes(u.role),
+    },
+    "@/lib/post-password": {
+      getContentPasswordState: async () => ({ protected: false, unlocked: true, version: 0, clientHash: "" }),
+    },
     "@/lib/modeling/access": {
       canViewEntity,
       getEntityAccessContext: async (table: string, id: number) => {

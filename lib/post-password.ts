@@ -6,6 +6,8 @@ import { hashPassword, verifyPassword } from "./password";
 const WINDOW_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 8;
 
+export const SQL_NOT_PASSWORD_PROTECTED_POST = "NOT EXISTS (SELECT 1 FROM post_password_protection pp WHERE pp.post_id = p.id AND pp.password_version > 0 AND pp.password_hash IS NOT NULL AND pp.password_hash <> '')";
+
 export interface ContentPasswordState {
   protected: boolean;
   unlocked: boolean;
@@ -27,9 +29,26 @@ function cookieValue(version: number): string {
   return createHmac("sha256", secret).update(`content:${version}`).digest("hex");
 }
 
+function cookieMatches(actual: string | undefined, expected: string): boolean {
+  if (typeof actual !== "string") return false;
+  const actualBytes = Buffer.from(actual, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
+}
+
 export async function isContentProtected(postId: number): Promise<boolean> {
   const row = await getDb().one("SELECT 1 FROM post_password_protection WHERE post_id=$1", postId);
   return !!row;
+}
+
+export async function getProtectedPostIds(postIds: number[]): Promise<Set<number>> {
+  const ids = [...new Set(postIds.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  if (!ids.length) return new Set<number>();
+  const rows = await getDb().many(
+    "SELECT post_id FROM post_password_protection WHERE post_id = ANY($1::int[]) AND password_version > 0 AND password_hash IS NOT NULL AND password_hash <> ''",
+    ids,
+  );
+  return new Set<number>((rows as Array<{ post_id: number | string }>).map((row) => Number(row.post_id)));
 }
 
 export async function getContentPasswordState(postId: number, req?: Request): Promise<ContentPasswordState> {
@@ -40,7 +59,7 @@ export async function getContentPasswordState(postId: number, req?: Request): Pr
   const agent = req?.headers.get("user-agent") || "";
   const hash = clientHash(ip, agent);
   const jar = cookies();
-  const unlocked = jar.get(contentPasswordCookie(version))?.value === cookieValue(version);
+  const unlocked = cookieMatches(jar.get(contentPasswordCookie(version))?.value, cookieValue(version));
   return { protected: true, unlocked, version, clientHash: hash };
 }
 

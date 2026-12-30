@@ -2,6 +2,8 @@ import { fail, ok, readBody, auth } from "@/lib/api";
 import { headers } from "next/headers";
 import { getVendorConfig, activateSerial, fetchPackage, logVendorInstall } from "@/lib/theme/vendor";
 import { installPackage } from "@/lib/theme/install";
+import { scanFrontendContract } from "@/lib/theme/auto-package";
+import { buildAiFixPrompt } from "@/lib/theme/public-api-contract";
 import { PackageError } from "@/lib/theme/package";
 
 export const runtime = "nodejs";
@@ -46,6 +48,24 @@ export async function POST(req: Request) {
         const message = error instanceof PackageError ? error.message : `Download failed: ${String(error)}`;
         await logVendorInstall("", "", serial, host, fingerprint, "download_failed", message);
         return fail(message, 502);
+    }
+
+    if (pkg.manifest.install_class === "t2" || pkg.manifest.install_class === "t3") {
+        let warnings: ReturnType<typeof scanFrontendContract>;
+        try {
+            warnings = scanFrontendContract(pkg.files);
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await logVendorInstall(pkg.manifest.slug, pkg.manifest.install_class, serial, host, fingerprint, "contract_scan_failed", message);
+            return fail(message, 422);
+        }
+        if (warnings.length > 0) {
+            const message = "Installation blocked: the frontend does not match the Rayomand Public API contract (" + warnings.length + " issue" + (warnings.length === 1 ? "" : "s") + ").";
+            const fix_prompt = buildAiFixPrompt(warnings);
+            await logVendorInstall(pkg.manifest.slug, pkg.manifest.install_class, serial, host, fingerprint, "contract_mismatch", message);
+            return ok({ ok: false, error: message, code: "contract_mismatch", warnings, fix_prompt }, 422);
+        }
     }
 
     const result = await installPackage(pkg, {

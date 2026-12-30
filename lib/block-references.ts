@@ -1,6 +1,7 @@
 import { canViewEntity, getEntityAccessContext } from "./modeling/access";
 import type { LayoutDefinition } from "./modeling/layouts";
 import { getUrlContext } from "./languages";
+import { isContentProtected } from "./post-password";
 import { listPosts } from "./posts";
 import type { Block, Post, User } from "./types";
 import type { RelatedEntityType, ResolvedBlockLink, ResolvedBlockLinks } from "./structured-blocks";
@@ -46,6 +47,7 @@ async function resolveEntity(type: RelatedEntityType, id: number, viewer: User |
   // Related rows are public recommendations: private/draft entities are never
   // exposed, even to an editor who could open them directly.
   if (!row || row.type !== type || row.status !== "publish" || !canViewEntity(viewer, context)) return null;
+  if (await isContentProtected(id)) return null;
   const targetLang = String(row.lang || currentLang);
   const url = await getUrlContext(targetLang);
   return { title: String(row.title || ""), url: url.href(`/read/${encodeURIComponent(String(row.slug || ""))}`) };
@@ -72,6 +74,7 @@ async function resolveSiblings(block: Block, context: BlockReferenceContext): Pr
     parent,
     lang,
     viewer: context.viewer,
+    excludePasswordProtected: true,
     perPage: 100,
   });
   const url = await getUrlContext(lang);
