@@ -1,7 +1,7 @@
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
 import { newClientToken, signClientToken, verifyClientToken } from "@/lib/access/client-token";
 import { resolveDiscoveryRedirect, type DiscoveryRoutingMap } from "@/lib/discovery/redirects/resolve";
-import { signDiscoveryInternalBody } from "@/lib/discovery/internal";
+import { signDiscoveryInternalBody, verifyDiscoveryInternalRequest } from "@/lib/discovery/internal";
 import { csrfGuard } from "@/lib/security/csrf";
 import { applyCors, isPreflight, preflightResponse } from "@/lib/security/cors";
 import { consumeRateToken, getRateBucketAndIdentity, type RateBucket } from "@/lib/security/rate-limit";
@@ -179,6 +179,10 @@ function requestHeaders(req: NextRequest): Headers {
   headers.delete("x-rm-path");
   headers.delete("x-rm-access-client");
   headers.delete("x-rm-internal");
+  headers.delete("x-rm-discovery-proof");
+  headers.delete("x-rm-rate-bucket");
+  headers.delete("x-rm-rate-limit");
+  headers.delete("x-rm-rate-remaining");
   return headers;
 }
 
@@ -343,24 +347,28 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
 
   // Priority 2 — CSRF. Every mutating request under /api/ must carry the
   // signed double-submit token, unless it is authenticated by bearer token
-  // (MCP/mobile) or by the internal signed proof.
+  // (MCP/mobile) or by the verified internal signed proof.
+  const rateHeadersToSet: Record<string, string> = {};
+  let verifiedInternalRedirectHit = false;
   if (pathname.startsWith("/api/")) {
     // Priority 9 — a preflight from an origin the operator never named is
     // refused before any handler runs.
     if (isPreflight(req)) return preflightResponse(req);
 
-    const blocked = await csrfGuard(req);
+    verifiedInternalRedirectHit = pathname === "/api/discovery/redirect-hits"
+      && await verifyDiscoveryInternalRequest(req);
+    const blocked = await csrfGuard(req, { verifiedInternalProof: verifiedInternalRedirectHit });
     if (blocked) return withCsp(blocked);
 
     // Priority 4 — per-client quota, checked before any handler runs, so a
     // credential-stuffing burst never reaches the database.
     const { bucket: bucketName, identity } = getRateBucketAndIdentity(req);
-    const isExempt = bucketName === "read" && identity === "internal";
+    const isExempt = verifiedInternalRedirectHit;
     if (isExempt) {
-      req.headers.set("x-rm-rate-bucket", "exempt");
+      rateHeadersToSet["x-rm-rate-bucket"] = "exempt";
     } else {
       const decision = consumeRateToken(identity, bucketName);
-      req.headers.set("x-rm-rate-bucket", bucketName);
+      rateHeadersToSet["x-rm-rate-bucket"] = bucketName;
       if (!decision.allowed) {
         return withCsp(NextResponse.json(
           { error: "Too many requests. Please slow down.", code: 429 },
@@ -375,9 +383,9 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
           },
         ));
       }
-      req.headers.set("x-rm-rate-limit", String(decision.limit));
-      req.headers.set("x-rm-rate-remaining", String(decision.remaining));
-      req.headers.set("x-ratelimit-reset", String(Math.ceil(Date.now() / 1000) + decision.resetSeconds));
+      rateHeadersToSet["x-rm-rate-limit"] = String(decision.limit);
+      rateHeadersToSet["x-rm-rate-remaining"] = String(decision.remaining);
+      rateHeadersToSet["x-ratelimit-reset"] = String(Math.ceil(Date.now() / 1000) + decision.resetSeconds);
     }
   }
   // An installed prebuilt front-end takes over the public site. This runs
@@ -410,6 +418,11 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
   const first = segments[0] || "";
   const lowerFirst = first.toLowerCase();
   const headers = requestHeaders(req);
+  for (const [key, value] of Object.entries(rateHeadersToSet)) headers.set(key, value);
+  if (verifiedInternalRedirectHit) {
+    headers.set("x-rm-internal", "1");
+    headers.set("x-rm-discovery-proof", (req.headers.get("x-rm-discovery-proof") || "").trim());
+  }
   headers.set("x-nonce", nonce);
   headers.set("Content-Security-Policy", csp);
 

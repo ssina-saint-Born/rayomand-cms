@@ -481,6 +481,7 @@ function loadPostPasswordModule(options: {
   dbOneResult?: any;
   dbManyResult?: any[];
 }) {
+  if (!process.env.MAIL_SESSION_SECRET) process.env.MAIL_SESSION_SECRET = "synthetic-stage2-post-password-secret";
   const calls = {
     dbOne: [] as any[],
     dbMany: [] as any[],

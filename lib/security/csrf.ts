@@ -1,3 +1,5 @@
+import { verifyDiscoveryInternalRequest } from "../discovery/internal";
+
 /**
  * CSRF protection for state-changing requests (Priority 2).
  *
@@ -7,8 +9,9 @@
  * only reachable from same-origin script.
  *
  * Web Crypto (crypto.subtle) is used so the module also runs in the Edge
- * middleware runtime. The secret is per-process when SESSION_SECRET is absent;
- * set it for multi-instance clusters.
+ * middleware runtime. SESSION_SECRET is used when set; otherwise a
+ * domain-separated key derived from MAIL_SESSION_SECRET is used. The module
+ * fails closed when neither secret is configured.
  */
 
 const COOKIE_NAME = "rm_csrf";
@@ -18,8 +21,11 @@ const TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 
 function secret(): string {
-  const fromEnv = (process.env.SESSION_SECRET || "").trim();
-  return fromEnv || "rayomand-csrf-ephemeral-secret-change-in-production";
+  const sessionSecret = process.env.SESSION_SECRET?.trim();
+  if (sessionSecret) return sessionSecret;
+  const mailSecret = process.env.MAIL_SESSION_SECRET?.trim();
+  if (mailSecret) return `rayomand:csrf:v1:${mailSecret}`;
+  throw new Error("CSRF secret is not configured: set SESSION_SECRET or MAIL_SESSION_SECRET.");
 }
 
 async function sign(value: string, at: number): Promise<string> {
@@ -83,7 +89,7 @@ export async function verifyCsrfToken(cookieToken: string | undefined | null, he
  * requests carrying a valid MCP bearer token or a signed internal proof are
  * exempt, since those are already authenticated by other strong means.
  */
-export async function csrfGuard(req: Request): Promise<Response | null> {
+export async function csrfGuard(req: Request, opts?: { verifiedInternalProof?: boolean }): Promise<Response | null> {
   const method = req.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null;
 
@@ -92,8 +98,11 @@ export async function csrfGuard(req: Request): Promise<Response | null> {
 
   // Authenticated webhooks and internal callers are not browser requests.
   const pathname = new URL(req.url).pathname;
-  const internalProof = Boolean((req.headers.get("x-rm-discovery-proof") || "").trim());
-  if (pathname === "/api/discovery/redirect-hits" && req.headers.get("x-rm-internal") === "1" && internalProof) return null;
+  if (pathname === "/api/discovery/redirect-hits") {
+    const verified = opts?.verifiedInternalProof === true
+      || (opts?.verifiedInternalProof === undefined && await verifyDiscoveryInternalRequest(req));
+    if (verified) return null;
+  }
 
   // Public auth flows prove identity with the request itself (password, OTP,
   // reset codes) and have no session to protect yet. Mobile sign-in is the

@@ -6,6 +6,14 @@ import { hashPassword, verifyPassword } from "./password";
 const WINDOW_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 8;
 
+function passwordSecret(): string {
+  const secret = (process.env.MAIL_SESSION_SECRET || process.env.DATABASE_URL || "").trim();
+  if (!secret) {
+    throw new Error("Post password secret is not configured: set MAIL_SESSION_SECRET or DATABASE_URL.");
+  }
+  return secret;
+}
+
 export const SQL_NOT_PASSWORD_PROTECTED_POST = "NOT EXISTS (SELECT 1 FROM post_password_protection pp WHERE pp.post_id = p.id AND pp.password_version > 0 AND pp.password_hash IS NOT NULL AND pp.password_hash <> '')";
 
 export interface ContentPasswordState {
@@ -16,7 +24,7 @@ export interface ContentPasswordState {
 }
 
 function clientHash(ip: string, userAgent: string): string {
-  const secret = process.env.MAIL_SESSION_SECRET || process.env.DATABASE_URL || "rayomand";
+  const secret = passwordSecret();
   return createHmac("sha256", secret).update(`${ip}|${userAgent}`).digest("hex");
 }
 
@@ -25,7 +33,7 @@ export function contentPasswordCookie(version: number): string {
 }
 
 function cookieValue(version: number): string {
-  const secret = process.env.MAIL_SESSION_SECRET || process.env.DATABASE_URL || "rayomand";
+  const secret = passwordSecret();
   return createHmac("sha256", secret).update(`content:${version}`).digest("hex");
 }
 

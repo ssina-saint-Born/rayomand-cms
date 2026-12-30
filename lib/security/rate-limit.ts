@@ -7,7 +7,8 @@
  * quota of the instance it lands on, which is the standard trade-off for an
  * in-process limiter and still blunts credential-stuffing and scraping.
  *
- * Internal signed-proof callers (x-rm-discovery-proof, x-rm-internal) are exempt.
+ * Internal signed-proof callers are enforced by middleware from a verified
+ * request, never from raw x-rm-* header presence.
  * MCP agents (Authorization: Bearer rma_...) get a dedicated configurable rate
  * limit (RAYOMAND_MCP_RATE_PER_MIN, default 60/min) — they are NOT fully exempt.
  */
@@ -104,15 +105,12 @@ export function rateLimitIdentity(req: Request): string {
   return (realIp || "unknown").slice(0, 64);
 }
 
-/** MCP tokens (rma_...) get their own bucket instead of blanket exemption. */
+/** MCP tokens (rma_...) get their own bucket; exemptions are decided by middleware. */
 export function getRateBucketAndIdentity(req: Request): { bucket: RateBucket; identity: string } {
   const auth = req.headers.get("authorization") || "";
   const isMcp = /^Bearer\s+rma_/i.test(auth);
   if (isMcp) {
     return { bucket: "mcp", identity: `mcp:${auth.slice(7, 40)}` };
-  }
-  if (req.headers.get("x-rm-discovery-proof") || req.headers.get("x-rm-internal")) {
-    return { bucket: "read", identity: "internal" }; // internal signed proof stays exempt
   }
   return { bucket: rateBucketFor(req), identity: rateLimitIdentity(req) };
 }
@@ -146,10 +144,9 @@ export function consumeRateToken(identity: string, bucket: RateBucket, now = Dat
   return { allowed: current.count <= limit, limit, remaining, resetSeconds };
 }
 
-/** Buckets an exempt (non-browser) caller must not be charged for. */
+/** Bearer-authenticated callers are exempt; internal headers are not trusted here. */
 export function isRateLimitExempt(req: Request): boolean {
   const authorization = req.headers.get("authorization") || "";
   if (/^Bearer\s+.+/i.test(authorization)) return true;
-  if (req.headers.get("x-rm-discovery-proof") || req.headers.get("x-rm-internal")) return true;
   return false;
 }
