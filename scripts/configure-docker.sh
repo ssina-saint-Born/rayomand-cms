@@ -60,8 +60,10 @@ database_url="$CANONICAL_DATABASE_URL"
 
 setup_token=$(env_get SETUP_TOKEN .env)
 mail_secret=$(env_get MAIL_SESSION_SECRET .env)
+two_factor_key=$(env_get TWO_FACTOR_KEY .env)
 [ -n "$setup_token" ] || setup_token=$(random_secret)
 [ -n "$mail_secret" ] || mail_secret=$(random_secret)
+[ -n "$two_factor_key" ] || two_factor_key=$(random_secret)
 
 # PUBLIC_ORIGIN is preserved exactly as the operator (or the mobile
 # installer) wrote it — an https:// origin for a domain deployment must
@@ -110,7 +112,7 @@ if [ -n "$web_port" ] && [ "$web_port" != "3131" ]; then
     internal_port="$web_port"
 fi
 
-entries=("DATABASE_URL=$database_url" "SETUP_TOKEN=$setup_token" "MAIL_SESSION_SECRET=$mail_secret" "RAYOMAND_TRUSTED_PROXIES=$trusted_proxies")
+entries=("DATABASE_URL=$database_url" "SETUP_TOKEN=$setup_token" "MAIL_SESSION_SECRET=$mail_secret" "TWO_FACTOR_KEY=$two_factor_key" "RAYOMAND_TRUSTED_PROXIES=$trusted_proxies")
 [ -z "$public_origin" ] || entries+=("PUBLIC_ORIGIN=$public_origin")
 [ -z "$domain" ] || entries+=("RAYOMAND_DOMAIN=$domain")
 entries+=("WEB_PORT=$internal_port")

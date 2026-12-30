@@ -87,26 +87,37 @@ async function waitFor(check, message = 'Condition was not met', timeout = 10000
 
 function makeClient(initialCookies = new Map()) {
   const jar = new Map(initialCookies);
+  const storeCookies = (response) => {
+    for (const cookie of response.headers.getSetCookie()) {
+      const pair = cookie.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const key = pair.slice(0, eq).trim();
+      if (!key) continue;
+      jar.set(key, pair.slice(eq + 1));
+    }
+  };
   // Priority 2 — a real browser never posts without the double-submit CSRF
   // token, so this client fetches one the way the app does and echoes it back.
   const csrfHeader = async (extraHeaders) => {
-    if (extraHeaders['x-csrf-token'] || extraHeaders['x-rm-internal']) return extraHeaders;
+    if (Object.entries(extraHeaders).some(([key, value]) => key.toLowerCase() === 'x-csrf-token' && String(value ?? '').trim() !== '')) return extraHeaders;
     const response = await fetch(origin + '/api/csrf', {
       // The cookie jar must travel with this call too, or the middleware hands
       // back a brand-new device cookie and the test loses its identity.
       headers: { Origin: origin, ...(jar.size ? { Cookie: [...jar].map(([key, value]) => `${key}=${value}`).join('; ') } : {}) },
     });
-    for (const cookie of response.headers.getSetCookie()) {
-      const [key, ...value] = cookie.split(';')[0].split('=');
-      jar.set(key, value.join('='));
-    }
+    storeCookies(response);
+    if (!response.ok) throw new Error(`CSRF token request failed: ${response.status} ${response.statusText}`);
     const body = await response.json().catch(() => ({}));
-    return body.token ? { ...extraHeaders, 'x-csrf-token': body.token } : extraHeaders;
+    const token = typeof body?.token === 'string' ? body.token.trim() : '';
+    if (!token) throw new Error('CSRF token response did not include a token.');
+    return { ...extraHeaders, 'x-csrf-token': token };
   };
   return {
     jar,
-    async request(url, method = 'GET', body, extraHeaders = {}) {
-      const headers = method === 'GET' ? extraHeaders : await csrfHeader(extraHeaders);
+    async request(url, method = 'GET', body, extraHeaders = {}, opts = {}) {
+      const skipCsrf = ['GET', 'HEAD', 'OPTIONS'].includes(String(method).toUpperCase()) || opts.skipCsrf === true;
+      const headers = skipCsrf ? extraHeaders : await csrfHeader(extraHeaders);
       const response = await fetch(origin + url, {
         method,
         redirect: 'manual',
@@ -118,10 +129,7 @@ function makeClient(initialCookies = new Map()) {
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      for (const cookie of response.headers.getSetCookie()) {
-        const [key, ...value] = cookie.split(';')[0].split('=');
-        jar.set(key, value.join('='));
-      }
+      storeCookies(response);
       const text = await response.text();
       let data = null;
       try { data = JSON.parse(text); } catch { data = text; }
@@ -279,6 +287,11 @@ try {
     const internalMap = await makeClient().request('/api/public/slug-map', 'GET', undefined, { 'x-rm-internal': '1' });
     assert.equal(publicMap.status, 200);
     assert.deepEqual(internalMap.data, publicMap.data);
+
+    const fakeProof = 'v1.1700000000.' + 'A'.repeat(43);
+    assert.equal((await owner.request('/api/discovery/redirect-hits', 'POST', {}, { 'x-rm-internal': '1' }, { skipCsrf: true })).status, 403);
+    assert.equal((await owner.request('/api/discovery/redirect-hits', 'POST', {}, { 'x-rm-internal': '1', 'x-rm-discovery-proof': fakeProof }, { skipCsrf: true })).status, 403);
+    assert.equal((await owner.request('/api/security/2fa', 'POST', {}, { 'x-rm-internal': '1', 'x-rm-discovery-proof': fakeProof }, { skipCsrf: true })).status, 403);
   });
 
   await pass('inactive language prefixes stay removed and slug-map fetches ignore Host poisoning', async () => {

@@ -35,6 +35,7 @@ if (!databaseUrl || databaseUrl.includes("replace-with-a-long-random-password"))
 }
 const setupToken = process.env.SETUP_TOKEN || values.get("SETUP_TOKEN") || randomBytes(32).toString("hex");
 const mailSecret = process.env.MAIL_SESSION_SECRET || values.get("MAIL_SESSION_SECRET") || randomBytes(32).toString("hex");
+const twoFactorKey = process.env.TWO_FACTOR_KEY || values.get("TWO_FACTOR_KEY") || randomBytes(32).toString("hex");
 
 let parsed;
 try {
@@ -52,6 +53,7 @@ try {
         ["DATABASE_URL", databaseUrl],
         ["SETUP_TOKEN", setupToken],
         ["MAIL_SESSION_SECRET", mailSecret],
+        ["TWO_FACTOR_KEY", twoFactorKey],
     ], MANAGED_ENV_KEYS);
 }
 catch (error) {

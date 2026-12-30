@@ -318,8 +318,10 @@ database_url="$CANONICAL_DATABASE_URL"
 
 setup_token=$(env_get SETUP_TOKEN .env)
 mail_secret=$(env_get MAIL_SESSION_SECRET .env)
+two_factor_key=$(env_get TWO_FACTOR_KEY .env)
 [ -n "$setup_token" ] || setup_token=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 [ -n "$mail_secret" ] || mail_secret=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+[ -n "$two_factor_key" ] || two_factor_key=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 
 # PUBLIC_ORIGIN: https for a domain (never rewrite a preserved https origin
 # back to http), http for IP-only installs. Compute the one to write:
@@ -337,7 +339,7 @@ if [ -z "$public_origin" ]; then
 fi
 trusted_proxies=$(env_get RAYOMAND_TRUSTED_PROXIES .env)
 [ -n "$trusted_proxies" ] || trusted_proxies="127.0.0.1/32"
-env_entries=("DATABASE_URL=$database_url" "SETUP_TOKEN=$setup_token" "MAIL_SESSION_SECRET=$mail_secret" "WEB_PORT=$WEB_PORT" "PUBLIC_ORIGIN=$public_origin" "RAYOMAND_TRUSTED_PROXIES=$trusted_proxies")
+env_entries=("DATABASE_URL=$database_url" "SETUP_TOKEN=$setup_token" "MAIL_SESSION_SECRET=$mail_secret" "TWO_FACTOR_KEY=$two_factor_key" "WEB_PORT=$WEB_PORT" "PUBLIC_ORIGIN=$public_origin" "RAYOMAND_TRUSTED_PROXIES=$trusted_proxies")
 if [ -n "$PROXY_DOMAIN" ]; then
     env_entries+=("RAYOMAND_DOMAIN=$PROXY_DOMAIN")
 fi

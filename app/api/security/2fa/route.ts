@@ -7,10 +7,16 @@ import { hasPasswordMarker } from "@/lib/access/messages";
 import { getMobile } from "@/lib/access/users";
 import { getClientDeviceToken, getClientIp, hashClientToken } from "@/lib/access/ip";
 import { recordRequestAudit } from "@/lib/security/audit-log";
-import { ACTIVE_FACTOR_CONFLICT_MESSAGE, disableTwoFactor, enableSmsTwoFactor, enableTotp, enrollSmsTwoFactor, enrollTotpSecret, generateTotpSecret, requiresSecondFactor, twoFactorStatus } from "@/lib/security/two-factor";
+import { ACTIVE_FACTOR_CONFLICT_MESSAGE, disableTwoFactor, enableSmsTwoFactor, enableTotp, enrollSmsTwoFactor, enrollTotpSecret, generateTotpSecret, requiresSecondFactor, twoFactorStatus, TwoFactorConfigError, TWO_FACTOR_UNAVAILABLE_MESSAGE } from "@/lib/security/two-factor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+/** Logs the internal config error and returns a safe 503 without env hints. */
+function configUnavailable(error: unknown): Response {
+    console.error("[2fa] configuration error:", error instanceof Error ? error.message : String(error));
+    return fail(TWO_FACTOR_UNAVAILABLE_MESSAGE, 503);
+}
 
 // The unauthenticated PATCH verification endpoint was removed in Step 2B: it
 // was an unthrottled oracle for burning TOTP/recovery codes of any account and
@@ -24,7 +30,12 @@ export async function GET() {
     const row = (await getDb().one("SELECT password_hash FROM users WHERE id=$1", user.id)) as { password_hash?: string } | undefined;
     // Boolean only — the hash/marker string never leaves the server.
     const hasPassword = hasPasswordMarker(row?.password_hash);
-    return ok({ ...(await twoFactorStatus(user.id)), hasPassword });
+    try {
+        return ok({ ...(await twoFactorStatus(user.id)), hasPassword });
+    } catch (error) {
+        if (error instanceof TwoFactorConfigError) return configUnavailable(error);
+        throw error;
+    }
 }
 
 async function currentClientBinding(): Promise<{ clientHash: string; ipAddress?: string }> {
@@ -87,14 +98,26 @@ export async function POST(req: Request) {
     if (method === "sms") {
         // Any signed-in user may opt in to SMS 2FA. An already-enabled factor
         // must be disabled first — enrollment never silently replaces it.
-        const status = await twoFactorStatus(user.id);
+        let status: Awaited<ReturnType<typeof twoFactorStatus>>;
+        try {
+            status = await twoFactorStatus(user.id);
+        } catch (error) {
+            if (error instanceof TwoFactorConfigError) return configUnavailable(error);
+            throw error;
+        }
         if (status.enabled) return fail(ACTIVE_FACTOR_CONFLICT_MESSAGE, 409);
 
         let phone = String(body.phone || "").trim();
         if (!phone) phone = String((await getMobile(user.id)) || "");
         if (!phone) return fail("A mobile number is required for SMS second factor.", 400);
 
-        const result = await enrollSmsTwoFactor(user.id, phone, await currentClientBinding());
+        let result: Awaited<ReturnType<typeof enrollSmsTwoFactor>>;
+        try {
+            result = await enrollSmsTwoFactor(user.id, phone, await currentClientBinding());
+        } catch (error) {
+            if (error instanceof TwoFactorConfigError) return configUnavailable(error);
+            throw error;
+        }
         if (!result.ok) {
             await recordRequestAudit(req, { event: "permission.denied", ok: false, actorUserId: user.id, actorUsername: user.username, targetType: "two_factor", targetId: user.id, detail: { reason: `sms enroll failed: ${result.code}` } });
             return sms2faFailure(result);
@@ -107,7 +130,13 @@ export async function POST(req: Request) {
     // (TOTP or SMS) must be disabled first so a hijacked session cannot wipe
     // active 2FA without password re-proof.
     if (!requiresSecondFactor(user.role)) return fail("This account does not require a second factor.", 400);
-    const totpStatus = await twoFactorStatus(user.id);
+    let totpStatus: Awaited<ReturnType<typeof twoFactorStatus>>;
+    try {
+        totpStatus = await twoFactorStatus(user.id);
+    } catch (error) {
+        if (error instanceof TwoFactorConfigError) return configUnavailable(error);
+        throw error;
+    }
     if (totpStatus.enabled) return fail(ACTIVE_FACTOR_CONFLICT_MESSAGE, 409);
     const secret = generateTotpSecret();
     const settings = await getSettings().catch(() => null);
@@ -116,6 +145,7 @@ export async function POST(req: Request) {
     try {
         uri = await enrollTotpSecret(user.id, secret, issuer, user.username);
     } catch (error) {
+        if (error instanceof TwoFactorConfigError) return configUnavailable(error);
         const message = (error as Error).message || "Could not start TOTP enrollment.";
         return fail(message, message === ACTIVE_FACTOR_CONFLICT_MESSAGE ? 409 : 400);
     }
@@ -144,6 +174,7 @@ export async function PUT(req: Request) {
         // Shown once: only hashes of the recovery codes are stored.
         return ok({ enabled: true, method: "totp", recovery_codes: recoveryCodes });
     } catch (error) {
+        if (error instanceof TwoFactorConfigError) return configUnavailable(error);
         return fail((error as Error).message, 400);
     }
 }

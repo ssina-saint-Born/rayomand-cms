@@ -57,7 +57,8 @@ sudo env WEB_PORT=3131 bash ./install.sh --yes
 - creates a dedicated `rayomand` role and database (idempotently, and it resets
   the role password on rerun);
 - writes `DATABASE_URL=postgresql://rayomand:<password>@127.0.0.1:<port>/rayomand`
-  plus independent `SETUP_TOKEN` and `MAIL_SESSION_SECRET` values into `.env`.
+  plus independent `SETUP_TOKEN`, `MAIL_SESSION_SECRET` and `TWO_FACTOR_KEY`
+  values into `.env`.
 
 If PostgreSQL already exists, skip that script and either export the URL or let
 the installer ask:
@@ -73,8 +74,9 @@ The installer walks through:
    25 or blocked outbound 25 is a *warning*: the site still runs and local
    mailboxes still work; only external delivery is affected.
 2. **Configuration** — requires one `DATABASE_URL`, normalizes legacy split
-   fields into that URL, preserves existing secrets, generates `SETUP_TOKEN` and
-   `MAIL_SESSION_SECRET` when missing, and writes `.env` with mode `600`.
+   fields into that URL, preserves existing secrets, generates `SETUP_TOKEN`,
+   `MAIL_SESSION_SECRET` and `TWO_FACTOR_KEY` when missing, and writes `.env`
+   with mode `600`.
 3. **Dependencies + build** — `npm ci` and `npm run build`.
 4. **Database** — authenticates and runs `SELECT 1` through `db-preflight.mjs`
    without logging the URL. An unavailable database is a warning at this stage;
@@ -133,7 +135,8 @@ docker compose up -d --build
 - writes mode-600 dotenv values with Compose-safe quoting, so literal `$`, `#`,
   quotes, and backslashes are not interpolated or split into extra entries;
 - converts any legacy `POSTGRES_*` entries and removes them;
-- generates `SETUP_TOKEN` and `MAIL_SESSION_SECRET` independently if absent;
+- generates `SETUP_TOKEN`, `MAIL_SESSION_SECRET` and `TWO_FACTOR_KEY`
+  independently if absent;
 - optionally sets `WEB_PORT` via `--web-port PORT` (default 3131, validated as
   1–65535);
 - is idempotent — rerunning keeps the existing URL and secrets.
@@ -187,16 +190,17 @@ Compose, because Coolify must add the Traefik labels for HTTPS.
    certificate plus "no available server". The app also listens on port 80 as a
    fallback (`WEB_ALIAS_PORT`), so `https://cms.example.com` works too, but
    naming `:3131` is the unambiguous choice.
-5. Environment variables — only these three are required:
+5. Environment variables — only these four are required:
 
    | Variable | Value |
    | --- | --- |
    | `DATABASE_URL` | `postgresql://rayomand:<password>@postgres:5432/rayomand` |
    | `SETUP_TOKEN` | `openssl rand -hex 32` |
    | `MAIL_SESSION_SECRET` | a second, separate `openssl rand -hex 32` |
+   | `TWO_FACTOR_KEY` | a third, separate `openssl rand -hex 32` |
 
-   Generate both secrets with `openssl rand -hex 32` and never reuse one value
-   for the other. The database host is the Compose service name `postgres`; the
+   Generate the secrets with `openssl rand -hex 32` and never reuse one value
+   for another. The database host is the Compose service name `postgres`; the
    bundled stack ignores any other host in the URL and still connects to its own
    `postgres` service with the same credentials, so a Coolify-generated or
    external hostname will not break the deployment. Use
@@ -204,9 +208,11 @@ Compose, because Coolify must add the Traefik labels for HTTPS.
 6. Deploy. Open the generated HTTPS domain and paste `SETUP_TOKEN` to create the
    owner.
 
-Optional `MAIL_SECRET_KEY`, `RAYOMAND_INTERNAL_ORIGIN`,
+Optional `MAIL_SECRET_KEY`, `SESSION_SECRET`, `RAYOMAND_INTERNAL_ORIGIN`,
 `RAYOMAND_TRUSTED_PROXIES`, and internal `MAIL_*_PORT` values are forwarded when
-set. They are not additional required deployment variables.
+set. They are not additional required deployment variables. `SESSION_SECRET` is
+an optional dedicated override for CSRF signing only; Compose does not require or
+auto-generate it, and 2FA does not use it.
 
 `compose.coolify.yaml` bundles PostgreSQL and publishes **no** host web or mail
 ports; Traefik reaches `app:3131` over the internal network, so HTTPS is handled
@@ -292,7 +298,8 @@ IP:port. Choose one owner per port and point the domain's MX at it.
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection URL; it contains the database password, so treat it as sensitive | Permanent |
 | `SETUP_TOKEN` | One-time bootstrap secret checked only by `/api/auth/setup` while no CMS user exists | Until the first owner is created |
-| `MAIL_SESSION_SECRET` | Signs webmail session cookies and is the primary key for encrypted at-rest mail settings | Permanent; private and unchanged |
+| `MAIL_SESSION_SECRET` | Signs webmail session cookies, is the primary key for encrypted at-rest mail settings, and derives the default CSRF signing key (domain-separated) unless `SESSION_SECRET` is set | Permanent; private and unchanged |
+| `TWO_FACTOR_KEY` | Independent 32+ byte secret used only for 2FA AES-256-GCM secret sealing and recovery-code HMAC hashing | Permanent once 2FA is enrolled; private and unchanged |
 | `MAIL_SECRET_KEY` | Optional advanced override for at-rest mail encryption only | Optional |
 
 `SETUP_TOKEN` is **not** a login token, database password, mobile bearer token,
@@ -302,6 +309,17 @@ random 64-hex-character value and never reuse it for anything else.
 
 `MAIL_SESSION_SECRET` must stay the same. Rotating it invalidates webmail
 sessions and can make stored mail secrets unreadable unless they are re-entered.
+`SESSION_SECRET` is an optional dedicated override for CSRF signing only; Compose
+does not require or auto-generate it, and 2FA does not use it.
+
+`TWO_FACTOR_KEY` is a required independent 32+ byte random secret
+(`openssl rand -hex 32`) used only for 2FA secret sealing and recovery-code
+hashing. It is generated automatically when missing by `configure-docker.sh`,
+`install.sh`, `provision-postgres.sh`, and `setup-database.mjs`, and is required
+by all three Compose variants. Rotating or losing it makes existing encrypted 2FA
+secrets unreadable and recovery codes invalid, so keep it permanent once any
+account enrolls a second factor.
+
 Do not reuse these values for each other.
 
 ---

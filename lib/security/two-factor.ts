@@ -62,36 +62,63 @@ const DIGITS = 6;
 /** A code from one step either side of the clock is accepted. */
 const TOLERANCE = 1;
 
-/**
- * The shared secret is sealed with a key derived from the environment so a
- * database dump alone cannot be used to generate codes. A strong key must be
- * configured via TWO_FACTOR_KEY or SESSION_SECRET; without it the system fails
- * closed in production.
- */
-function encryptionKey(): Buffer {
-  const configured = (process.env.TWO_FACTOR_KEY || process.env.SESSION_SECRET || "").trim();
-  if (!configured) {
-    throw new Error("TWO_FACTOR_KEY or SESSION_SECRET must be set. Generate a 32+ byte random secret and add it to your .env file.");
+/** Client-safe message for a missing or invalid TWO_FACTOR_KEY. */
+export const TWO_FACTOR_UNAVAILABLE_MESSAGE = "Two-factor authentication is unavailable because the server is not configured.";
+
+export class TwoFactorConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TwoFactorConfigError";
   }
-  return createHmac("sha256", "rayomand-2fa-key").update(configured).digest();
+}
+
+/**
+ * The shared secret is sealed with keys derived from TWO_FACTOR_KEY so a
+ * database dump alone cannot be used to generate codes or forge recovery
+ * codes. TWO_FACTOR_KEY must be at least 32 bytes and remain fully
+ * independent from the session and mail secrets; without it the system fails
+ * closed.
+ */
+function requireTwoFactorKey(): string {
+  const configured = (process.env.TWO_FACTOR_KEY || "").trim();
+  if (!configured || Buffer.byteLength(configured, "utf8") < 32) {
+    throw new TwoFactorConfigError("TWO_FACTOR_KEY must be set to at least 32 bytes. Generate one with: openssl rand -hex 32");
+  }
+  return configured;
+}
+
+function sealKey(): Buffer {
+  return createHmac("sha256", "rayomand-2fa-seal-v1").update(requireTwoFactorKey()).digest();
+}
+
+function recoveryKey(): Buffer {
+  return createHmac("sha256", "rayomand-2fa-recovery-v1").update(requireTwoFactorKey()).digest();
 }
 
 function seal(plaintext: string): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
+  const cipher = createCipheriv("aes-256-gcm", sealKey(), iv);
   const sealed = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  return `${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${sealed.toString("base64url")}`;
+  return `v1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${sealed.toString("base64url")}`;
 }
 
 function unseal(payload: string): string {
-  const [ivText, tagText, bodyText] = String(payload || "").split(".");
+  const key = sealKey();
+  const parts = String(payload || "").split(".");
+  if (parts.length !== 4 || parts[0] !== "v1") throw new Error("Malformed or unsupported secret envelope");
+  const [, ivText, tagText, bodyText] = parts;
   if (!ivText || !tagText || !bodyText) throw new Error("Malformed secret");
-  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivText, "base64url"));
-  decipher.setAuthTag(Buffer.from(tagText, "base64url"));
-  return Buffer.concat([decipher.update(Buffer.from(bodyText, "base64url")), decipher.final()]).toString("utf8");
+  const iv = Buffer.from(ivText, "base64url");
+  const tag = Buffer.from(tagText, "base64url");
+  const body = Buffer.from(bodyText, "base64url");
+  if (iv.length !== 12 || tag.length !== 16 || body.length === 0) throw new Error("Malformed secret");
+  const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
 }
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const BASE32_INDEX = new Map<string, number>(BASE32_ALPHABET.split("").map((char, index) => [char, index]));
 
 /** Base32 secret, the format every authenticator app expects. */
 export function generateTotpSecret(): string {
@@ -128,7 +155,9 @@ function base32Decode(value: string): Buffer {
   let buffer = 0;
   const out: number[] = [];
   for (const char of clean) {
-    buffer = (buffer << 5) | BASE32_ALPHABET.indexOf(char);
+    const value = BASE32_INDEX.get(char);
+    if (value === undefined) continue;
+    buffer = (buffer << 5) | value;
     bits += 5;
     if (bits >= 8) {
       bits -= 8;
@@ -212,11 +241,11 @@ export async function enrollTotpSecret(userId: number, secret: string, issuer: s
 
 /** One-time codes for when the authenticator app is unavailable. */
 function hashRecovery(code: string): string {
-  return createHmac("sha256", "rayomand-recovery").update(code).digest("hex");
+  return createHmac("sha256", recoveryKey()).update(code).digest("hex");
 }
 
 export function newRecoveryCodes(count = 8): string[] {
-  return Array.from({ length: count }, () => randomBytes(5).toString("hex").toUpperCase().replace(/(.{4})/g, "$1-").replace(/-$/, ""));
+  return Array.from({ length: count }, () => randomBytes(8).toString("hex").toUpperCase().replace(/(.{4})/g, "$1-").replace(/-$/, ""));
 }
 
 /**
@@ -256,12 +285,22 @@ export async function verifySecondFactor(userId: number, code: string): Promise<
       stored = JSON.parse(row.recovery_hashes || "[]") as string[];
     } catch { stored = []; }
     const cleaned = submitted.toUpperCase();
-    const digest = hashRecovery(cleaned);
-    const index = stored.indexOf(digest);
-    if (index < 0) return false;
-    const remaining = stored.filter((_, i) => i !== index);
-    await getDb().execute(`UPDATE two_factor_secrets SET recovery_hashes=$1, last_used_at=$2 WHERE user_id=$3`, JSON.stringify(remaining), now(), userId);
-    return true;
+    const digestBuf = Buffer.from(hashRecovery(cleaned), "hex");
+    let matchIndex = -1;
+    for (let i = 0; i < stored.length; i++) {
+      const entry = stored[i];
+      if (typeof entry !== "string" || !/^[0-9a-f]{64}$/i.test(entry)) continue;
+      const candidate = Buffer.from(entry, "hex");
+      if (candidate.length !== 32 || digestBuf.length !== 32) continue;
+      if (timingSafeEqual(digestBuf, candidate) && matchIndex < 0) matchIndex = i;
+    }
+    if (matchIndex < 0) return false;
+    const remaining = stored.filter((_, i) => i !== matchIndex);
+    const updated = await getDb().execute(
+      "UPDATE two_factor_secrets SET recovery_hashes=$1, last_used_at=$2 WHERE user_id=$3 AND recovery_hashes=$4",
+      JSON.stringify(remaining), now(), userId, row.recovery_hashes,
+    );
+    return Boolean(updated.changes);
   }
 
   // Recovery codes work for both methods; a raw six-digit code is only ever a
@@ -281,8 +320,11 @@ export async function verifySecondFactor(userId: number, code: string): Promise<
     // Already consumed inside this window.
     return false;
   }
-  await getDb().execute(`UPDATE two_factor_secrets SET last_used_at=$1 WHERE user_id=$2`, now(), userId);
-  return true;
+  const updated = await getDb().execute(
+    "UPDATE two_factor_secrets SET last_used_at=$1 WHERE user_id=$2 AND last_used_at IS NOT DISTINCT FROM $3::text",
+    now(), userId, row.last_used_at ?? null,
+  );
+  return Boolean(updated.changes);
 }
 
 function timingSafeCode(a: string, b: string): boolean {
@@ -344,7 +386,10 @@ function unsealSmsSecret(payload: string): SmsSecretPayload | null {
   try {
     const parsed = JSON.parse(unseal(payload)) as SmsSecretPayload;
     if (parsed && typeof parsed.phone === "string" && parsed.phone) return parsed;
-  } catch { /* malformed or wrong key */ }
+  } catch (error) {
+    if (error instanceof TwoFactorConfigError) throw error;
+    /* malformed or tampered/wrong-key ciphertext */
+  }
   return null;
 }
 
@@ -368,6 +413,8 @@ export async function enrollSmsTwoFactor(
   } | undefined;
   if (existing?.enabled_at)
     return { ok: false, code: "factor_already_enabled", error: "Disable the current second factor before enrolling a new one." };
+
+  requireTwoFactorKey();
 
   const hubConfig = await loadSmsHubConfig();
   if (!hubConfig.enabled)

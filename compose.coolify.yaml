@@ -7,7 +7,7 @@
 # to the one-shot `postgres-init` produces the default self-signed certificate
 # plus "no available server" (the container exits immediately).
 #
-# Required variables: DATABASE_URL, SETUP_TOKEN, MAIL_SESSION_SECRET.
+# Required variables: DATABASE_URL, SETUP_TOKEN, MAIL_SESSION_SECRET, TWO_FACTOR_KEY.
 # PostgreSQL is bundled and initialized from DATABASE_URL. No host web/mail
 # ports are published, so an existing Stalwart deployment remains untouched.
 
@@ -38,6 +38,10 @@ services:
       RAYOMAND_TRUSTED_PROXIES: ${RAYOMAND_TRUSTED_PROXIES:-}
       MAIL_SESSION_SECRET: ${MAIL_SESSION_SECRET:?set MAIL_SESSION_SECRET in Coolify}
       MAIL_SECRET_KEY: ${MAIL_SECRET_KEY:-}
+      TWO_FACTOR_KEY: ${TWO_FACTOR_KEY:?set TWO_FACTOR_KEY in Coolify}
+      # Optional dedicated CSRF signing override; CSRF otherwise derives a
+      # domain-separated key from MAIL_SESSION_SECRET. Not used by 2FA.
+      SESSION_SECRET: ${SESSION_SECRET:-}
       MAIL_DATA_DIR: /app/data/mail
       MAIL_SMTP_PORT: ${MAIL_SMTP_PORT:-25}
       MAIL_SUBMISSION_PORT: ${MAIL_SUBMISSION_PORT:-587}

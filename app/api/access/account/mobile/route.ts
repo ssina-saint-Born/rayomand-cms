@@ -7,7 +7,7 @@ import { Identifier } from "@/lib/access/identifier";
 import { isBlocked } from "@/lib/access/firewall";
 import { hasPasswordMarker } from "@/lib/access/messages";
 import { getByMobile, setUserMobile, getMobile, updateUserMobileUsername } from "@/lib/access/users";
-import { twoFactorStatus } from "@/lib/security/two-factor";
+import { twoFactorStatus, TwoFactorConfigError } from "@/lib/security/two-factor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,7 +48,14 @@ export async function POST(req: Request) {
     // Step 2B — SMS 2FA stays bound strictly to the sealed enrolled phone in
     // two_factor_secrets; changing users.mobile must never silently redirect
     // it. Reject while SMS 2FA is active: disable it first, then change.
-    const factor = await twoFactorStatus(user.id);
+    let factor: Awaited<ReturnType<typeof twoFactorStatus>>;
+    try {
+        factor = await twoFactorStatus(user.id);
+    } catch (error) {
+        if (!(error instanceof TwoFactorConfigError)) throw error;
+        console.error("[2fa] configuration error:", error instanceof Error ? error.message : String(error));
+        return accessFail("تنظیمات امنیتی سرور برای ورود دومرحله‌ای کامل نیست.", {}, 503);
+    }
     if (factor.enabled && factor.method === "sms")
         return accessFail("برای تغییر تلفن همراه، ابتدا ورود دومرحله‌ای پیامکی را غیرفعال کنید.", {}, 409);
 

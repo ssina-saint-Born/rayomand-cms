@@ -1,6 +1,6 @@
 import { authenticate, createSession, setSessionCookie } from "@/lib/auth";
 import { ok, fail, readBody } from "@/lib/api";
-import { getSmsTwoFactorPhone, twoFactorStatus, verifySecondFactor } from "@/lib/security/two-factor";
+import { getSmsTwoFactorPhone, twoFactorStatus, verifySecondFactor, TwoFactorConfigError, TWO_FACTOR_UNAVAILABLE_MESSAGE } from "@/lib/security/two-factor";
 import { issueInternalSms2faChallenge } from "@/lib/sms/hub";
 import { getClientDeviceToken, getClientIp, hashClientToken } from "@/lib/access/ip";
 import { toEnglishDigits } from "@/lib/access/number";
@@ -58,50 +58,57 @@ export async function POST(req: Request) {
 
     // Priority 8 (Step 2B) — every account that opted into a second factor,
     // staff or customer, must clear it before a session cookie is issued.
-    const status = await twoFactorStatus(user.id);
-    if (status.enabled) {
-        const submitted = toEnglishDigits(String(body.second_factor ?? "")).trim();
-        const auditFailure = (reason: string) => recordRequestAudit(req, { event: "login.failed", ok: false, actorUserId: user.id, actorUsername: user.username, detail: { method: "password", reason } });
+    try {
+        const status = await twoFactorStatus(user.id);
+        if (status.enabled) {
+            const submitted = toEnglishDigits(String(body.second_factor ?? "")).trim();
+            const auditFailure = (reason: string) => recordRequestAudit(req, { event: "login.failed", ok: false, actorUserId: user.id, actorUsername: user.username, detail: { method: "password", reason } });
 
-        if (status.method === "sms") {
-            const isRecovery = !!submitted && (submitted.includes("-") || submitted.length > 12);
-            if (isRecovery) {
-                // Recovery codes work in a single shot for both methods.
-                if (!(await verifySecondFactor(user.id, submitted))) {
-                    await auditFailure("second factor rejected");
-                    return secondFactorRequired("sms");
+            if (status.method === "sms") {
+                const isRecovery = !!submitted && (submitted.includes("-") || submitted.length > 12);
+                if (isRecovery) {
+                    // Recovery codes work in a single shot for both methods.
+                    if (!(await verifySecondFactor(user.id, submitted))) {
+                        await auditFailure("second factor rejected");
+                        return secondFactorRequired("sms");
+                    }
+                } else {
+                    const phone = await getSmsTwoFactorPhone(user.id);
+                    if (!phone) {
+                        // Enabled but unsealed/misconfigured: fail closed, never bypass.
+                        await auditFailure("sms second factor misconfigured");
+                        return fail("Second factor setup is incomplete. Contact the site owner.", 500);
+                    }
+                    const device = await getClientDeviceToken();
+                    const result = await issueInternalSms2faChallenge({
+                        userId: user.id,
+                        phone,
+                        kind: "login",
+                        clientHash: device ? await hashClientToken(device) : "",
+                        ipAddress: (await getClientIp()) || undefined,
+                    });
+                    if (!result.ok) {
+                        await auditFailure(`sms challenge failed: ${result.code}`);
+                        return smsChallengeFailure(result);
+                    }
+                    return secondFactorRequired("sms", result);
                 }
             } else {
-                const phone = await getSmsTwoFactorPhone(user.id);
-                if (!phone) {
-                    // Enabled but unsealed/misconfigured: fail closed, never bypass.
-                    await auditFailure("sms second factor misconfigured");
-                    return fail("Second factor setup is incomplete. Contact the site owner.", 500);
+                if (!submitted) {
+                    await auditFailure("second factor missing");
+                    return secondFactorRequired("totp");
                 }
-                const device = await getClientDeviceToken();
-                const result = await issueInternalSms2faChallenge({
-                    userId: user.id,
-                    phone,
-                    kind: "login",
-                    clientHash: device ? await hashClientToken(device) : "",
-                    ipAddress: (await getClientIp()) || undefined,
-                });
-                if (!result.ok) {
-                    await auditFailure(`sms challenge failed: ${result.code}`);
-                    return smsChallengeFailure(result);
+                if (!(await verifySecondFactor(user.id, submitted))) {
+                    await auditFailure("second factor rejected");
+                    return secondFactorRequired("totp");
                 }
-                return secondFactorRequired("sms", result);
-            }
-        } else {
-            if (!submitted) {
-                await auditFailure("second factor missing");
-                return secondFactorRequired("totp");
-            }
-            if (!(await verifySecondFactor(user.id, submitted))) {
-                await auditFailure("second factor rejected");
-                return secondFactorRequired("totp");
             }
         }
+    } catch (error) {
+        if (!(error instanceof TwoFactorConfigError)) throw error;
+        console.error("[2fa] configuration error:", error instanceof Error ? error.message : String(error));
+        await recordRequestAudit(req, { event: "login.failed", ok: false, actorUserId: user.id, actorUsername: user.username, detail: { method: "password", reason: "two_factor_misconfigured" } });
+        return fail(TWO_FACTOR_UNAVAILABLE_MESSAGE, 503);
     }
 
     const token = (await createSession(user.id));

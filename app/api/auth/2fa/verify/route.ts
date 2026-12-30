@@ -6,7 +6,7 @@ import { getUser } from "@/lib/access/users";
 import { toEnglishDigits } from "@/lib/access/number";
 import { getClientDeviceToken, getClientIp, hashClientToken } from "@/lib/access/ip";
 import { recordRequestAudit } from "@/lib/security/audit-log";
-import { verifySecondFactor } from "@/lib/security/two-factor";
+import { verifySecondFactor, TwoFactorConfigError, TWO_FACTOR_UNAVAILABLE_MESSAGE } from "@/lib/security/two-factor";
 import { verifyInternalSms2faChallenge } from "@/lib/sms/hub";
 import { loadSmsHubConfig } from "@/lib/sms/hub-config";
 
@@ -101,7 +101,8 @@ export async function POST(req: Request) {
                 try {
                     recovered = await verifySecondFactor(userId, code);
                 }
-                catch {
+                catch (error) {
+                    if (error instanceof TwoFactorConfigError) throw error;
                     // The factor was disabled between challenge and verification.
                     recovered = false;
                 }
@@ -117,6 +118,11 @@ export async function POST(req: Request) {
             });
         }
         catch (e) {
+            if (e instanceof TwoFactorConfigError) {
+                console.error("[2fa] configuration error:", e instanceof Error ? e.message : String(e));
+                await recordRequestAudit(req, { event: "login.failed", ok: false, actorUserId: userId, detail: { method: "2fa_recovery", reason: "two_factor_misconfigured" } });
+                return fail(TWO_FACTOR_UNAVAILABLE_MESSAGE, 503);
+            }
             if (!(e instanceof RecoveryRejectedError))
                 throw e;
             rejected = true;

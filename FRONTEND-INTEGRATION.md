@@ -43,7 +43,7 @@ Use the following brief when handing this document to an AI:
 - Store content comes from `products` and the storefront API. Products are not records in the `posts` table.
 - Never hard-code database IDs, product inventories, customer records, testimonials, orders or download URLs as live data.
 - A database with no records is valid. Render intentional empty states rather than sample content.
-- Visitors must never receive `DATABASE_URL`, `SETUP_TOKEN`, `MAIL_SESSION_SECRET`, SMTP credentials or session tokens through JavaScript, HTML, public configuration or analytics.
+- Visitors must never receive `DATABASE_URL`, `SETUP_TOKEN`, `MAIL_SESSION_SECRET`, `TWO_FACTOR_KEY`, `SESSION_SECRET`, SMTP credentials or session tokens through JavaScript, HTML, public configuration or analytics.
 - Use the current native URL prefixes. Compatibility aliases are limited to the stored cookie/theme/settings cases called out explicitly below; legacy public/API routes in section 3.3 must remain 404.
 - Preserve English API enum values and exact JSON property names, even in Persian mode.
 - Do not translate author-created titles, descriptions, names, menu labels, addresses, filenames or other stored content automatically.
@@ -2435,6 +2435,7 @@ There is exactly one user-facing database setting. The existing `.env.example` d
 DATABASE_URL
 SETUP_TOKEN
 MAIL_SESSION_SECRET
+TWO_FACTOR_KEY
 WEB_PORT
 ```
 
@@ -2442,6 +2443,7 @@ Optional advanced settings also present in `.env.example`:
 
 ```text
 MAIL_SECRET_KEY
+SESSION_SECRET
 MAIL_DATA_DIR
 MAIL_SMTP_PORT
 MAIL_SUBMISSION_PORT
@@ -2456,7 +2458,9 @@ MAIL_POP3S_PORT
 
 - `DATABASE_URL` is server-only, is sensitive because it contains the database password, and must target the intended database. Inside the bundled Docker stack its host is the Compose service name `postgres`; the official postgres `*_FILE` variables that consume it are internal implementation detail.
 - `SETUP_TOKEN` is a one-time bootstrap secret checked only by `POST /api/auth/setup` while no CMS user exists. It is not a login token, database password, mobile bearer token or GitHub PAT, and it grants nothing after the first owner is created. Compose still requires it to be a non-empty private random value.
-- `MAIL_SESSION_SECRET` signs webmail session cookies and is the primary key for encrypted at-rest mail settings. It is permanent: keep it private and unchanged, since rotating it invalidates webmail sessions and can make stored mail secrets unreadable unless they are re-entered.
+- `MAIL_SESSION_SECRET` signs webmail session cookies and is the primary key for encrypted at-rest mail settings; it also derives the default CSRF signing key (domain-separated) unless `SESSION_SECRET` is set. It is permanent: keep it private and unchanged, since rotating it invalidates webmail sessions and can make stored mail secrets unreadable unless they are re-entered.
+- `TWO_FACTOR_KEY` is a required independent 32+ byte secret (`openssl rand -hex 32`) used only for 2FA AES-256-GCM secret sealing and recovery-code HMAC hashing. `configure-docker.sh`, `install.sh`, `provision-postgres.sh`, and `setup-database.mjs` generate it automatically when missing, and all three Compose variants require it. It is permanent once 2FA is enrolled: rotating or losing it makes existing encrypted 2FA secrets unreadable and recovery codes invalid.
+- `SESSION_SECRET` is an optional dedicated override for CSRF signing only. Compose does not require or auto-generate it, and it is not used by 2FA.
 - `MAIL_SECRET_KEY` is an optional advanced override for at-rest mail encryption only; normally leave it unset so `MAIL_SESSION_SECRET` is used.
 - Do not reuse any of these values for another purpose.
 - Local development defaults may use different database/user names and ports, but credentials are private generated/configured values. Do not infer production credentials from those names or copy secrets into this document.

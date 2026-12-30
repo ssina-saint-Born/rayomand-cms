@@ -12,6 +12,7 @@ export const MANAGED_ENV_KEYS = new Set([
     "DATABASE_URL",
     "SETUP_TOKEN",
     "MAIL_SESSION_SECRET",
+    "TWO_FACTOR_KEY",
     ...LEGACY_DATABASE_KEYS,
 ]);
 

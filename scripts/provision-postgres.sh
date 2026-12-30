@@ -309,10 +309,13 @@ fi
 
 setup_token=$(env_get SETUP_TOKEN .env)
 mail_secret=$(env_get MAIL_SESSION_SECRET .env)
+two_factor_key=$(env_get TWO_FACTOR_KEY .env)
 [ -n "$setup_token" ] || setup_token=$(random_secret)
 [ -n "$mail_secret" ] || mail_secret=$(random_secret)
+[ -n "$two_factor_key" ] || two_factor_key=$(random_secret)
 env_write .env \
     "DATABASE_URL=$candidate_url" \
     "SETUP_TOKEN=$setup_token" \
-    "MAIL_SESSION_SECRET=$mail_secret"
+    "MAIL_SESSION_SECRET=$mail_secret" \
+    "TWO_FACTOR_KEY=$two_factor_key"
 echo "PostgreSQL $database_version is ready and authenticated. DATABASE_URL was written to private .env."

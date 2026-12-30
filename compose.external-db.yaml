@@ -27,6 +27,10 @@ services:
       RAYOMAND_TRUSTED_PROXIES: ${RAYOMAND_TRUSTED_PROXIES:-}
       MAIL_SESSION_SECRET: ${MAIL_SESSION_SECRET:?set MAIL_SESSION_SECRET in .env}
       MAIL_SECRET_KEY: ${MAIL_SECRET_KEY:-}
+      TWO_FACTOR_KEY: ${TWO_FACTOR_KEY:?set TWO_FACTOR_KEY in .env}
+      # Optional dedicated CSRF signing override; CSRF otherwise derives a
+      # domain-separated key from MAIL_SESSION_SECRET. Not used by 2FA.
+      SESSION_SECRET: ${SESSION_SECRET:-}
       MAIL_DATA_DIR: /app/data/mail
       MAIL_SMTP_PORT: ${MAIL_SMTP_PORT:-25}
       MAIL_SUBMISSION_PORT: ${MAIL_SUBMISSION_PORT:-587}

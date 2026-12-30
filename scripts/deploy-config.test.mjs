@@ -187,7 +187,10 @@ test("Docker configuration creates one URL and independent secrets", () => {
     assert.match(values.get("DATABASE_URL"), /^postgresql:\/\/rayomand:[0-9a-f]{64}@postgres:5432\/rayomand$/);
     assert.match(values.get("SETUP_TOKEN"), /^[0-9a-f]{64}$/);
     assert.match(values.get("MAIL_SESSION_SECRET"), /^[0-9a-f]{64}$/);
+    assert.match(values.get("TWO_FACTOR_KEY"), /^[0-9a-f]{64}$/);
     assert.notEqual(values.get("SETUP_TOKEN"), values.get("MAIL_SESSION_SECRET"));
+    assert.notEqual(values.get("TWO_FACTOR_KEY"), values.get("SETUP_TOKEN"));
+    assert.notEqual(values.get("TWO_FACTOR_KEY"), values.get("MAIL_SESSION_SECRET"));
     assert.equal(values.get("WEB_PORT"), "8080");
     assert.equal(values.has("POSTGRES_PASSWORD"), false);
 });
@@ -224,6 +227,7 @@ test("Docker configuration safely quotes hostile values and remains idempotent",
         ["DATABASE_URL", "postgres://old user:p@ss:$%23'\"\\@Postgres:05432/old%20db"],
         ["SETUP_TOKEN", secret],
         ["MAIL_SESSION_SECRET", "mail # $value \" ' \\ secret"],
+        ["TWO_FACTOR_KEY", "twofactor # $value \" ' \\ secret"],
         ["WEB_PORT", "8080"],
     ]));
     const first = runConfigure(dir);
@@ -233,6 +237,7 @@ test("Docker configuration safely quotes hostile values and remains idempotent",
     assert.equal(firstValues.get("DATABASE_URL"), "postgresql://old%20user:p%40ss%3A%24%23%27%22%5C@postgres:5432/old%20db");
     assert.equal(firstValues.get("SETUP_TOKEN"), secret);
     assert.equal(firstValues.get("MAIL_SESSION_SECRET"), "mail # $value \" ' \\ secret");
+    assert.equal(firstValues.get("TWO_FACTOR_KEY"), "twofactor # $value \" ' \\ secret");
     assert.equal(firstValues.get("WEB_PORT"), "8080");
     assert.equal(firstText.includes("\nINJECTED="), false);
     if (process.platform !== "win32")
@@ -275,16 +280,18 @@ test("shell deployment entry points reject NUL bytes without rewriting .env", ()
 
 test("Docker configuration replaces the example placeholder and is idempotent", () => {
     const dir = tempDir();
-    fs.writeFileSync(path.join(dir, ".env"), "DATABASE_URL=postgresql://rayomand:replace-with-a-long-random-password@postgres:5432/rayomand\nSETUP_TOKEN=\nMAIL_SESSION_SECRET=\n");
+    fs.writeFileSync(path.join(dir, ".env"), "DATABASE_URL=postgresql://rayomand:replace-with-a-long-random-password@postgres:5432/rayomand\nSETUP_TOKEN=\nMAIL_SESSION_SECRET=\nTWO_FACTOR_KEY=\n");
     const first = runConfigure(dir, ["--web-port", "9090"]);
     assert.equal(first.status, 0, first.stderr);
     const firstValues = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
     assert.doesNotMatch(firstValues.get("DATABASE_URL"), /replace-with/);
+    assert.match(firstValues.get("TWO_FACTOR_KEY"), /^[0-9a-f]{64}$/);
     const second = runConfigure(dir, ["--web-port", "9090"]);
     assert.equal(second.status, 0, second.stderr);
     const secondValues = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
     assert.equal(secondValues.get("DATABASE_URL"), firstValues.get("DATABASE_URL"));
     assert.equal(secondValues.get("SETUP_TOKEN"), firstValues.get("SETUP_TOKEN"));
+    assert.equal(secondValues.get("TWO_FACTOR_KEY"), firstValues.get("TWO_FACTOR_KEY"));
 });
 
 test("local setup migrates legacy split variables to one URL", () => {
@@ -304,7 +311,7 @@ test("local setup migrates legacy split variables to one URL", () => {
     const result = spawnSync(process.execPath, ["setup-database.mjs"], {
         cwd: dir,
         encoding: "utf8",
-        env: { ...process.env, PATH: emptyPath, DATABASE_URL: "", SETUP_TOKEN: "", MAIL_SESSION_SECRET: "" },
+        env: { ...process.env, PATH: emptyPath, DATABASE_URL: "", SETUP_TOKEN: "", MAIL_SESSION_SECRET: "", TWO_FACTOR_KEY: "" },
     });
     assert.equal(result.status, 0, result.stderr);
     const text = fs.readFileSync(path.join(dir, ".env"), "utf8");
@@ -312,6 +319,7 @@ test("local setup migrates legacy split variables to one URL", () => {
     const url = new URL(values.get("DATABASE_URL"));
     assert.equal(url.port, "55432");
     assert.equal(decodeURIComponent(url.password), "legacy password");
+    assert.match(values.get("TWO_FACTOR_KEY"), /^[0-9a-f]{64}$/);
     assert.equal(values.get("MAIL_IMAP_PORT"), "143");
     assert.equal(text.includes("POSTGRES_"), false);
 });
@@ -330,6 +338,7 @@ test("local setup canonicalizes and safely quotes hostile URL and secret values"
         DATABASE_URL: "postgres://old user:p@ss:$%23'\"\\@PoStGrEs:05432/old%20db",
         SETUP_TOKEN: "setup $HOME # ' \" \\ token",
         MAIL_SESSION_SECRET: "mail $value # secret",
+        TWO_FACTOR_KEY: "twofactor $value # secret",
     };
     const first = spawnSync(process.execPath, ["setup-database.mjs"], { cwd: dir, encoding: "utf8", env });
     assert.equal(first.status, 0, first.stderr);
@@ -338,6 +347,7 @@ test("local setup canonicalizes and safely quotes hostile URL and secret values"
     assert.equal(values.get("DATABASE_URL"), "postgresql://old%20user:p%40ss%3A%24%23%27%22%5C@postgres:5432/old%20db");
     assert.equal(values.get("SETUP_TOKEN"), env.SETUP_TOKEN);
     assert.equal(values.get("MAIL_SESSION_SECRET"), env.MAIL_SESSION_SECRET);
+    assert.equal(values.get("TWO_FACTOR_KEY"), env.TWO_FACTOR_KEY);
     assert.equal(values.get("MAIL_IMAP_PORT"), "143");
     assert.equal(firstText.includes("\nINJECTED="), false);
     if (process.platform !== "win32")
@@ -540,6 +550,9 @@ for (const file of ["compose.yaml", "compose.coolify.yaml", "compose.external-db
     test(`${file} forwards documented mail, encryption, and proxy settings`, () => {
         const text = fs.readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
         assert.match(text, /MAIL_SECRET_KEY:\s*\$\{MAIL_SECRET_KEY:-\}/, `${file} must forward the optional mail encryption key`);
+        const twoFactorContext = file === "compose.coolify.yaml" ? "Coolify" : "\\.env";
+        assert.match(text, new RegExp(`TWO_FACTOR_KEY:\\s*\\$\\{TWO_FACTOR_KEY:\\?set TWO_FACTOR_KEY in ${twoFactorContext}\\}`), `${file} must require the 2FA encryption key`);
+        assert.match(text, /SESSION_SECRET:\s*\$\{SESSION_SECRET:-\}/, `${file} must forward the optional CSRF override`);
         assert.match(text, /RAYOMAND_INTERNAL_ORIGIN:\s*\$\{RAYOMAND_INTERNAL_ORIGIN:-\}/, `${file} must forward the internal origin`);
         assert.match(text, /RAYOMAND_TRUSTED_PROXIES:\s*\$\{RAYOMAND_TRUSTED_PROXIES:-[^}]*\}/, `${file} must forward trusted proxies`);
         for (const name of ["SMTP", "SUBMISSION", "SMTPS", "IMAP", "IMAPS", "POP3", "POP3S"]) {
@@ -648,6 +661,8 @@ test("official Compose variants validate with hostile but non-secret values", { 
         SETUP_TOKEN: "synthetic $HOME ${TOKEN} # setup ' \" \\ token",
         MAIL_SESSION_SECRET: "synthetic $$value # mail ' \" \\ secret",
         MAIL_SECRET_KEY: "synthetic $$key # encryption ' \" \\ key",
+        TWO_FACTOR_KEY: "synthetic $$twofactor # sealing ' \" \\ key",
+        SESSION_SECRET: "synthetic $$session # csrf ' \" \\ key",
         RAYOMAND_INTERNAL_ORIGIN: "http://127.0.0.1:3131",
         RAYOMAND_TRUSTED_PROXIES: "10.0.0.0/8,127.0.0.1/32",
         MAIL_SMTP_PORT: "25",
@@ -675,6 +690,8 @@ test("official Compose variants validate with hostile but non-secret values", { 
         assert.equal(config.services.app.environment.SETUP_TOKEN, values.SETUP_TOKEN.replaceAll("$", () => "$$"), file);
         assert.equal(config.services.app.environment.MAIL_SESSION_SECRET, values.MAIL_SESSION_SECRET.replaceAll("$", () => "$$"), file);
         assert.equal(config.services.app.environment.MAIL_SECRET_KEY, values.MAIL_SECRET_KEY.replaceAll("$", () => "$$"), file);
+        assert.equal(config.services.app.environment.TWO_FACTOR_KEY, values.TWO_FACTOR_KEY.replaceAll("$", () => "$$"), file);
+        assert.equal(config.services.app.environment.SESSION_SECRET, values.SESSION_SECRET.replaceAll("$", () => "$$"), file);
         assert.equal(config.services.app.environment.RAYOMAND_INTERNAL_ORIGIN, values.RAYOMAND_INTERNAL_ORIGIN, file);
         assert.equal(config.services.app.environment.RAYOMAND_TRUSTED_PROXIES, values.RAYOMAND_TRUSTED_PROXIES, file);
         assert.equal(config.services.app.environment.MAIL_SMTP_PORT, "25", file);
