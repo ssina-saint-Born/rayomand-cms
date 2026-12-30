@@ -2,7 +2,7 @@
 import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/client";
+import { api, apiFetch } from "@/lib/client";
 import { PageHeader, Notice } from "./ui";
 
 interface Lang { id: number; name: string; slug: string; locale: string }
@@ -59,7 +59,7 @@ export default function TranslationTransfer() {
             form.append("file", file);
             if (target) form.append("lang", target);
             if (apply) form.append("apply", "1");
-            const res = await fetch("/api/content/translations/import", { method: "POST", body: form });
+            const res = await apiFetch("/api/content/translations/import", { method: "POST", body: form });
             const data = await res.json();
             if (!res.ok) throw new Error(data.message_key || data.error || "Import failed");
             setPreview(data);

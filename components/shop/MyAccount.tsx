@@ -3,7 +3,7 @@ import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { api } from "@/lib/client";
+import { api, apiFetch } from "@/lib/client";
 import { useStore } from "@/components/shop/StoreContext";
 import FreeDownloadButton from "@/components/shop/FreeDownloadButton";
 import AccountTickets from "@/components/shop/AccountTickets";
@@ -17,17 +17,9 @@ const TABS = ["Dashboard", "Orders", "Downloads", "Tickets", "Coupons", "Referra
 // Raw fetch because the 401 second-factor payload (requires_second_factor,
 // method, challenge_token) only exists on the error body, which the shared
 // api() helper collapses into a bare Error.
-const BASE_PATH: string = process.env.NEXT_PUBLIC_CMS_BASE_PATH ?? "";
 async function fetchJson(path: string, payload?: Record<string, unknown>, method = "POST"): Promise<{ status: number; data: any }> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (method !== "GET" && method !== "HEAD") {
-        try {
-            const t = await fetch(`${BASE_PATH}/api/csrf`).then((r) => r.json());
-            headers["x-csrf-token"] = String(t?.token || "");
-        }
-        catch { /* never block a request on CSRF priming */ }
-    }
-    const res = await fetch(`${BASE_PATH}${path}`, { method, headers, body: payload !== undefined ? JSON.stringify(payload) : undefined });
+    const res = await apiFetch(path, { method, headers, body: payload !== undefined ? JSON.stringify(payload) : undefined });
     const data = await res.json().catch(() => ({}));
     return { status: res.status, data };
 }

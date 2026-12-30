@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "@/components/LanguageProvider";
+import { apiFetch } from "@/lib/client";
 
 import React, { useEffect, useState } from "react";
 
@@ -7,20 +8,12 @@ import React, { useEffect, useState } from "react";
 // bare Error, while SMS 2FA needs the 429 retry_after_seconds and the exact
 // 403/502 messages from the body. All calls target /api/security/2fa, which
 // uses the plain ok()/fail() envelope.
-const BASE_PATH: string = process.env.NEXT_PUBLIC_CMS_BASE_PATH ?? "";
 
 async function req2fa(method: string, body?: Record<string, unknown>): Promise<{ status: number; data: any }> {
     const headers: Record<string, string> = {};
     if (body !== undefined)
         headers["Content-Type"] = "application/json";
-    if (method !== "GET" && method !== "HEAD") {
-        try {
-            const t = await fetch(`${BASE_PATH}/api/csrf`).then((r) => r.json());
-            headers["x-csrf-token"] = String(t?.token || "");
-        }
-        catch { /* never block a request on CSRF priming */ }
-    }
-    const res = await fetch(`${BASE_PATH}/api/security/2fa`, {
+    const res = await apiFetch("/api/security/2fa", {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,

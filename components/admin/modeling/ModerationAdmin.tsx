@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "@/components/LanguageProvider";
+import { apiFetch } from "@/lib/client";
 import { useEffect, useState, useCallback } from "react";
 import { blocksToPlainText, RenderBlocks } from "@/lib/blocks";
 import type { Block } from "@/lib/types";
@@ -53,7 +54,7 @@ export default function ModerationAdmin() {
     const key = `${item.entityTable}-${item.entityId}`;
     setBusy(`${key}-${transition.id}`);
     setError("");
-    const r = await fetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}/transition`, {
+    const r = await apiFetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}/transition`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

@@ -1,6 +1,7 @@
 "use client";
 
 import { useI18n } from "@/components/LanguageProvider";
+import { apiFetch } from "@/lib/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 interface Snapshot {
@@ -63,7 +64,7 @@ export default function ConfigAdmin() {
   const fileInput = useRef<HTMLInputElement>(null);
 
   const request = useCallback(async <T,>(url: string, init?: RequestInit): Promise<T> => {
-    const response = await fetch(url, init);
+    const response = await apiFetch(url, init);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || tr("Failed"));
     return data as T;

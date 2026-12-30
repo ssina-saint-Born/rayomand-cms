@@ -350,7 +350,7 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
     if (isPreflight(req)) return preflightResponse(req);
 
     const blocked = await csrfGuard(req);
-    if (blocked) return withCsp(applyCors(req, blocked));
+    if (blocked) return withCsp(blocked);
 
     // Priority 4 — per-client quota, checked before any handler runs, so a
     // credential-stuffing burst never reaches the database.

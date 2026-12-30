@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "@/components/LanguageProvider";
+import { apiFetch } from "@/lib/client";
 import { useEffect, useState, useCallback } from "react";
 
 type Translate = (text: string, values?: Record<string, string | number>) => string;
@@ -15,7 +16,7 @@ function errorMessage(cause: unknown, tr: Translate): string {
 async function apiRequest<T>(url: string, tr: Translate, method = "GET", body?: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await apiFetch(url, {
       method,
       ...(body !== undefined ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
     });

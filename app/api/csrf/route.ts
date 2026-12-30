@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { CSRF_COOKIE_NAME, csrfCookie, generateCsrfToken } from "@/lib/security/csrf";
+import { CSRF_COOKIE_NAME, csrfCookie, generateCsrfToken, verifyCsrfToken } from "@/lib/security/csrf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function GET() {
   const token = await generateCsrfToken();
   const jar = cookies();
   const current = jar.get(CSRF_COOKIE_NAME)?.value;
-  const issued = current && /^[^:]+:\d+:[a-f0-9]{64}$/.test(current) ? current : token;
-  if (!current) jar.set(CSRF_COOKIE_NAME, issued, csrfCookie());
+  const issued = current && (await verifyCsrfToken(current, current)) === null ? current : token;
+  jar.set(CSRF_COOKIE_NAME, issued, csrfCookie());
   return Response.json({ token: issued }, { headers: { "cache-control": "no-store" } });
 }

@@ -71,7 +71,7 @@ export async function verifyCsrfToken(cookieToken: string | undefined | null, he
   if (parts.length !== 3) return "Malformed CSRF token.";
   const [value, atText, sig] = parts;
   const at = Number(atText);
-  if (!Number.isFinite(at)) return "Malformed CSRF token.";
+  if (!Number.isFinite(at) || at <= 0 || at > Date.now() + 60_000) return "Malformed CSRF token.";
   if (Date.now() - at > TOKEN_TTL_MS) return "CSRF token expired.";
   const expected = await sign(value, at);
   if (!timingSafe(sig, expected)) return "Invalid CSRF token signature.";
@@ -91,7 +91,9 @@ export async function csrfGuard(req: Request): Promise<Response | null> {
   if (bearer) return null;
 
   // Authenticated webhooks and internal callers are not browser requests.
-  if (req.headers.get("x-rm-discovery-proof") || req.headers.get("x-rm-internal")) return null;
+  const pathname = new URL(req.url).pathname;
+  const internalProof = Boolean((req.headers.get("x-rm-discovery-proof") || "").trim());
+  if (pathname === "/api/discovery/redirect-hits" && req.headers.get("x-rm-internal") === "1" && internalProof) return null;
 
   // Public auth flows prove identity with the request itself (password, OTP,
   // reset codes) and have no session to protect yet. Mobile sign-in is the
@@ -100,12 +102,18 @@ export async function csrfGuard(req: Request): Promise<Response | null> {
     "/api/auth/", "/api/mobile/auth", "/api/csrf", "/api/public/", "/api/content/contact",
     "/api/access/authenticate", "/api/access/login/", "/api/access/auth/forgot/",
   ];
-  const pathname = new URL(req.url).pathname;
   if (PUBLIC_AUTH.some((p) => pathname === p || pathname.startsWith(p))) return null;
 
   const cookieHeader = req.headers.get("cookie") || "";
   const cookieMatch = cookieHeader.match(new RegExp(`(^|;\\s*)${COOKIE_NAME}=([^;]+)`));
-  const cookieToken = cookieMatch ? decodeURIComponent(cookieMatch[2]) : null;
+  let cookieToken: string | null = null;
+  if (cookieMatch) {
+    try {
+      cookieToken = decodeURIComponent(cookieMatch[2]);
+    } catch {
+      cookieToken = null;
+    }
+  }
 
   const submittedToken = req.headers.get(HEADER_NAME);
   const error = await verifyCsrfToken(cookieToken, submittedToken);

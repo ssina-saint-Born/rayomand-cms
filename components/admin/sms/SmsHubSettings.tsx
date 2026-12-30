@@ -2,13 +2,13 @@
 import { useI18n } from "@/components/LanguageProvider";
 
 import type { HubPurpose, SmsHubConfig } from "@/lib/sms/hub-config";
+import { apiFetch } from "@/lib/client";
 import React, { useEffect, useState } from "react";
 import { Notice, Spinner } from "@/components/admin/ui";
 
 // Raw fetch helper: the shared api() collapses non-2xx bodies into a bare
 // Error, while the Hub envelope carries both a stable code and the concrete
 // validation detail in `error`.
-const BASE_PATH: string = process.env.NEXT_PUBLIC_CMS_BASE_PATH ?? "";
 
 interface HubErrorPayload {
     code?: string;
@@ -29,14 +29,7 @@ async function hubFetch<T = any>(path: string, init?: { method?: string; body?: 
     const headers: Record<string, string> = {};
     if (init?.body !== undefined)
         headers["Content-Type"] = "application/json";
-    if (method !== "GET" && method !== "HEAD") {
-        try {
-            const t = await fetch(`${BASE_PATH}/api/csrf`).then((r) => r.json());
-            headers["x-csrf-token"] = String(t?.token || "");
-        }
-        catch { /* never block a request on CSRF priming */ }
-    }
-    const res = await fetch(`${BASE_PATH}${path}`, {
+    const res = await apiFetch(path, {
         method,
         headers,
         ...(init?.body !== undefined ? { body: init.body } : {}),
