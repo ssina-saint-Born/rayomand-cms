@@ -338,6 +338,87 @@ migrate_shared() {
     mkdir -p "$SHARED_DIR/data" "$BACKUP_DIR" || die "Could not prepare shared data/backups."
 }
 
+# Provision TWO_FACTOR_KEY in the shared .env when it is missing or empty.
+# Runs only for real updates (never rollback) after the build succeeds and
+# before the standby starts, so a failed install/build leaves .env untouched
+# and the new release reads the updated file through its shared symlink. A
+# too-short existing value is refused instead of being overwritten; the value
+# itself is never printed. The rewrite manages only TWO_FACTOR_KEY so comments,
+# unrelated keys and legacy settings stay byte-for-byte intact.
+ensure_two_factor_key() {
+    local env_path out
+    if [ -e "$SHARED_DIR/.env" ] || [ -L "$SHARED_DIR/.env" ]; then
+        env_path="$SHARED_DIR/.env"
+    elif [ -e "$APP_DIR/.env" ] || [ -L "$APP_DIR/.env" ]; then
+        env_path="$APP_DIR/.env"
+    else
+        die "No .env found in $SHARED_DIR or $APP_DIR; cannot provision TWO_FACTOR_KEY."
+    fi
+    if ! out="$(
+        ENV_TARGET_PATH="$env_path" DEPLOY_ENV_MODULE="$STAGING_DIR/scripts/deployment-env.mjs" \
+            node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const path = require("path");
+            const { pathToFileURL } = require("url");
+            (async () => {
+                const modulePath = process.env.DEPLOY_ENV_MODULE || "";
+                const requested = process.env.ENV_TARGET_PATH || "";
+                if (!modulePath || !requested) throw new Error("Missing deployment-env module or .env path.");
+                const { parseEnv, renderEnv } = await import(pathToFileURL(modulePath).href);
+                let real;
+                try {
+                    real = fs.realpathSync(requested);
+                } catch {
+                    throw new Error("Could not resolve target .env: " + requested);
+                }
+                const st = fs.lstatSync(real);
+                if (!st.isFile()) throw new Error("Target .env is not a regular file: " + requested);
+                const text = fs.readFileSync(real, "utf8");
+                const values = parseEnv(text);
+                const existing = (values.get("TWO_FACTOR_KEY") || "").trim();
+                if (existing.length > 0) {
+                    if (Buffer.byteLength(existing, "utf8") >= 32) {
+                        process.stdout.write("[update] TWO_FACTOR_KEY is already configured.\n");
+                        return;
+                    }
+                    throw new Error("TWO_FACTOR_KEY is shorter than 32 bytes; refusing to overwrite it automatically.");
+                }
+                const key = crypto.randomBytes(32).toString("hex");
+                const next = renderEnv(text, [["TWO_FACTOR_KEY", key]], new Set(["TWO_FACTOR_KEY"]));
+                const dir = path.dirname(real);
+                const base = path.basename(real);
+                const tmp = path.join(dir, "." + base + ".tmp-" + process.pid + "-" + crypto.randomBytes(8).toString("hex"));
+                let fd = null;
+                try {
+                    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, st.mode & 0o777);
+                    fs.writeSync(fd, next, null, "utf8");
+                    fs.fsyncSync(fd);
+                    fs.closeSync(fd);
+                    fd = null;
+                    if (typeof process.getuid === "function" && process.getuid() === 0) {
+                        const cur = fs.statSync(tmp);
+                        if (cur.uid !== st.uid || cur.gid !== st.gid) fs.chownSync(tmp, st.uid, st.gid);
+                    }
+                    fs.chmodSync(tmp, st.mode & 0o777);
+                    fs.renameSync(tmp, real);
+                } catch (err) {
+                    if (fd !== null) { try { fs.closeSync(fd); } catch {} }
+                    try { fs.unlinkSync(tmp); } catch {}
+                    throw err;
+                }
+                process.stdout.write("[update] Generated missing TWO_FACTOR_KEY in shared .env.\n");
+            })().catch((err) => {
+                process.stderr.write((err && err.message ? err.message : String(err)) + "\n");
+                process.exit(1);
+            });
+        ' 2>&1
+    )"; then
+        die "${out:-Could not provision TWO_FACTOR_KEY in $env_path.}"
+    fi
+    [ -z "$out" ] || printf '%s\n' "$out"
+}
+
 # Read a variable from .env, preferring the shared copy once migrated. Both
 # single- and double-quoted values are unwrapped; node is already required by
 # the preflight by the time anything calls this.
@@ -1054,6 +1135,10 @@ if [ "$ACTION" = "update" ]; then
     PHASE="build"
     npm_unpriv run build \
         || die "Production build failed in the staging directory."
+
+    # Provision the 2FA sealing key before the new release can read .env.
+    PHASE="env"
+    ensure_two_factor_key
 
     # Safety net: if runuser was unavailable the build ran as root and left
     # root-owned artifacts. -h keeps chown from following the persistent symlinks

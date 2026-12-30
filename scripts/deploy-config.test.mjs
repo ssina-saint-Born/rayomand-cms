@@ -784,3 +784,167 @@ test("install.sh registers the caddy systemd unit even when the binary is alread
     // The unit must run the static binary with the generated Caddyfile.
     assert.match(text, /ExecStart=\/usr\/local\/bin\/caddy run --config \/etc\/caddy\/Caddyfile/, "the unit must start caddy with the rendered config");
 });
+
+const BLUE_GREEN_SCRIPT = path.join(import.meta.dirname, "blue-green-update.sh");
+
+function ensureTwoFactorKeyFunction() {
+    const text = fs.readFileSync(BLUE_GREEN_SCRIPT, "utf8");
+    const start = text.indexOf("ensure_two_factor_key() {");
+    assert.ok(start >= 0, "blue-green-update.sh must define ensure_two_factor_key");
+    const end = text.indexOf("\n}\n", start);
+    assert.ok(end > start, "ensure_two_factor_key must end with a column-0 closing brace");
+    return text.slice(start, end + 3);
+}
+
+function runEnsureTwoFactorKey(dir) {
+    fs.writeFileSync(path.join(dir, "ensure-two-factor.sh"), ensureTwoFactorKeyFunction());
+    fs.mkdirSync(path.join(dir, "staging", "scripts"), { recursive: true });
+    fs.copyFileSync(
+        path.join(import.meta.dirname, "deployment-env.mjs"),
+        path.join(dir, "staging", "scripts", "deployment-env.mjs"),
+    );
+    // The runner must be a script file, never `bash -c`: on Windows the WSL
+    // interop layer pre-expands $references inside -c command strings before
+    // bash ever parses them. Plain `node` may also be missing there (only
+    // node.exe exists), so a tiny shim maps it when needed.
+    const runner = [
+        "set -euo pipefail",
+        "if ! command -v node >/dev/null 2>&1; then",
+        "    mkdir -p bin",
+        "    cat > bin/node <<'SHIM'",
+        "#!/bin/sh",
+        'exec node.exe "$@"',
+        "SHIM",
+        "    chmod +x bin/node 2>/dev/null || true",
+        '    PATH="$PWD/bin:$PATH"',
+        "    export PATH",
+        "fi",
+        // WSL only forwards variables listed in WSLENV to Windows executables,
+        // and the function hands its inputs to node exactly that way. Harmless
+        // (and ignored) on native Linux.
+        'WSLENV="ENV_TARGET_PATH:DEPLOY_ENV_MODULE"',
+        "export WSLENV",
+        'PHASE="env"',
+        'die() { echo "[update] FAIL ($PHASE): $1" >&2; exit 1; }',
+        "STAGING_DIR=staging",
+        "SHARED_DIR=shared",
+        "APP_DIR=app",
+        "source ./ensure-two-factor.sh",
+        "ensure_two_factor_key",
+        "",
+    ].join("\n");
+    fs.writeFileSync(path.join(dir, "runner.sh"), runner);
+    return spawnSync("bash", ["runner.sh"], { cwd: dir, encoding: "utf8" });
+}
+
+test("ensure_two_factor_key generates a key and preserves comments and hostile unrelated values", () => {
+    const dir = tempDir();
+    const shared = path.join(dir, "shared");
+    fs.mkdirSync(shared);
+    const envFile = path.join(shared, ".env");
+    const dbUrl = "postgresql://rayomand:p%24%23%27%22%5C@postgres:5432/rayomand";
+    const mailSecret = "mail $$value # secret ' \" \\ end";
+    const original = `# keep this comment\nDATABASE_URL=${dbUrl}\nMAIL_SESSION_SECRET=${serializeEnvValue(mailSecret)}\n# another comment\nWEB_PORT=3131\n`;
+    fs.writeFileSync(envFile, original);
+    const result = runEnsureTwoFactorKey(dir);
+    assert.equal(result.status, 0, result.stderr);
+    const text = fs.readFileSync(envFile, "utf8");
+    const values = envMap(text);
+    const key = values.get("TWO_FACTOR_KEY");
+    assert.match(key, /^[0-9a-f]{64}$/);
+    assert.equal(values.get("DATABASE_URL"), dbUrl);
+    assert.equal(values.get("MAIL_SESSION_SECRET"), mailSecret);
+    assert.equal(values.get("WEB_PORT"), "3131");
+    assert.ok(text.includes("# keep this comment"));
+    assert.ok(text.includes("# another comment"));
+    assert.match(result.stdout, /Generated missing TWO_FACTOR_KEY in shared \.env\./);
+    assert.equal((result.stdout + result.stderr).includes(key), false, "the generated key must never be printed");
+    assert.deepEqual(fs.readdirSync(shared), [".env"], "the temp file must be renamed away");
+});
+
+test("ensure_two_factor_key replaces an empty placeholder and is idempotent", () => {
+    const dir = tempDir();
+    const shared = path.join(dir, "shared");
+    fs.mkdirSync(shared);
+    const envFile = path.join(shared, ".env");
+    fs.writeFileSync(envFile, 'TWO_FACTOR_KEY=""\nMAIL_SESSION_SECRET=keep-me\n');
+    const first = runEnsureTwoFactorKey(dir);
+    assert.equal(first.status, 0, first.stderr);
+    const firstText = fs.readFileSync(envFile, "utf8");
+    const firstKey = envMap(firstText).get("TWO_FACTOR_KEY");
+    assert.match(firstKey, /^[0-9a-f]{64}$/);
+    assert.equal(envMap(firstText).get("MAIL_SESSION_SECRET"), "keep-me");
+    assert.match(first.stdout, /Generated missing TWO_FACTOR_KEY/);
+    assert.equal((first.stdout + first.stderr).includes(firstKey), false);
+    const second = runEnsureTwoFactorKey(dir);
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(fs.readFileSync(envFile, "utf8"), firstText);
+    assert.match(second.stdout, /TWO_FACTOR_KEY is already configured/);
+});
+
+test("ensure_two_factor_key leaves an existing valid key byte-for-byte unchanged", () => {
+    const dir = tempDir();
+    const shared = path.join(dir, "shared");
+    fs.mkdirSync(shared);
+    const envFile = path.join(shared, ".env");
+    const validKey = "ab".repeat(32);
+    const original = `# keep\nTWO_FACTOR_KEY=${validKey}\nOTHER=value\n`;
+    fs.writeFileSync(envFile, original);
+    const result = runEnsureTwoFactorKey(dir);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(envFile, "utf8"), original);
+    assert.match(result.stdout, /TWO_FACTOR_KEY is already configured/);
+    assert.equal((result.stdout + result.stderr).includes(validKey), false);
+});
+
+test("ensure_two_factor_key rejects a too-short existing key without changing .env", () => {
+    const dir = tempDir();
+    const shared = path.join(dir, "shared");
+    fs.mkdirSync(shared);
+    const envFile = path.join(shared, ".env");
+    const shortValue = "short-two-factor-secret";
+    const original = `# keep\nTWO_FACTOR_KEY=${shortValue}\nOTHER=value\n`;
+    fs.writeFileSync(envFile, original);
+    const result = runEnsureTwoFactorKey(dir);
+    assert.notEqual(result.status, 0);
+    assert.equal(fs.readFileSync(envFile, "utf8"), original);
+    assert.match(result.stderr, /shorter than 32 bytes/);
+    assert.match(result.stderr, /refusing to overwrite/);
+    assert.equal((result.stdout + result.stderr).includes(shortValue), false, "the rejected value must never be printed");
+    assert.deepEqual(fs.readdirSync(shared), [".env"], "no temp file may be left behind");
+});
+
+test("ensure_two_factor_key follows a symlinked shared .env and keeps the symlink", () => {
+    const dir = tempDir();
+    const realEnv = path.join(dir, "real.env");
+    fs.writeFileSync(realEnv, "# real target\nMAIL_SESSION_SECRET=keep\n");
+    const shared = path.join(dir, "shared");
+    fs.mkdirSync(shared);
+    const link = path.join(shared, ".env");
+    fs.symlinkSync(realEnv, link, "file");
+    const result = runEnsureTwoFactorKey(dir);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.lstatSync(link).isSymbolicLink(), true, "the shared .env symlink must be preserved");
+    const values = envMap(fs.readFileSync(realEnv, "utf8"));
+    assert.match(values.get("TWO_FACTOR_KEY"), /^[0-9a-f]{64}$/);
+    assert.equal(values.get("MAIL_SESSION_SECRET"), "keep");
+    assert.equal(fs.readFileSync(link, "utf8"), fs.readFileSync(realEnv, "utf8"));
+});
+
+test("blue-green-update.sh provisions TWO_FACTOR_KEY only in the update branch after build and before standby", () => {
+    const text = fs.readFileSync(BLUE_GREEN_SCRIPT, "utf8");
+    const calls = [...text.matchAll(/^\s*ensure_two_factor_key\s*$/gm)];
+    assert.equal(calls.length, 1, "ensure_two_factor_key must have exactly one call site");
+    const call = calls[0].index;
+    const stage = text.indexOf('PHASE="stage"');
+    const rollbackBranch = text.indexOf('if [ "$ACTION" = "rollback" ]; then', stage);
+    const updateBranch = text.indexOf('if [ "$ACTION" = "update" ]; then', stage);
+    const build = text.indexOf("npm_unpriv run build", stage);
+    const standby = text.indexOf('PHASE="standby"', build);
+    assert.ok(stage >= 0 && rollbackBranch > stage && updateBranch > rollbackBranch);
+    assert.ok(build > updateBranch && standby > build);
+    assert.ok(call > build, "call must come after the production build");
+    assert.ok(call < standby, "call must come before standby startup");
+    assert.equal(text.slice(stage, updateBranch).includes("ensure_two_factor_key"), false, "rollback staging must not provision the key");
+    assert.match(text.slice(build, standby), /^\s*ensure_two_factor_key\s*$/m);
+});

@@ -332,23 +332,26 @@ lives under [`mobile/`](mobile/). See [mobile/README.md](mobile/README.md) for
 full details.
 
 **Install the CMS from your phone (mobile installer 1.3.0):** on the sign-in
-screen tap **"Install the CMS on your server"**. The app asks for server
-address, SSH user, install directory and web port, then produces one safe command
-with a quoted `ssh -- … 'bash -s' <<'REMOTE'` payload. Copy it into your local
-terminal; the app never opens SSH, so no server credentials pass through the
-phone. Inputs are validated and quoted, secrets are generated only on the
-server, and existing git checkouts use `git pull --ff-only`.
+screen tap **"Install the CMS on your server"**. The app asks for server IP,
+SSH password, and optional domain, then runs the installer over SSH from the
+app (as `root@<ip>:22`, with a live progress screen) and shows the public login
+link when it finishes. It does not ask for an SSH user, install directory, or
+web port. Inputs are validated and quoted, secrets (`SETUP_TOKEN`,
+`MAIL_SESSION_SECRET`, `TWO_FACTOR_KEY`) are generated only on the server and
+never embedded in the app or payload, and existing git checkouts use `git
+fetch --depth 1 origin main` followed by `git reset --hard FETCH_HEAD`.
 
-- **Docker:** requires Docker Engine running and the Docker Compose v2 plugin;
-  the remote payload checks both before changing the checkout. It uses
-  passwordless `sudo` for Git, setup scripts, and Docker, then runs
-  `scripts/configure-docker.sh --web-port PORT`, which writes one `DATABASE_URL`
+- **Bare metal first:** on a fresh server the installer runs
+  `scripts/provision-postgres.sh`, which authenticates an existing URL or probes
+  local PostgreSQL health/credentials with `SELECT 1` before deciding whether
+  to install PostgreSQL 14+, then runs `install.sh --yes`. Node 24.15.0+ remains
+  a prerequisite.
+- **Docker fallback:** when PostgreSQL provisioning fails, the installer falls
+  back to the bundled Docker stack. It installs Docker Engine and the Docker
+  Compose v2 plugin if needed, then runs `scripts/configure-docker.sh --web-port
+  PORT` (or `--domain` when a domain is set), which writes one `DATABASE_URL`
   and generates `SETUP_TOKEN`, `MAIL_SESSION_SECRET`, and `TWO_FACTOR_KEY`,
   followed by `docker compose up -d --build`.
-- **Bare metal:** runs `scripts/provision-postgres.sh`, which authenticates an
-  existing URL or probes local PostgreSQL health/credentials with `SELECT 1`
-  before deciding whether to install PostgreSQL 14+. Then `install.sh --yes`
-  runs with your `WEB_PORT`. Node 24.15.0+ remains a prerequisite.
 
 An invalid web port is rejected by the screen (the shared generator falls back
 to 3131 for non-UI callers).
@@ -768,22 +771,26 @@ Xcode 15 به بالا برای iOS.
 > نسخهٔ ۱٫۳٫۰ یک APK امضاشده با کلید Release است (SHA-256: `96070e8ed3da4c998b9ddfae7595ea4fd8d4fddf55a691620e03fe0215a24bc2`) و از SSH در Ubuntu 20.04–24.04+ پشتیبانی می‌کند (`com.github.mwiede:jsch:0.2.26`). اگر قبلاً نسخهٔ debug-signed را نصب کرده‌اید، یک‌بار آن را حذف کنید و سپس این نسخهٔ release-signed را نصب کنید.
 
 **نصب CMS از روی گوشی (نصب‌کنندهٔ موبایل نسخهٔ ۱٫۳٫۰):** در صفحهٔ ورود روی
-**«Install the CMS on your server»** بزنید. اپ آدرس سرور، کاربر SSH، مسیر نصب و
-پورت وب را می‌پرسد و یک دستور امن با payload نقل‌شده به صورت
-`ssh -- … 'bash -s' <<'REMOTE'` می‌سازد. آن را در ترمینال محلی کپی و اجرا کنید؛
-خود اپ هرگز اتصال SSH باز نمی‌کند، هیچ رمز سروری از گوشی عبور نمی‌کند و همهٔ
-کلیدها فقط روی سرور ساخته می‌شوند. ورودی‌ها اعتبارسنجی و quote می‌شوند و در
-checkout موجود به‌جای clone از `git pull --ff-only` استفاده می‌شود.
+**«Install the CMS on your server»** بزنید. اپ آدرس IP سرور، رمز SSH و دامنهٔ
+اختیاری را می‌پرسد، سپس نصب را خودش از داخل اپ روی SSH اجرا می‌کند (با کاربر
+`root@<ip>:22` و صفحهٔ پیشرفت زنده) و در پایان لینک ورود عمومی را نشان می‌دهد.
+کاربر SSH، مسیر نصب و پورت وب پرسیده نمی‌شود. ورودی‌ها اعتبارسنجی و quote
+می‌شوند، کلیدها (`SETUP_TOKEN`، `MAIL_SESSION_SECRET` و `TWO_FACTOR_KEY`) فقط
+روی سرور ساخته می‌شوند و هرگز در اپ یا payload جاسازی نمی‌شوند، و در checkout
+موجود دستورهای `git fetch --depth 1 origin main` و سپس `git reset --hard
+FETCH_HEAD` اجرا می‌شوند.
 
-- **Docker:** سرور باید Docker Engine در حال اجرا و افزونهٔ Docker Compose v2
-  داشته باشد؛ payload پیش از تغییر checkout هر دو را بررسی می‌کند. برای Git،
-  اسکریپت‌های نصب و Docker از `sudo` بدون درخواست رمز استفاده می‌کند. سپس
-  `scripts/configure-docker.sh --web-port PORT` یک `DATABASE_URL` و دو کلید
-  مستقل می‌سازد و `docker compose up -d --build` اجرا می‌شود.
-- **نصب مستقیم:** `scripts/provision-postgres.sh` پیش از تصمیم دربارهٔ نصب،
+- **نصب مستقیم (ابتدا):** روی سرور تازه، نصب‌کننده ابتدا
+  `scripts/provision-postgres.sh` را اجرا می‌کند که پیش از تصمیم دربارهٔ نصب،
   `DATABASE_URL` موجود یا سلامت و اعتبارنامه‌های PostgreSQL محلی را با
-  `SELECT 1` بررسی می‌کند. پس از آن `install.sh --yes` با `WEB_PORT` شما اجرا
-  می‌شود. Node نسخهٔ ۲۴٫۱۵٫۰ به بالا همچنان پیش‌نیاز است.
+  `SELECT 1` بررسی می‌کند، و سپس `install.sh --yes` را اجرا می‌کند. Node نسخهٔ
+  ۲۴٫۱۵٫۰ به بالا همچنان پیش‌نیاز است.
+- **پشتیبان Docker:** وقتی تأمین PostgreSQL شکست بخورد، نصب‌کننده به استک
+  Docker داخلی برمی‌گردد. در صورت نیاز Docker Engine و افزونهٔ Docker Compose v2
+  را نصب می‌کند، سپس `scripts/configure-docker.sh --web-port PORT` (یا
+  `--domain` وقتی دامنه تنظیم شده باشد) یک `DATABASE_URL` و سه کلید مستقل
+  `SETUP_TOKEN`، `MAIL_SESSION_SECRET` و `TWO_FACTOR_KEY` را می‌سازد و
+  `docker compose up -d --build` را اجرا می‌کند.
 
 پورت وب نامعتبر در صفحه رد می‌شود (تولیدکنندهٔ shared برای فراخوانی‌های غیر UI
 به ۳۱۳۱ برمی‌گردد).
