@@ -280,14 +280,85 @@ async function smtpTransaction(host: string, from: string, to: string, raw: Buff
     }
 }
 
-function connectWithStartTls(host: string, port: number, timeoutMs: number): Promise<net.Socket> {
+const NET_ERROR_MAX_LENGTH = 400;
+const IPV4_FALLBACK_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "EAFNOSUPPORT"]);
+
+function formatNetErrorItem(error: unknown): string {
+    if (typeof error === "string")
+        return error.trim();
+    if (error === null || typeof error !== "object")
+        return error === null || error === undefined ? "" : String(error).trim();
+    const err = error as { code?: unknown; message?: unknown; address?: unknown; port?: unknown };
+    const code = typeof err.code === "string" ? err.code.trim() : "";
+    const message = typeof err.message === "string" ? err.message.trim() : "";
+    const address = typeof err.address === "string" ? err.address.trim() : "";
+    const port = typeof err.port === "number" || typeof err.port === "string" ? String(err.port).trim() : "";
+    const target = address ? (port ? `${address}:${port}` : address) : (port ? `port ${port}` : "");
+    const detail = [code, message].filter(Boolean).join(": ");
+    return [detail, target].filter(Boolean).join(" ");
+}
+
+function formatNetError(error: unknown): string {
+    const err = error !== null && typeof error === "object"
+        ? error as { errors?: unknown; name?: unknown }
+        : null;
+    const aggregate = error instanceof AggregateError || (err !== null && Array.isArray(err.errors));
+    let text = "";
+    if (aggregate && err && Array.isArray(err.errors) && err.errors.length)
+        text = err.errors.map(formatNetErrorItem).filter(Boolean).join("; ");
+    if (!text && aggregate) {
+        const name = err && typeof err.name === "string" ? err.name.trim() : "";
+        text = name || "AggregateError";
+    }
+    if (!text)
+        text = formatNetErrorItem(error);
+    if (!text && err) {
+        const name = typeof err.name === "string" ? err.name.trim() : "";
+        text = name || "Network error";
+    }
+    if (!text)
+        text = "Network error";
+    return text.length > NET_ERROR_MAX_LENGTH ? `${text.slice(0, NET_ERROR_MAX_LENGTH - 3)}...` : text;
+}
+
+function shouldTryIpv6Fallback(error: unknown): boolean {
+    if (error === null || typeof error !== "object")
+        return false;
+    const err = error as { code?: unknown; errors?: unknown; cause?: unknown };
+    if (typeof err.code === "string" && IPV4_FALLBACK_CODES.has(err.code))
+        return true;
+    if (Array.isArray(err.errors) && err.errors.some(shouldTryIpv6Fallback))
+        return true;
+    return err.cause !== undefined && shouldTryIpv6Fallback(err.cause);
+}
+
+function connectOnce(host: string, port: number, timeoutMs: number, family?: 4 | 6): Promise<net.Socket> {
     return new Promise((resolve, reject) => {
-        const socket = net.createConnection({ host, port });
+        const socket = net.createConnection({ host, port, family });
         socket.setTimeout(timeoutMs);
         socket.once("connect", () => resolve(socket));
         socket.once("timeout", () => { socket.destroy(); reject(new Error(`Connection to ${host} timed out.`)); });
-        socket.once("error", (error) => reject(new Error(`${host}: ${error.message}`)));
+        socket.once("error", (error) => {
+            socket.destroy();
+            reject(new Error(`${host}: ${formatNetError(error)}`, { cause: error }));
+        });
     });
+}
+
+async function connectWithStartTls(host: string, port: number, timeoutMs: number): Promise<net.Socket> {
+    try {
+        return await connectOnce(host, port, timeoutMs, 4);
+    }
+    catch (error) {
+        if (!shouldTryIpv6Fallback(error))
+            throw error;
+        try {
+            return await connectOnce(host, port, timeoutMs, 6);
+        }
+        catch (fallbackError) {
+            throw new Error(`${formatNetError(error)}; IPv6 fallback: ${formatNetError(fallbackError)}`);
+        }
+    }
 }
 
 // Small line-oriented SMTP client used only for outbound relay.
@@ -381,7 +452,7 @@ class SmtpSession {
         await this.expect(220);
         const secured = await new Promise<tls.TLSSocket>((resolve, reject) => {
             const socket: tls.TLSSocket = tls.connect({ socket: this.socket, servername: host }, () => resolve(socket));
-            socket.once("error", (error: Error) => reject(new Error(`TLS with ${host} failed: ${error.message}`)));
+            socket.once("error", (error: Error) => reject(new Error(`TLS with ${host} failed: ${formatNetError(error)}`)));
         });
         this.socket = secured as unknown as net.Socket;
         this.socket.setEncoding("utf8");
