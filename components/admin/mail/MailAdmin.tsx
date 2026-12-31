@@ -586,11 +586,17 @@ function StatusTab() {
     }, []);
     if (!data)
         return <Spinner />;
+    const port25 = data.port25 || {};
+    const portState = String(port25.outbound || "unknown");
+    const portLabel = portState === "open" ? tr("Open") : portState === "blocked" ? tr("Blocked") : tr("Unknown");
+    const readyLabel = (value: any) => value ? tr("Ready") : tr("Not ready");
     return (<div className="space-y-5">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
         {[
             { label: "Domains", value: data.counts.domains },
             { label: "Mailboxes", value: data.counts.accounts },
+            { label: "Queued", value: data.counts.queued },
+            { label: "Failed", value: data.counts.failed },
             { label: "DNS pending", value: data.counts.dns_pending },
             { label: "DNS errors", value: data.counts.dns_error },
         ].map((c) => (<div key={c.label} className="rm-admin-card p-4">
@@ -599,12 +605,34 @@ function StatusTab() {
         </div>))}
       </div>
       <div className="rm-admin-card p-5">
+        <h3 className="font-semibold text-sm mb-3">{tr("Mail diagnostics")}</h3>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          {[
+            { label: "Sender ready", value: readyLabel(data.sender_ready) },
+            { label: "TLS configured", value: readyLabel(data.tls_configured) },
+            { label: "DNS configured", value: readyLabel(data.dns_configured) },
+          ].map((item) => (<div key={item.label} className="border border-rm-border/60 rounded-lg p-3">
+            <p className="text-xs text-rm-muted">{tr(item.label)}</p>
+            <p className="text-sm font-semibold text-rm-dark mt-1">{item.value}</p>
+          </div>))}
+          <div className="border border-rm-border/60 rounded-lg p-3">
+            <p className="text-xs text-rm-muted">{tr("Port 25")}</p>
+            <p className="text-sm font-semibold text-rm-dark mt-1">{portLabel}</p>
+            {port25.detail && <p className="text-xs text-rm-muted mt-1 break-words">{port25.detail}</p>}
+          </div>
+        </div>
+      </div>
+      <div className="rm-admin-card p-5">
         <h3 className="font-semibold text-sm mb-3">{tr("Recent activity")}</h3>
         {(!data.events || data.events.length === 0) ? <p className="text-sm text-rm-muted">{tr("No activity yet.")}</p> : (
           <ul className="text-sm space-y-2">
             {data.events.map((e: any, i: number) => (<li key={i} className="flex gap-3 border-b border-rm-border/60 pb-2">
               <span className="rm-badge shrink-0">{e.category}</span>
-              <span className="flex-1">{e.message}</span>
+              {e.level && <span className="rm-badge shrink-0">{e.level}</span>}
+              <div className="flex-1 min-w-0">
+                <span>{e.message}</span>
+                {e.detail && <p className="text-xs text-rm-muted break-words mt-0.5">{e.detail}</p>}
+              </div>
               <span className="text-xs text-rm-muted shrink-0" dir="ltr">{new Date(e.created_at).toLocaleString()}</span>
             </li>))}
           </ul>)}

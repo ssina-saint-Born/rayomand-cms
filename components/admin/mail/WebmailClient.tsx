@@ -270,7 +270,7 @@ export default function WebmailClient() {
                 </div>
             )}
 
-            <div className="wm-grid">
+            <div className={`wm-grid ${open ? "has-open-message" : ""}`}>
                 <aside className="wm-side">
                     <div className="wm-account">
                         <div className="wm-avatar">{(displayName || address || "?").slice(0, 1).toUpperCase()}</div>
@@ -374,6 +374,7 @@ export default function WebmailClient() {
                         <article className="wm-reader">
                             <header className="wm-reader-head">
                                 <div className="wm-reader-actions">
+                                    <button className="wm-icon-btn wm-back-btn" onClick={() => setOpen(null)} title={t("Back")} aria-label={t("Back")}>← {t("Back")}</button>
                                     <button className="wm-icon-btn" onClick={() => startReply(open, "reply")} title={t("Reply")}>↩</button>
                                     <button className="wm-icon-btn" onClick={() => startReply(open, "forward")} title={t("Forward")}>↪</button>
                                     <button className={`wm-icon-btn ${open.flagged ? "is-on" : ""}`} onClick={() => toggleFlag(open)} title={t("Flag")}>★</button>

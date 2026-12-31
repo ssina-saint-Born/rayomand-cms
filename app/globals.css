@@ -496,6 +496,7 @@ html[lang='fa'] .ry-login-brand strong, html[lang='fa'] .ry-site-brand-title { l
 .wm-reader-head { padding: 16px 20px 14px; border-bottom: 1px solid var(--ry-outline); }
 .wm-reader-actions { display: flex; gap: 4px; margin-bottom: 10px; }
 .wm-icon-btn { width: 34px; height: 34px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: #4a5d54; font-size: 15px; cursor: pointer; display: grid; place-items: center; }
+.wm-icon-btn.wm-back-btn { display: none; }
 .wm-icon-btn:hover { background: #eef2ea; }
 .wm-icon-btn.is-on { color: #b4832f; background: #fbf3e4; }
 .wm-reader-subject { font-size: 18px; font-weight: 700; color: var(--ry-ink); margin: 0 0 8px; line-height: 1.4; }
@@ -529,6 +530,9 @@ html[lang='fa'] .ry-login-brand strong, html[lang='fa'] .ry-site-brand-title { l
 @media (max-width: 1080px) {
   .wm-grid { grid-template-columns: 180px minmax(220px, 1fr); height: auto; }
   .wm-read-col { display: none; }
+  .wm-grid.has-open-message .wm-read-col { display: flex; }
+  .wm-grid.has-open-message .wm-list-col { display: none; }
+  .wm-icon-btn.wm-back-btn { display: inline-flex; align-items: center; gap: 4px; width: auto; padding: 0 10px; }
 }
 @media (max-width: 720px) {
   .wm-grid { grid-template-columns: 1fr; }
