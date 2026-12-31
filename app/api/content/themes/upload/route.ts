@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     try {
         const auto = await prepareUploadPackage(buffer, file.name || "upload.zip", confirmSourceBuild);
         if ("rejected" in auto && auto.rejected)
-            return ok({ ok: false, error: auto.message, code: auto.code, warnings: auto.warnings, fix_prompt: auto.fix_prompt }, 422);
+            return ok({ ok: false, error: auto.message, code: auto.code, warnings: auto.warnings, fix_prompt: auto.fix_prompt, stack: auto.stack }, 422);
         if (auto.needs_confirmation)
             return ok({ needs_confirmation: true, kind: auto.reason, message: auto.message, warnings: auto.warnings }, 202);
         pkg = auto.pkg;

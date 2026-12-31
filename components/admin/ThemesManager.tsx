@@ -8,6 +8,7 @@ import {
     buildAiFixPrompt,
     buildAiStarterPrompt,
     type ContractWarning,
+    type FrontendStackProfile,
 } from "@/lib/theme/public-api-contract";
 
 interface ThemeListing {
@@ -208,6 +209,7 @@ function InstallTab({ reload, flash }: {
     const fileRef = useRef<HTMLInputElement>(null);
     const [pendingUpload, setPendingUpload] = useState<{ file: File; kind: string; message: string } | null>(null);
     const [uploadWarnings, setUploadWarnings] = useState<ContractWarning[]>([]);
+    const [uploadStack, setUploadStack] = useState<FrontendStackProfile | null>(null);
     const [fixPrompt, setFixPrompt] = useState<string | null>(null);
     const [activeFrontend, setActiveFrontend] = useState("");
     const [installedFrontends, setInstalledFrontends] = useState<{ slug: string; entry: string | null }[]>([]);
@@ -356,6 +358,7 @@ function InstallTab({ reload, flash }: {
             return;
         setPendingUpload(null);
         setUploadWarnings([]);
+        setUploadStack(null);
         setFixPrompt(null);
         setBusy(true);
         setProgress(opts?.confirmSourceBuild
@@ -374,7 +377,10 @@ function InstallTab({ reload, flash }: {
                 const warnings: ContractWarning[] = Array.isArray(data.warnings) ? data.warnings : [];
                 setPendingUpload(null);
                 setUploadWarnings(warnings);
-                setFixPrompt(typeof data.fix_prompt === "string" ? data.fix_prompt : buildAiFixPrompt(warnings));
+                setUploadStack(data?.stack || null);
+                setFixPrompt(typeof data.fix_prompt === "string"
+                    ? data.fix_prompt
+                    : buildAiFixPrompt(warnings, data?.stack ? { stack: data.stack } : undefined));
                 flash({ type: "error", text: "Installation was blocked due to a Public API contract mismatch — nothing was installed." });
             }
             else if (!res.ok)
@@ -431,7 +437,7 @@ function InstallTab({ reload, flash }: {
 
       <div className="rm-admin-card p-5">
         <h3 className="font-semibold text-rm-dark text-sm mb-1">{tr("Install from a file")}</h3>
-        <p className="text-xs text-rm-muted mb-3">{tr("Upload a Rayomand package ZIP, a raw static build, or a React/Vite source ZIP — it is prepared, built if needed, and installed automatically.")}</p>
+        <p className="text-xs text-rm-muted mb-3">{tr("Upload a Rayomand package ZIP, a static HTML/CSS/JS build, or a frontend source ZIP (React, Vue, Svelte, Astro, Next.js static export, etc.) — it is detected, built if needed, and installed automatically.")}</p>
         <div className="flex flex-col sm:flex-row gap-2">
           <input ref={fileRef} type="file" accept=".zip" className="rm-input flex-1 text-xs" onChange={() => setPendingUpload(null)}/>
           <button className="rm-btn rm-btn-secondary" onClick={() => upload()} disabled={busy}>{tr("Upload & install")}</button>
@@ -468,14 +474,21 @@ function InstallTab({ reload, flash }: {
               <p className="text-xs text-red-700 mb-2 max-w-xl">{tr("Installation was stopped and nothing was installed. The frontend must be fixed before it can be installed. Copy the fix prompt and paste it into Google AI Studio, Lovable or Bolt together with your frontend source.")}</p>
             </div>
             <button className="rm-btn rm-btn-primary shrink-0" disabled={busy}
-              onClick={() => copyText(fixPrompt || buildAiFixPrompt(uploadWarnings), tr("Fix prompt copied — paste it into Google AI Studio, Lovable or Bolt with your frontend source."))}>
+              onClick={() => copyText(fixPrompt || buildAiFixPrompt(uploadWarnings, uploadStack ? { stack: uploadStack } : undefined), tr("Fix prompt copied — paste it into Google AI Studio, Lovable or Bolt with your frontend source."))}>
               {tr("Copy fix prompt for AI")}
             </button>
           </div>
           <ul className="text-xs font-mono text-red-800 space-y-1 max-h-40 overflow-auto" dir="ltr">
-            {uploadWarnings.map((w) => (
-              <li key={`${w.id}-${w.file}-${w.line}`}>{w.summary}{w.file ? ` — ${w.file}${w.line ? `:${w.line}` : ""}` : ""}</li>
-            ))}
+            {uploadWarnings.map((w) => {
+              const location = w.file
+                ? (w.lines && w.lines.length > 1
+                  ? `${w.file}: ${w.lines.join(", ")} (${w.count ?? w.lines.length}×)`
+                  : (w.line ? `${w.file}:${w.line}` : w.file))
+                : "";
+              return (
+                <li key={`${w.id}-${w.file || ""}-${w.summary}`}>{w.summary}{location ? ` — ${location}` : ""}</li>
+              );
+            })}
           </ul>
         </div>
       )}

@@ -2,7 +2,7 @@ import { fail, ok, readBody, auth } from "@/lib/api";
 import { headers } from "next/headers";
 import { getVendorConfig, activateSerial, fetchPackage, logVendorInstall } from "@/lib/theme/vendor";
 import { installPackage } from "@/lib/theme/install";
-import { scanFrontendContract } from "@/lib/theme/auto-package";
+import { scanFrontendContract, detectStackFromFiles } from "@/lib/theme/auto-package";
 import { buildAiFixPrompt } from "@/lib/theme/public-api-contract";
 import { PackageError } from "@/lib/theme/package";
 
@@ -62,9 +62,17 @@ export async function POST(req: Request) {
         }
         if (warnings.length > 0) {
             const message = "Installation blocked: the frontend does not match the Rayomand Public API contract (" + warnings.length + " issue" + (warnings.length === 1 ? "" : "s") + ").";
-            const fix_prompt = buildAiFixPrompt(warnings);
+            let stack: ReturnType<typeof detectStackFromFiles> | undefined;
+            try {
+                stack = detectStackFromFiles(pkg.files, { installClass: pkg.manifest.install_class });
+            }
+            catch {
+                // Advisory only: a partial/mocked runtime must not mask the rejection.
+                stack = undefined;
+            }
+            const fix_prompt = buildAiFixPrompt(warnings, stack ? { stack } : undefined);
             await logVendorInstall(pkg.manifest.slug, pkg.manifest.install_class, serial, host, fingerprint, "contract_mismatch", message);
-            return ok({ ok: false, error: message, code: "contract_mismatch", warnings, fix_prompt }, 422);
+            return ok({ ok: false, error: message, code: "contract_mismatch", warnings, fix_prompt, ...(stack ? { stack } : {}) }, 422);
         }
     }
 

@@ -157,6 +157,137 @@ export interface ContractWarning {
     file?: string;
     line?: number;
     fixInstruction: string;
+    /** Sorted unique line numbers where this issue occurred in `file`. */
+    lines?: number[];
+    /** Total occurrences merged into this warning (may exceed `lines.length`). */
+    count?: number;
+}
+
+/** Broad category of a detected frontend stack. */
+export type FrontendStackKind = "source" | "static" | "server" | "unknown";
+
+/** Normalized description of the uploaded frontend build layout. */
+export interface FrontendStackProfile {
+    id: string;
+    label: string;
+    kind: FrontendStackKind;
+    buildCommand?: string;
+    outputDirs: string[];
+    outputHint: string;
+}
+
+/** Inputs used by the pure framework detector. */
+export interface DetectFrontendStackInput {
+    filePaths?: Iterable<string>;
+    packageJson?: Record<string, unknown> | null;
+    installClass?: string;
+    mode?: "rayomand" | "static_raw" | "source_spa";
+}
+
+function stackDependencyNames(pkg: Record<string, unknown>): Set<string> {
+    const deps = new Set<string>();
+    for (const field of ["dependencies", "devDependencies"]) {
+        const value = pkg[field];
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+            for (const name of Object.keys(value as Record<string, unknown>))
+                deps.add(name);
+        }
+    }
+    return deps;
+}
+
+/**
+ * Pure, framework-agnostic detection of the uploaded frontend stack from a
+ * package.json (when present) and/or the package's file paths. No imports, no
+ * I/O — safe to call from both server routes and client components.
+ */
+export function detectFrontendStack(input: DetectFrontendStackInput): FrontendStackProfile {
+    if (input.installClass === "t3") {
+        return {
+            id: "node-server",
+            label: "Node server frontend (T3)",
+            kind: "server",
+            outputDirs: [],
+            outputHint: "manifest.json and your declared start.command entrypoint",
+        };
+    }
+
+    const pkg = input.packageJson && typeof input.packageJson === "object" && !Array.isArray(input.packageJson)
+        ? input.packageJson
+        : null;
+    if (pkg) {
+        const scripts = pkg.scripts && typeof pkg.scripts === "object" && !Array.isArray(pkg.scripts)
+            ? pkg.scripts as Record<string, unknown>
+            : null;
+        const hasBuildScript = typeof scripts?.build === "string" && scripts.build.trim().length > 0;
+        const deps = stackDependencyNames(pkg);
+        const hasFrameworkDeps = [
+            "@sveltejs/kit", "nuxt", "astro", "next", "@angular/core",
+            "solid-js", "vite", "vue", "svelte", "react",
+        ].some((name) => deps.has(name));
+        if (hasBuildScript || hasFrameworkDeps) {
+            const make = (id: string, label: string, outputDirs: string[], outputHint: string): FrontendStackProfile => ({
+                id,
+                label,
+                kind: "source",
+                ...(hasBuildScript ? { buildCommand: "npm run build" } : {}),
+                outputDirs,
+                outputHint,
+            });
+            if (deps.has("@sveltejs/kit"))
+                return make("sveltekit", "SvelteKit", ["build", "dist"], "build/index.html or dist/index.html");
+            if (deps.has("nuxt"))
+                return make("nuxt-static", "Nuxt (static)", [".output/public", "dist"], ".output/public/index.html or dist/index.html");
+            if (deps.has("astro"))
+                return make("astro", "Astro", ["dist", "build"], "dist/index.html");
+            if (deps.has("next"))
+                return make("nextjs-static", "Next.js (static export)", ["out", "dist"], "out/index.html (with output: 'export')");
+            if (deps.has("@angular/core"))
+                return make("angular", "Angular", ["dist/browser", "dist"], "dist/<project>/browser/index.html or dist/index.html");
+            if (deps.has("solid-js") && deps.has("vite"))
+                return make("solid-vite", "Solid + Vite", ["dist", "build"], "dist/index.html");
+            if (deps.has("vue") && deps.has("vite"))
+                return make("vue-vite", "Vue + Vite", ["dist", "build"], "dist/index.html");
+            if (deps.has("svelte") && deps.has("vite"))
+                return make("svelte-vite", "Svelte + Vite", ["dist", "build"], "dist/index.html");
+            if (deps.has("react") && deps.has("vite"))
+                return make("react-vite", "React + Vite", ["dist", "build"], "dist/index.html");
+            if (deps.has("vue"))
+                return make("vue", "Vue", ["dist", "build"], "dist/index.html or build/index.html");
+            if (deps.has("svelte"))
+                return make("svelte", "Svelte", ["dist", "build", "public"], "dist/index.html or build/index.html");
+            if (deps.has("react"))
+                return make("react", "React", ["build", "dist", "out"], "build/index.html or dist/index.html");
+            if (deps.has("vite"))
+                return make("vite-generic", "Vite", ["dist", "build"], "dist/index.html");
+            if (hasBuildScript)
+                return make("node-source", "frontend source project", ["dist", "build", "out", ".output/public"], "dist/, build/, out/, or .output/public/ containing index.html");
+        }
+    }
+
+    const paths: string[] = [];
+    if (input.filePaths) {
+        for (const raw of input.filePaths)
+            paths.push(String(raw).replace(/\\/g, "/").toLowerCase());
+    }
+    const hasStaticPaths = paths.some((p) => /\.(?:vue|svelte|astro|html|htm)$/.test(p));
+    if (input.mode === "static_raw" || hasStaticPaths) {
+        return {
+            id: "static-html",
+            label: "static HTML/CSS/JS",
+            kind: "static",
+            outputDirs: [],
+            outputHint: "index.html at the ZIP root",
+        };
+    }
+
+    return {
+        id: "unknown",
+        label: "frontend",
+        kind: "unknown",
+        outputDirs: ["dist", "build", "out", ".output/public"],
+        outputHint: "index.html (or manifest.json + entry)",
+    };
 }
 
 /** Kind of contract mistake a scanner rule detects. */
@@ -235,7 +366,7 @@ export const CONTRACT_MISMATCH_RULES: readonly ContractMismatchRule[] = [
         common: false,
         match: /\bfeatured_image\s*\.\s*(?:url|src|id|path|link)\b/,
         summary: "Treats `featured_image` as an object (`.url` / `.src` / `.id`…), but it is a string|null.",
-        fixInstruction: "Use the string directly: `<img src={post.featured_image}>` (it is relative, prefix your origin); guard for null.",
+        fixInstruction: "Use the string directly instead of object access: JSX/Svelte/Astro `src={post.featured_image}`, Vue `:src=\"post.featured_image\"`, or plain HTML/JS `img.src = post.featured_image` (it is relative, prefix your origin); guard for null.",
     },
     {
         id: "html-content-assumption",
@@ -278,21 +409,101 @@ export function buildAiStarterPrompt(): string {
 }
 
 /**
+ * Group repeated warnings of the same rule/path in the same file into one
+ * entry while preserving first-appearance order. Distinct unknown endpoints
+ * (different summaries) stay separate.
+ */
+export function aggregateContractWarnings(warnings: ContractWarning[]): ContractWarning[] {
+    const byKey = new Map<string, ContractWarning>();
+    for (const w of warnings) {
+        const key = `${w.id}\0${w.file || ""}\0${w.summary}`;
+        const incomingLines = (w.lines && w.lines.length ? w.lines : (w.line != null ? [w.line] : []))
+            .filter((n) => typeof n === "number" && Number.isFinite(n));
+        const incomingCount = typeof w.count === "number" ? w.count : 1;
+        const existing = byKey.get(key);
+        if (!existing) {
+            const lines = Array.from(new Set(incomingLines)).sort((a, b) => a - b);
+            byKey.set(key, {
+                id: w.id,
+                severity: "warning",
+                summary: w.summary,
+                fixInstruction: w.fixInstruction,
+                ...(w.file !== undefined ? { file: w.file } : {}),
+                ...(lines.length ? { line: lines[0], lines } : {}),
+                count: incomingCount,
+            });
+        }
+        else {
+            const lines = Array.from(new Set([...(existing.lines || []), ...incomingLines])).sort((a, b) => a - b);
+            existing.count = (existing.count ?? 1) + incomingCount;
+            if (lines.length) {
+                existing.lines = lines;
+                existing.line = lines[0];
+            }
+        }
+    }
+    return Array.from(byKey.values());
+}
+
+function formatContractWarning(w: ContractWarning): string {
+    const filePart = w.file ? ` in ${w.file}` : "";
+    const lines = w.lines && w.lines.length ? w.lines : (w.line != null ? [w.line] : []);
+    const count = w.count ?? (lines.length || 1);
+    if (lines.length === 0)
+        return `- [${w.id}]${filePart}: ${w.summary} Fix: ${w.fixInstruction}`;
+    if (lines.length === 1)
+        return `- [${w.id}]${filePart} near line ${lines[0]}: ${w.summary} Fix: ${w.fixInstruction}`;
+    return `- [${w.id}]${filePart} (lines ${lines.join(", ")} — ${count} occurrences): ${w.summary} Fix: ${w.fixInstruction}`;
+}
+
+/**
  * Copy-ready prompt that instructs an AI builder to repair the exact contract
  * warnings reported by the upload scanner against the existing frontend
  * source. Pure string — safe to build in a browser and copy to the clipboard.
  */
-export function buildAiFixPrompt(warnings: ContractWarning[]): string {
-    const list = warnings.map((w) => `- [${w.id}]${w.file ? ` in ${w.file}${w.line ? ` near line ${w.line}` : ""}` : ""}: ${w.summary} Fix: ${w.fixInstruction}`).join("\n");
+export function buildAiFixPrompt(
+    warnings: ContractWarning[],
+    options?: { stack?: FrontendStackProfile },
+): string {
+    const stack = options?.stack;
+    const list = aggregateContractWarnings(warnings).map(formatContractWarning).join("\n");
+    const intro = stack && stack.kind !== "unknown"
+        ? `You are repairing a ${stack.label} frontend that consumes the Rayomand CMS public JSON API (\`/api/public/*\`). I ran the CMS upload scanner and it reported ONLY the contract warnings below.`
+        : "You are repairing a frontend website that consumes the Rayomand CMS public JSON API (`/api/public/*`). I ran the CMS upload scanner and it reported ONLY the contract warnings below.";
+
+    let buildRule: string;
+    let deliverableRule: string;
+    switch (stack?.kind) {
+        case "static":
+            buildRule = "- Keep the static HTML/CSS/JS valid with `index.html` at the ZIP root; no build step is required.";
+            deliverableRule = "- After fixing, re-ZIP the site with `index.html` at the top level (plus its assets) and deliver the new ZIP.";
+            break;
+        case "server":
+            buildRule = "- Keep `manifest.json` file hashes updated for every changed file and preserve the declared `start.command` server entrypoint.";
+            deliverableRule = "- After fixing, re-ZIP the package with `manifest.json` at the top level, updated file hashes and the declared `start.command` entrypoint and deliver the new ZIP.";
+            break;
+        case "source": {
+            const buildCommand = stack.buildCommand || "npm run build";
+            const outputHint = stack.outputHint || "dist/index.html";
+            buildRule = `- Keep the build green: \`${buildCommand}\` → \`${outputHint}\`. The CMS installs the ZIP after a successful \`npm install && npm run build\`.`;
+            deliverableRule = "- After fixing, re-ZIP the project with `package.json` + `index.html` at the top level (exclude `node_modules`) and deliver the new ZIP.";
+            break;
+        }
+        default:
+            buildRule = "- Keep the build/package valid with `index.html` at the top level (or `package.json` for source projects, and updated `manifest.json` hashes for Rayomand packages).";
+            deliverableRule = "- After fixing, re-ZIP the project with `index.html` or `package.json` at the top level (updated `manifest.json` hashes for Rayomand packages) and deliver the new ZIP.";
+            break;
+    }
+
     return [
-        "You are repairing a React/Vite website that consumes the Rayomand CMS public JSON API (`/api/public/*`). I ran the CMS upload scanner and it reported ONLY the contract warnings below.",
+        intro,
         "",
         `Fix EVERY warning in the frontend source:\n${list}`,
         "",
         "Rules while fixing:",
         "- Change only what each warning requires (field names, endpoint URLs, image handling). Do NOT touch the visual design, colors, typography, layout or working routes.",
-        "- Keep the build green: `npm run build` → `dist/index.html`. The CMS installs the ZIP after a successful `npm install && npm run build`.",
+        buildRule,
         "- Remember the wire shape: `featured_image` is a relative string URL (prefix with origin, render on cards AND article pages, placeholder when null); dates are `published_at` / `updated_at`; there is no `featured_media` object and `post.html` is currently null (render `blocks`).",
-        "- After fixing, re-ZIP the project with package.json + index.html at the top level and deliver the new ZIP.",
+        deliverableRule,
     ].join("\n");
 }

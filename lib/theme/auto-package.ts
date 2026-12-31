@@ -16,8 +16,10 @@ import {
 import {
     CONTRACT_MISMATCH_RULES,
     buildAiFixPrompt,
+    detectFrontendStack,
     matchesPublicApiPath,
     type ContractWarning,
+    type FrontendStackProfile,
 } from "./public-api-contract";
 
 const execFileAsync = promisify(execFile);
@@ -45,6 +47,7 @@ export interface AutoPackageRejection {
     message: string;
     warnings: ContractWarning[];
     fix_prompt: string;
+    stack?: FrontendStackProfile;
 }
 
 export type AutoPackageResult =
@@ -236,16 +239,54 @@ async function buildSourcePackage(fileName: string, normalized: Map<string, Buff
             await runNpm(["install", "--no-audit", "--no-fund", "--legacy-peer-deps"], tempDir, INSTALL_TIMEOUT_MS, "install", buildEnv);
         }
         await runNpm(["run", "build"], tempDir, BUILD_TIMEOUT_MS, "build", buildEnv);
+        const stack = detectStackFromFiles(normalized, { mode: "source_spa" });
+        const candidates: string[] = [];
+        for (const candidate of [...stack.outputDirs, "dist", "build", "out", ".output/public"]) {
+            if (!candidates.includes(candidate))
+                candidates.push(candidate);
+        }
         let outputDir: string | null = null;
-        for (const candidate of ["dist", "build", "out"]) {
-            const dir = path.join(tempDir, candidate);
+        for (const candidate of candidates) {
+            const dir = path.resolve(tempDir, candidate);
+            const rel = path.relative(tempDir, dir);
+            if (!rel || rel.startsWith("..") || path.isAbsolute(rel))
+                continue;
             if (fs.existsSync(path.join(dir, "index.html"))) {
                 outputDir = dir;
                 break;
             }
         }
-        if (!outputDir)
-            throw new PackageError("The build finished but no dist/, build/ or out/ directory containing index.html was produced.", "build_output");
+        if (!outputDir && stack.id === "angular") {
+            const distDir = path.resolve(tempDir, "dist");
+            if (fs.existsSync(distDir)) {
+                for (const entry of fs.readdirSync(distDir, { withFileTypes: true })) {
+                    if (!entry.isDirectory() || entry.isSymbolicLink())
+                        continue;
+                    const subdir = path.resolve(distDir, entry.name);
+                    const subRel = path.relative(tempDir, subdir);
+                    if (!subRel || subRel.startsWith("..") || path.isAbsolute(subRel))
+                        continue;
+                    for (const nested of ["browser", ""]) {
+                        const dir = path.resolve(subdir, nested);
+                        const rel = path.relative(tempDir, dir);
+                        if (!rel || rel.startsWith("..") || path.isAbsolute(rel))
+                            continue;
+                        if (fs.existsSync(path.join(dir, "index.html"))) {
+                            outputDir = dir;
+                            break;
+                        }
+                    }
+                    if (outputDir)
+                        break;
+                }
+            }
+        }
+        if (!outputDir) {
+            const patterns = candidates.map((dir) => `${dir}/index.html`);
+            if (stack.id === "angular")
+                patterns.push("dist/<project>/browser/index.html", "dist/<project>/index.html");
+            throw new PackageError(`The build finished but no index.html was found in the expected output (${patterns.join(", ")}).`, "build_output");
+        }
         const files = collectBuiltFiles(outputDir);
         if (!files.has("index.html"))
             throw new PackageError("The build output does not contain index.html.", "build_output");
@@ -256,10 +297,11 @@ async function buildSourcePackage(fileName: string, normalized: Map<string, Buff
     }
 }
 
-const SCANABLE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs"]);
+const SCANABLE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".html", ".htm", ".vue", ".svelte", ".astro"]);
 const MAX_SCANNED_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_TOTAL_SCANNED_BYTES = 16 * 1024 * 1024;
 const MAX_CONTRACT_WARNINGS = 15;
+const MAX_WARNING_LINES = 20;
 
 /**
  * Strict scan of an uploaded frontend's readable source files against the
@@ -271,11 +313,44 @@ const MAX_CONTRACT_WARNINGS = 15;
  * caller blocks installation rather than silently bypassing the gate.
  */
 export function scanFrontendContract(files: Map<string, Buffer>): ContractWarning[] {
-    const warnings: ContractWarning[] = [];
-    const seen = new Set<string>();
+    const warnings = new Map<string, ContractWarning>();
+    const seenOccurrences = new Set<string>();
     let totalScannedBytes = 0;
     try {
         const pathRule = CONTRACT_MISMATCH_RULES.find((r) => r.kind === "wrong-path")!;
+        const record = (id: string, summary: string, file: string, line: number, fixInstruction: string): boolean => {
+            const key = `${id}\0${file}\0${summary}`;
+            const occurrence = `${key}\0${line}`;
+            if (seenOccurrences.has(occurrence))
+                return false;
+            const existing = warnings.get(key);
+            if (!existing) {
+                if (warnings.size >= MAX_CONTRACT_WARNINGS)
+                    return true;
+                warnings.set(key, {
+                    id,
+                    severity: "warning",
+                    summary,
+                    file,
+                    line,
+                    lines: [line],
+                    count: 1,
+                    fixInstruction,
+                });
+                seenOccurrences.add(occurrence);
+                return false;
+            }
+            seenOccurrences.add(occurrence);
+            existing.count = (existing.count ?? 1) + 1;
+            const lines = existing.lines ?? (existing.line != null ? [existing.line] : []);
+            if (!lines.includes(line) && lines.length < MAX_WARNING_LINES)
+                lines.push(line);
+            lines.sort((a, b) => a - b);
+            existing.lines = lines;
+            if (lines.length)
+                existing.line = lines[0];
+            return false;
+        };
         scanLoop:
         for (const [name, data] of files) {
             const lower = name.toLowerCase();
@@ -286,6 +361,8 @@ export function scanFrontendContract(files: Map<string, Buffer>): ContractWarnin
                 continue;
             if (data.length > MAX_SCANNED_FILE_BYTES)
                 continue; // large minified bundles are skipped
+            if (data.includes(0))
+                continue; // binary file mislabeled with a text extension
             if (totalScannedBytes + data.length > MAX_TOTAL_SCANNED_BYTES)
                 break scanLoop; // bound synchronous scan work per upload
             totalScannedBytes += data.length;
@@ -308,19 +385,8 @@ export function scanFrontendContract(files: Map<string, Buffer>): ContractWarnin
                     if (!segments.length || matchesPublicApiPath(segments))
                         continue;
                     const rawPath = m[0].endsWith("${") ? `${m[0]}…` : m[0];
-                    const key = `unknown:${m[0]}|${name}|${i + 1}`;
-                    if (seen.has(key))
-                        continue;
-                    seen.add(key);
-                    warnings.push({
-                        id: "unknown-endpoint",
-                        severity: "warning",
-                        summary: `${pathRule.summary} Used: "${rawPath}".`,
-                        file: name,
-                        line: i + 1,
-                        fixInstruction: pathRule.fixInstruction,
-                    });
-                    if (warnings.length >= MAX_CONTRACT_WARNINGS)
+                    const summary = `${pathRule.summary} Used: "${rawPath}".`;
+                    if (record("unknown-endpoint", summary, name, i + 1, pathRule.fixInstruction))
                         break scanLoop;
                 }
                 // Known wrong fields / camelCase on public responses ------------
@@ -329,19 +395,7 @@ export function scanFrontendContract(files: Map<string, Buffer>): ContractWarnin
                         continue;
                     rule.match.lastIndex = 0;
                     if (rule.match.test(line)) {
-                        const key = `${rule.id}|${name}|${i + 1}`;
-                        if (seen.has(key))
-                            continue;
-                        seen.add(key);
-                        warnings.push({
-                            id: rule.id,
-                            severity: "warning",
-                            summary: rule.summary,
-                            file: name,
-                            line: i + 1,
-                            fixInstruction: rule.fixInstruction,
-                        });
-                        if (warnings.length >= MAX_CONTRACT_WARNINGS)
+                        if (record(rule.id, rule.summary, name, i + 1, rule.fixInstruction))
                             break scanLoop;
                     }
                 }
@@ -351,17 +405,47 @@ export function scanFrontendContract(files: Map<string, Buffer>): ContractWarnin
     catch {
         throw new PackageError("Contract safety scan failed; installation was blocked.", "contract_scan");
     }
-    return warnings;
+    return Array.from(warnings.values());
 }
 
-function contractRejection(warnings: ContractWarning[]): AutoPackageRejection {
+/**
+ * Detect the frontend stack from an uploaded file map. Parses package.json
+ * defensively (invalid JSON or non-objects are ignored) and delegates to the
+ * pure detector in public-api-contract.
+ */
+export function detectStackFromFiles(
+    files: Map<string, Buffer>,
+    extra?: { mode?: AutoPackageMode; installClass?: string },
+): FrontendStackProfile {
+    let packageJson: Record<string, unknown> | null = null;
+    const raw = files.get("package.json");
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw.toString("utf8"));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+                packageJson = parsed as Record<string, unknown>;
+        }
+        catch {
+            // Invalid package.json: fall back to file-path detection.
+        }
+    }
+    return detectFrontendStack({
+        filePaths: files.keys(),
+        packageJson,
+        installClass: extra?.installClass,
+        mode: extra?.mode,
+    });
+}
+
+function contractRejection(warnings: ContractWarning[], stack?: FrontendStackProfile): AutoPackageRejection {
     return {
         needs_confirmation: false,
         rejected: true,
         code: "contract_mismatch",
         message: `Installation blocked: the frontend does not match the Rayomand Public API contract (${warnings.length} issue${warnings.length === 1 ? "" : "s"}).`,
         warnings,
-        fix_prompt: buildAiFixPrompt(warnings),
+        fix_prompt: buildAiFixPrompt(warnings, { stack }),
+        stack,
     };
 }
 
@@ -374,7 +458,7 @@ export async function prepareUploadPackage(
     if (raw.has("manifest.json")) {
         const warnings = scanFrontendContract(raw);
         if (warnings.length)
-            return contractRejection(warnings);
+            return contractRejection(warnings, detectStackFromFiles(raw, { mode: "rayomand" }));
         const pkg = parsePackage(buffer);
         return { needs_confirmation: false, mode: "rayomand", pkg, warnings };
     }
@@ -397,14 +481,15 @@ export async function prepareUploadPackage(
         const buildScript = pkgJson?.scripts && typeof pkgJson.scripts === "object" ? pkgJson.scripts.build : undefined;
         if (typeof buildScript !== "string" || !buildScript.trim())
             throw new PackageError("The ZIP contains package.json but no build script (\"scripts.build\").", "build");
+        const stack = detectStackFromFiles(normalized, { mode: "source_spa" });
         const warnings = scanFrontendContract(normalized);
         if (warnings.length)
-            return contractRejection(warnings);
+            return contractRejection(warnings, stack);
         if (!confirmSourceBuild) {
             return {
                 needs_confirmation: true,
                 reason: "source_build",
-                message: "This ZIP contains frontend source code (package.json). It will be built with `npm install && npm run build` into a static T2 frontend and then installed. This may take 1–2 minutes.",
+                message: `This ZIP contains ${stack.label} source code (package.json). It will be built with \`npm install && npm run build\` into a static T2 frontend and then installed. This may take 1–2 minutes.`,
                 warnings,
             };
         }
@@ -415,7 +500,7 @@ export async function prepareUploadPackage(
     if (normalized.has("index.html")) {
         const warnings = scanFrontendContract(normalized);
         if (warnings.length)
-            return contractRejection(warnings);
+            return contractRejection(warnings, detectStackFromFiles(normalized, { mode: "static_raw" }));
         const pkg = staticFromFiles(normalized, fileName);
         return { needs_confirmation: false, mode: "static_raw", pkg, warnings };
     }
