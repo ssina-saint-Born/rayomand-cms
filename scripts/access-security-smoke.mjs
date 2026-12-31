@@ -19,6 +19,9 @@ source.pathname = '/' + dbName;
 const testDb = new pg.Pool({ connectionString: source.href });
 const port = Number(process.env.TEST_PORT || 3007);
 const origin = `http://127.0.0.1:${port}`;
+const parseTimeoutMs = (raw, fallback) => { const n = Number(raw); return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback; };
+const STARTUP_TIMEOUT_MS = parseTimeoutMs(process.env.TEST_STARTUP_TIMEOUT_MS, 60_000);
+const SETUP_TIMEOUT_MS = parseTimeoutMs(process.env.TEST_SETUP_TIMEOUT_MS, 180_000);
 let app;
 let output = '';
 
@@ -38,9 +41,15 @@ async function start(trustedProxies = '') {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Next startup deadline')), 60000);
-    app.once('error', reject);
-    app.once('exit', code => reject(new Error(`Next exited: ${code}`)));
+    const timer = setTimeout(() => reject(new Error(`Next startup deadline after ${STARTUP_TIMEOUT_MS}ms\n${output.slice(-4000)}`)), STARTUP_TIMEOUT_MS);
+    app.once('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    app.once('exit', code => {
+      clearTimeout(timer);
+      reject(new Error(`Next exited: ${code}\n${output.slice(-4000)}`));
+    });
     const capture = chunk => {
       output += chunk.toString();
       if (output.length > 250000) output = output.slice(-150000);
@@ -52,7 +61,15 @@ async function start(trustedProxies = '') {
     app.stdout.on('data', capture);
     app.stderr.on('data', capture);
   });
-  const setup = await fetch(origin + '/api/auth/setup', { signal: AbortSignal.timeout(60000) });
+  const setupStartedAt = Date.now();
+  let setup;
+  try {
+    setup = await fetch(origin + '/api/auth/setup', { signal: AbortSignal.timeout(SETUP_TIMEOUT_MS) });
+  } catch (error) {
+    const elapsedMs = Date.now() - setupStartedAt;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Setup migration request failed after ${elapsedMs}ms (timeout ${SETUP_TIMEOUT_MS}ms): ${reason}\n${output.slice(-8000)}`);
+  }
   const setupBody = await setup.text();
   if (!setup.ok || !setup.headers.get('content-type')?.includes('application/json')) {
     throw new Error(`Setup migration request failed (${setup.status}, ${setup.headers.get('content-type')}): ${setupBody.slice(0,1000)}\n${output.slice(-8000)}`);

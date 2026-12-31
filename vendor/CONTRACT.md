@@ -105,8 +105,8 @@ Install classes:
 | Class | Product type | How the CMS installs it |
 | --- | --- | --- |
 | **t1** | Declarative theme (`theme.json`) | Stored as a theme pack, no build |
-| **t2** | Prebuilt static frontend (React/Next export) | Served from `/frontends/<slug>/` + injected `config.js` |
-| **t3** | Server-rendered (Node process) | Written to disk and run under the service user; the admin must confirm |
+| **t2** | Prebuilt static frontend (any framework — e.g., React, Vue, Svelte, Astro, Next.js static export, or plain HTML/CSS/JS) | Served from `/frontends/<slug>/` + injected `config.js` |
+| **t3** | Server-rendered (Node process) | After explicit admin confirmation, written under `public/frontends/<slug>/` with the declared start command/port recorded; the CMS never auto-executes `start.command` or starts a Node server for it |
 | **t4** | Raw site for another CMS | **Rejected** — convert to t2 before selling |
 
 Build a package:

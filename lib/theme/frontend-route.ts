@@ -13,13 +13,49 @@
  */
 
 const FRONTEND_PREFIX = "/frontends";
-const STATIC_EXTENSIONS = new Set([
-  ".html", ".htm", ".js", ".mjs", ".css", ".map",
-  ".json", ".txt", ".xml", ".webmanifest",
-  ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico", ".bmp",
-  ".woff", ".woff2", ".ttf", ".otf", ".eot",
-  ".mp3", ".ogg", ".mp4", ".webm", ".pdf", ".zip",
-]);
+
+/**
+ * Single source of truth for static front-end asset extensions and their MIME
+ * types. Kept Edge-safe (no imports) so both the edge router and the Node file
+ * route read the same map and can never drift out of parity.
+ */
+export const FRONTEND_CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
+  ".bmp": "image/bmp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject",
+  ".map": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+};
+
+const STATIC_EXTENSIONS = new Set(Object.keys(FRONTEND_CONTENT_TYPES));
 
 /**
  * Short enough that switching a front-end is visible on the next page load,

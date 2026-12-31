@@ -32,10 +32,11 @@ behaviour. A `t1` declarative theme only recolours the built-in site.
 > package) requires explicit administrator confirmation and is only written and
 > recorded under `public/frontends/<slug>/` — the CMS never auto-executes
 > `start.command` or runs a Node server for it, so a `t3` package will not
-> serve a website by itself. AI builders **must** deliver a `t2` static React
-> SPA build (HTML/CSS/JS bundle with `index.html` entry). A `t2` package is
-> activated immediately on upload: visitors see it as the public site right
-> away, and the administrator can switch back later.
+> serve a website by itself. AI builders **must** deliver a `t2` static build
+> (HTML/CSS/JS bundle with an `index.html` entry — built from any framework such
+> as React, Vue, Svelte, Astro, Next.js static export, or plain HTML/CSS/JS).
+> A `t2` package is activated immediately on upload: visitors see it as the
+> public site right away, and the administrator can switch back later.
 
 ---
 
@@ -233,5 +234,10 @@ A successful upload immediately makes the new front-end serve the public site
 - switch to another uploaded package,
 - or hand the site back to the built-in one with **Use the built-in site instead**.
 
-There is currently no UI/API to delete an installed `t2` front-end folder; the
-**Use the built-in site instead** control only clears the active selection.
+**Use the built-in site instead** (`POST /api/content/themes/frontend` with
+`{ "slug": "" }`, or `DELETE /api/content/themes/frontend` with no slug) clears
+only the active selection. An **inactive** installed front-end can be
+permanently deleted from disk via the Appearance UI or
+`DELETE /api/content/themes/frontend?slug=<name>` (or a JSON body
+`{ "slug": "<name>" }`). The currently active front-end cannot be deleted until
+you switch away from it.
