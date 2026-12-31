@@ -188,11 +188,21 @@ export async function dueOutbox(limit = 20): Promise<OutboxRow[]> {
 }
 
 // Process the queue once. Returns how many messages were attempted.
+let outboxRunning = false;
+
 export async function processOutbox(limit = 20): Promise<number> {
-    const rows = await dueOutbox(limit);
-    for (const row of rows)
-        await attemptDelivery(row);
-    return rows.length;
+    if (outboxRunning)
+        return 0;
+    outboxRunning = true;
+    try {
+        const rows = await dueOutbox(limit);
+        for (const row of rows)
+            await attemptDelivery(row);
+        return rows.length;
+    }
+    finally {
+        outboxRunning = false;
+    }
 }
 
 async function attemptDelivery(row: OutboxRow): Promise<void> {
@@ -214,13 +224,13 @@ async function attemptDelivery(row: OutboxRow): Promise<void> {
         const attempts = row.attempts + 1;
         const message = (error as Error).message;
         if (attempts >= MAX_ATTEMPTS) {
-            await db.execute("UPDATE mail_outbox SET status='failed', attempts=$1, last_error=$2 WHERE id=$3", attempts, message, row.id);
+            await db.execute("UPDATE mail_outbox SET status='failed', attempts=attempts+1, last_error=$1 WHERE id=$2", message, row.id);
             await logMailEvent("delivery", `Giving up on ${row.envelope_to}`, message, "error");
             return;
         }
         const delay = RETRY_DELAYS_MIN[Math.min(attempts - 1, RETRY_DELAYS_MIN.length - 1)] * 60_000;
         const next = new Date(Date.now() + delay).toISOString();
-        await db.execute("UPDATE mail_outbox SET attempts=$1, next_attempt_at=$2, last_error=$3 WHERE id=$4", attempts, next, message, row.id);
+        await db.execute("UPDATE mail_outbox SET attempts=attempts+1, next_attempt_at=$1, last_error=$2 WHERE id=$3", next, message, row.id);
         await logMailEvent("delivery", `Retry ${attempts} for ${row.envelope_to}`, message, "warn");
     }
 }
@@ -361,16 +371,60 @@ async function connectWithStartTls(host: string, port: number, timeoutMs: number
     }
 }
 
+interface SmtpWaiter {
+    resolve: (line: string) => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+}
+
 // Small line-oriented SMTP client used only for outbound relay.
 class SmtpSession {
     private buffer = "";
-    private waiters: Array<(line: string) => void> = [];
+    private waiters: SmtpWaiter[] = [];
+    private fatalError: Error | null = null;
+    private stage = "banner";
     secure = false;
 
+    private readonly handleData = (chunk: string) => this.onData(chunk);
+    private readonly handleError = (error: Error) => {
+        this.failPending(new Error(`Remote server error during ${this.stage}: ${formatNetError(error)}`));
+    };
+    private readonly handleClose = () => {
+        this.failPending(new Error(`Remote server closed connection during ${this.stage}.`));
+    };
+    private readonly handleEnd = () => {
+        this.failPending(new Error(`Remote server closed connection during ${this.stage}.`));
+    };
+
     constructor(private socket: net.Socket, private timeoutMs: number) {
+        this.attachSocket(socket);
+    }
+
+    private attachSocket(socket: net.Socket): void {
+        this.socket = socket;
         socket.setEncoding("utf8");
-        socket.on("data", (chunk: string) => this.onData(chunk));
-        socket.on("error", () => { /* surfaced by the pending read timing out */ });
+        socket.on("data", this.handleData);
+        socket.on("error", this.handleError);
+        socket.on("close", this.handleClose);
+        socket.on("end", this.handleEnd);
+    }
+
+    private detachSocket(socket: net.Socket): void {
+        socket.off("data", this.handleData);
+        socket.off("error", this.handleError);
+        socket.off("close", this.handleClose);
+        socket.off("end", this.handleEnd);
+    }
+
+    private failPending(error: Error): void {
+        if (!this.fatalError)
+            this.fatalError = error;
+        const waiters = this.waiters;
+        this.waiters = [];
+        for (const waiter of waiters) {
+            clearTimeout(waiter.timer);
+            waiter.reject(error);
+        }
     }
 
     private onData(chunk: string): void {
@@ -380,18 +434,23 @@ class SmtpSession {
             const line = this.buffer.slice(0, index);
             this.buffer = this.buffer.slice(index + 2);
             const waiter = this.waiters.shift();
-            if (waiter)
-                waiter(line);
+            if (waiter) {
+                clearTimeout(waiter.timer);
+                waiter.resolve(line);
+            }
         }
     }
 
     private readLine(): Promise<string> {
+        if (this.fatalError)
+            return Promise.reject(this.fatalError);
         return new Promise((resolve, reject) => {
+            let waiter: SmtpWaiter;
             const timer = setTimeout(() => {
                 this.waiters = this.waiters.filter((w) => w !== waiter);
-                reject(new Error("The remote server stopped responding."));
+                reject(new Error(`Timed out waiting for remote server response during ${this.stage}.`));
             }, this.timeoutMs);
-            const waiter = (line: string) => { clearTimeout(timer); resolve(line); };
+            waiter = { resolve, reject, timer };
             this.waiters.push(waiter);
         });
     }
@@ -421,6 +480,11 @@ class SmtpSession {
 
     private ehloFeatures: string[] = [];
 
+    private stageForCommand(line: string): string {
+        const verb = line.trim().split(/\s+/, 1)[0];
+        return verb ? verb.toUpperCase() : this.stage;
+    }
+
     async expect(code: number | number[]): Promise<void> {
         const { code: got, lines } = await this.readReply();
         const allowed = Array.isArray(code) ? code : [code];
@@ -429,6 +493,7 @@ class SmtpSession {
     }
 
     async command(line: string, expect: number | number[], quiet = false): Promise<void> {
+        this.stage = this.stageForCommand(line);
         this.socket.write(line + "\r\n");
         const { code, lines } = await this.readReply();
         const allowed = Array.isArray(expect) ? expect : [expect];
@@ -441,6 +506,7 @@ class SmtpSession {
     }
 
     async data(raw: Buffer): Promise<void> {
+        this.stage = "DATA";
         // Dot-stuff lines that begin with a period.
         const body = raw.toString("binary").replace(/\r?\n/g, "\r\n").replace(/^\./gm, "..");
         this.socket.write(body + "\r\n.\r\n", "binary");
@@ -448,15 +514,23 @@ class SmtpSession {
     }
 
     async startTls(host: string): Promise<void> {
+        this.stage = "STARTTLS";
         this.socket.write("STARTTLS\r\n");
         await this.expect(220);
+        const oldSocket = this.socket;
+        this.detachSocket(oldSocket);
         const secured = await new Promise<tls.TLSSocket>((resolve, reject) => {
-            const socket: tls.TLSSocket = tls.connect({ socket: this.socket, servername: host }, () => resolve(socket));
-            socket.once("error", (error: Error) => reject(new Error(`TLS with ${host} failed: ${formatNetError(error)}`)));
+            const onError = (error: Error) => {
+                tlsSocket.destroy();
+                reject(new Error(`TLS with ${host} failed: ${formatNetError(error)}`));
+            };
+            const tlsSocket: tls.TLSSocket = tls.connect({ socket: oldSocket, servername: host }, () => {
+                tlsSocket.off("error", onError);
+                resolve(tlsSocket);
+            });
+            tlsSocket.once("error", onError);
         });
-        this.socket = secured as unknown as net.Socket;
-        this.socket.setEncoding("utf8");
-        this.socket.on("data", (chunk: string) => this.onData(chunk));
+        this.attachSocket(secured as unknown as net.Socket);
         this.secure = true;
         this.buffer = "";
     }
