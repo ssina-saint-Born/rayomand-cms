@@ -160,7 +160,7 @@ class AppViewModel(
      * Nothing is changed; the answer picks the install mode.
      */
     fun checkServer(host: String, password: String) {
-        _state.value = _state.value.copy(probeRunning = true, probeError = null, serverProbe = null)
+        _state.value = _state.value.copy(probeRunning = true, probeError = null, serverProbe = null, serverMode = "fresh")
         scope.launch {
             try {
                 val probe = installer.inspect(host, password)

@@ -361,7 +361,7 @@ to 3131 for non-UI callers).
 [Direct APK download](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk) ·
 [SHA-256 checksum](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk.sha256)
 
-> v1.3.0 is a release-signed APK (SHA-256 `96070e8ed3da4c998b9ddfae7595ea4fd8d4fddf55a691620e03fe0215a24bc2`) with Ubuntu 20.04–24.04+ SSH support (`com.github.mwiede:jsch:0.2.26`). If you previously installed a debug-signed build, uninstall it once before installing this release-signed APK.
+> v1.3.0 is a release-signed APK (SHA-256 `2f6a6d0cf1482a71ef5d386d5568ad0ac3730146277817493e8bcedeedfb6712`) with Ubuntu 20.04–24.04+ SSH support (`com.github.mwiede:jsch:0.2.26`). If you previously installed a debug-signed build, uninstall it once before installing this release-signed APK.
 
 **Build it yourself:** JDK 17 and Android SDK (platform 35) for Android; macOS +
 Xcode 15+ for iOS.
@@ -768,7 +768,7 @@ Xcode 15 به بالا برای iOS.
 [دانلود مستقیم APK](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk) ·
 [چک‌سام SHA-256](https://github.com/ssina-saint-Born/rayomand-cms/releases/download/mobile-v1.3.0/rayomand-cms-installer-1.3.0.apk.sha256)
 
-> نسخهٔ ۱٫۳٫۰ یک APK امضاشده با کلید Release است (SHA-256: `96070e8ed3da4c998b9ddfae7595ea4fd8d4fddf55a691620e03fe0215a24bc2`) و از SSH در Ubuntu 20.04–24.04+ پشتیبانی می‌کند (`com.github.mwiede:jsch:0.2.26`). اگر قبلاً نسخهٔ debug-signed را نصب کرده‌اید، یک‌بار آن را حذف کنید و سپس این نسخهٔ release-signed را نصب کنید.
+> نسخهٔ ۱٫۳٫۰ یک APK امضاشده با کلید Release است (SHA-256: `2f6a6d0cf1482a71ef5d386d5568ad0ac3730146277817493e8bcedeedfb6712`) و از SSH در Ubuntu 20.04–24.04+ پشتیبانی می‌کند (`com.github.mwiede:jsch:0.2.26`). اگر قبلاً نسخهٔ debug-signed را نصب کرده‌اید، یک‌بار آن را حذف کنید و سپس این نسخهٔ release-signed را نصب کنید.
 
 **نصب CMS از روی گوشی (نصب‌کنندهٔ موبایل نسخهٔ ۱٫۳٫۰):** در صفحهٔ ورود روی
 **«Install the CMS on your server»** بزنید. اپ آدرس IP سرور، رمز SSH و دامنهٔ

@@ -73,4 +73,44 @@ class ServerStateTest {
         assertEquals(ServerMode.CLEAN, probe.decideMode())
         assertFalse(probe.describe().contains("Nothing"), probe.describe())
     }
+
+    @Test
+    fun runningDockerAppAloneMeansRepair() {
+        val probe = ServerProbe(dockerActive = true)
+        assertEquals(ServerMode.REPAIR, probe.decideMode())
+    }
+
+    @Test
+    fun stoppedDockerStackWithDatabaseUrlMeansRepair() {
+        val probe = ServerProbe(dockerStack = true, hasDatabaseUrl = true)
+        assertEquals(ServerMode.REPAIR, probe.decideMode())
+    }
+
+    @Test
+    fun dockerStackWithoutDatabaseUrlIsOnlyClean() {
+        val probe = ServerProbe(dockerStack = true, hasDatabaseUrl = false)
+        assertEquals(ServerMode.CLEAN, probe.decideMode())
+    }
+
+    @Test
+    fun probeOutputParsesDockerFields() {
+        val probe = parseProbe(
+            listOf("RYOMAND_INSPECT:repo=yes service=no postgres=no db_url=yes users=unknown posts=unknown apt_locked=no source_build=no docker_active=yes docker_postgres=yes docker_stack=yes"),
+        )
+        assertTrue(probe.dockerActive)
+        assertTrue(probe.dockerPostgresRunning)
+        assertTrue(probe.dockerStack)
+        assertEquals(ServerMode.REPAIR, probe.decideMode())
+    }
+
+    @Test
+    fun legacyProbeLineDefaultsDockerFieldsToFalse() {
+        val probe = parseProbe(
+            listOf("RYOMAND_INSPECT:repo=no service=no postgres=no db_url=no users=unknown posts=unknown apt_locked=no source_build=no"),
+        )
+        assertFalse(probe.dockerActive)
+        assertFalse(probe.dockerPostgresRunning)
+        assertFalse(probe.dockerStack)
+        assertEquals(ServerMode.FRESH, probe.decideMode())
+    }
 }

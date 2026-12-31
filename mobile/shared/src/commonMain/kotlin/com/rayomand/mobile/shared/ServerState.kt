@@ -26,6 +26,12 @@ data class ServerProbe(
     val aptLocked: Boolean = false,
     /** Half-built leftovers: a source-built PostgreSQL tree or download. */
     val hasSourceBuild: Boolean = false,
+    /** A Rayomand Compose app or caddy container is running for /opt/rayomand. */
+    val dockerActive: Boolean = false,
+    /** A Rayomand Compose postgres container is running for /opt/rayomand. */
+    val dockerPostgresRunning: Boolean = false,
+    /** Any Rayomand Compose container, pgdata volume, or .env DATABASE_URL host postgres. */
+    val dockerStack: Boolean = false,
 ) {
     /** Human-readable summary for the install screen, in plain words. */
     fun describe(): String = when (decideMode()) {
@@ -39,10 +45,11 @@ fun ServerProbe.decideMode(): ServerMode {
     // A running database with rows is someone's live site — never wipe it.
     // An unreadable count on a running database is treated the same way,
     // because the alternative destroys data we could not check.
-    if (postgresRunning && (userCount == null || userCount > 0)) return ServerMode.REPAIR
+    if (serviceActive || dockerActive) return ServerMode.REPAIR
+    if ((postgresRunning || dockerPostgresRunning) && (userCount == null || userCount > 0)) return ServerMode.REPAIR
     if (postCount != null && postCount > 0) return ServerMode.REPAIR
-    if (serviceActive) return ServerMode.REPAIR
-    val leftovers = hasRepo || postgresRunning || hasDatabaseUrl || aptLocked || hasSourceBuild
+    if (dockerStack && hasDatabaseUrl) return ServerMode.REPAIR
+    val leftovers = hasRepo || postgresRunning || dockerPostgresRunning || dockerStack || hasDatabaseUrl || aptLocked || hasSourceBuild
     return if (leftovers) ServerMode.CLEAN else ServerMode.FRESH
 }
 
@@ -69,5 +76,8 @@ fun parseProbe(output: List<String>): ServerProbe {
         postCount = count("posts"),
         aptLocked = boolean("apt_locked"),
         hasSourceBuild = boolean("source_build"),
+        dockerActive = boolean("docker_active"),
+        dockerPostgresRunning = boolean("docker_postgres"),
+        dockerStack = boolean("docker_stack"),
     )
 }

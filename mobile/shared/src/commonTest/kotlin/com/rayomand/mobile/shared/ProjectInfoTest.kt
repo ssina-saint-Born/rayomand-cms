@@ -332,4 +332,108 @@ class ProjectInfoTest {
         assertEquals("", ProjectInfo.setupTokenFromLine("Login URL:https://cms.example.com/auth/sign-in"))
         assertEquals("", ProjectInfo.setupTokenFromLine(""))
     }
+
+    private fun shellFunction(script: String, name: String): String {
+        val start = script.indexOf("$name() {")
+        assertTrue(start >= 0, "missing $name")
+        val end = script.indexOf("\n}", start)
+        assertTrue(end > start, "unterminated $name")
+        return script.substring(start, end + 2)
+    }
+
+    @Test
+    fun inspectScriptDetectsDockerStackUsingComposeLabels() {
+        val script = ProjectInfo.inspectScript()
+        assertTrue(script.contains("docker_active=no"), script)
+        assertTrue(script.contains("docker_postgres=no"), script)
+        assertTrue(script.contains("docker_stack=no"), script)
+        assertTrue(script.contains("com.docker.compose.project.working_dir=/opt/rayomand"), script)
+        assertTrue(script.contains("com.docker.compose.service=app"), script)
+        assertTrue(script.contains("com.docker.compose.service=caddy"), script)
+        assertTrue(script.contains("com.docker.compose.service=postgres"), script)
+        assertTrue(script.contains("com.docker.compose.volume=pgdata"), script)
+        assertTrue(script.contains("com.docker.compose.project=\$docker_project"), script)
+        assertTrue(script.contains("docker_active=\$docker_active docker_postgres=\$docker_postgres docker_stack=\$docker_stack"), script)
+        assertFalse(script.contains("docker compose ps"), "probe must not depend on compose interpolation")
+        assertFalse(script.contains("rm -rf"), "the probe must stay read-only")
+    }
+
+    @Test
+    fun dockerRepairHelpersAreDefinedBeforeTheRepairDispatch() {
+        for (mode in listOf("fresh", "clean", "repair")) {
+            val script = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com", mode)
+            val dispatch = script.indexOf("if [ \"\$INSTALL_MODE\" = repair ]")
+            assertTrue(dispatch >= 0, script)
+            for (helper in listOf("rayomand_project_name", "is_docker_deployment", "emit_docker_login_url", "repair_docker_deployment")) {
+                val def = script.indexOf("$helper() {")
+                assertTrue(def >= 0 && def < dispatch, "$mode: $helper must be defined before the repair dispatch")
+            }
+        }
+    }
+
+    @Test
+    fun dockerRepairConfiguresAndRecomposesWithoutBareMetalFallback() {
+        val noDomain = ProjectInfo.installScript("203.0.113.10", "3131", "", "repair")
+        val noDomainRepair = shellFunction(noDomain, "repair_docker_deployment")
+        assertTrue(noDomainRepair.contains("sudo bash scripts/configure-docker.sh\n"), noDomainRepair)
+        assertFalse(noDomainRepair.contains("configure-docker.sh --web-port"), noDomainRepair)
+        assertFalse(noDomainRepair.contains("configure-docker.sh --domain"), noDomainRepair)
+        assertTrue(noDomainRepair.contains("sudo docker compose up -d --build"), noDomainRepair)
+        assertTrue(noDomainRepair.contains("emit_docker_login_url"), noDomainRepair)
+
+        val withDomain = ProjectInfo.installScript("203.0.113.10", "3131", "cms.example.com", "repair")
+        val withDomainRepair = shellFunction(withDomain, "repair_docker_deployment")
+        assertTrue(withDomainRepair.contains("bash scripts/configure-docker.sh --domain 'cms.example.com'"), withDomainRepair)
+        assertTrue(withDomainRepair.contains("sudo docker compose up -d --build"), withDomainRepair)
+        val repairDispatch = withDomain.substring(withDomain.indexOf("if [ \"\$INSTALL_MODE\" = repair ]"))
+        assertTrue(repairDispatch.contains("if systemctl is-active --quiet rayomand 2>/dev/null; then"), repairDispatch)
+        assertTrue(repairDispatch.contains("elif is_docker_deployment; then"), repairDispatch)
+        assertTrue(repairDispatch.contains("repair_docker_deployment"), repairDispatch)
+    }
+
+    @Test
+    fun freshFallthroughGuardsAnExistingDockerDeploymentFromBareMetalInstall() {
+        val script = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com", "fresh")
+        val guard = script.indexOf("if ! systemctl is-active --quiet rayomand 2>/dev/null && is_docker_deployment; then")
+        val bareMetal = script.lastIndexOf("sudo bash scripts/provision-postgres.sh")
+        assertTrue(guard >= 0, script)
+        assertTrue(guard < bareMetal, "Docker guard must run before the bare-metal continuation")
+        val guardBlock = script.substring(guard, script.indexOf("\nfi", guard))
+        assertTrue(guardBlock.contains("repair_docker_deployment"), guardBlock)
+        assertTrue(guardBlock.contains("exit 0"), guardBlock)
+    }
+
+    @Test
+    fun cleanRemovesOnlyThisProjectsDockerContainersAndVolumes() {
+        val script = ProjectInfo.installScript("203.0.113.10", "80", "cms.example.com", "clean")
+        val cleanStart = script.indexOf("if [ \"\$INSTALL_MODE\" = clean ]")
+        val cleanEnd = script.indexOf("if [ -d \"\$install_dir/.git\" ]", cleanStart)
+        assertTrue(cleanStart >= 0 && cleanEnd > cleanStart, script)
+        val cleanBlock = script.substring(cleanStart, cleanEnd)
+        assertTrue(cleanBlock.contains("rayomand_project_name"), cleanBlock)
+        assertTrue(cleanBlock.contains("sudo docker rm -f"), cleanBlock)
+        assertTrue(cleanBlock.contains("label=com.docker.compose.project.working_dir=\$install_dir"), cleanBlock)
+        assertTrue(cleanBlock.contains("sudo docker volume rm"), cleanBlock)
+        assertTrue(cleanBlock.contains("label=com.docker.compose.project=\$clean_project"), cleanBlock)
+        assertTrue(cleanBlock.contains("label=com.docker.compose.volume"), cleanBlock)
+        assertFalse(script.contains("docker system prune"), "clean must never prune unrelated Docker resources")
+        val rmIdx = cleanBlock.indexOf("rm -rf /opt/rayomand")
+        val dockerRmIdx = cleanBlock.indexOf("sudo docker rm -f")
+        assertTrue(dockerRmIdx in 0 until rmIdx, "Docker cleanup must capture and remove containers before deleting the checkout")
+    }
+
+    @Test
+    fun publicOriginLineIsAppendedOnlyWhenMissing() {
+        val fresh = ProjectInfo.installScript("203.0.113.10", "3131")
+        assertTrue(
+            fresh.contains("grep -q '^PUBLIC_ORIGIN=.' .env 2>/dev/null || echo \"PUBLIC_ORIGIN=http://\$public_host\$web_suffix\" >> .env"),
+            fresh,
+        )
+        val withDomain = ProjectInfo.installScript("203.0.113.10", "3131", "cms.example.com")
+        assertTrue(
+            withDomain.contains("grep -q '^PUBLIC_ORIGIN=.' .env 2>/dev/null || echo \"PUBLIC_ORIGIN=https://\$public_host\" >> .env"),
+            withDomain,
+        )
+        assertFalse(Regex("(?m)^echo \"PUBLIC_ORIGIN=").containsMatchIn(fresh), "no unconditional PUBLIC_ORIGIN append")
+    }
 }
