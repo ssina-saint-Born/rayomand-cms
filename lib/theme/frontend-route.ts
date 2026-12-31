@@ -63,7 +63,7 @@ const STATIC_EXTENSIONS = new Set(Object.keys(FRONTEND_CONTENT_TYPES));
  */
 const TTL_MS = 2_000;
 
-type ActiveFrontend = { slug: string; entry: string | null };
+type ActiveFrontend = { slug: string; entry: string | null; hasWasm?: boolean };
 let cache: { at: number; data: ActiveFrontend } | null = null;
 
 function validSlug(value: unknown): string {
@@ -77,16 +77,17 @@ export async function activeFrontend(req: Request): Promise<ActiveFrontend> {
     const configured = process.env.RAYOMAND_INTERNAL_ORIGIN?.trim();
     const origin = configured || `http://127.0.0.1:${Number(process.env.PORT || 3000)}`;
     const res = await fetch(new URL("/api/public/frontend", origin), { cache: "no-store", signal: AbortSignal.timeout(2500) });
-    if (!res.ok) return cache?.data || { slug: "", entry: null };
+    if (!res.ok) return cache?.data || { slug: "", entry: null, hasWasm: false };
     const body = await res.json();
     const data: ActiveFrontend = {
       slug: validSlug((body as any)?.slug),
       entry: typeof (body as any)?.entry === "string" ? (body as any).entry : null,
+      hasWasm: (body as any)?.hasWasm === true,
     };
     cache = { at: Date.now(), data };
     return data;
   } catch {
-    return cache?.data || { slug: "", entry: null };
+    return cache?.data || { slug: "", entry: null, hasWasm: false };
   }
 }
 

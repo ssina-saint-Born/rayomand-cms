@@ -173,7 +173,10 @@ What that means for the builder:
 
 - **Scripts must be same-origin files.** `<script src="/app.js">` works. A
   `<script src="https://cdn.example.com/lib.js">` is blocked. Bundle it locally.
-- **No `eval` / `new Function`.** Bundlers that emit them will break in production.
+- **No JavaScript `eval` / `new Function`.** Bundlers that emit them will break in production.
+  Bundled WebAssembly (`.wasm`) is different: when the active package contains a
+  servable `.wasm` file, `'wasm-unsafe-eval'` is added to `script-src` automatically
+  (it does not enable JavaScript `eval`).
 - **Inline `<style>` and `style="…"` are allowed.** Inline `<script>` is not.
 - **Images may come from any HTTPS origin.** Logos on a CDN are fine.
 - **No iframes** (`frame-src` is unset, so `'default-src 'self'` applies).
@@ -213,7 +216,8 @@ node package-frontend.cjs ./my-theme --slug my-theme --name "My Theme" \
 
 - [ ] `index.html` opens and looks right when served from any static server
 - [ ] All assets are local same-origin files (no script or style CDN)
-- [ ] No `eval`, `new Function`, or a bundler profile that emits them
+- [ ] No JavaScript `eval`, `new Function`, or a bundler profile that emits them
+  (`.wasm` files are allowed automatically via `'wasm-unsafe-eval'` when present)
 - [ ] API calls read `window.RAYOMAND_CONFIG.api_base` — never a hardcoded origin
 - [ ] Deep links (`/blog/my-post`) resolve through your own router
 - [ ] Empty, loading and error states are designed

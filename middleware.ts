@@ -94,10 +94,10 @@ function cspFor(nonce: string, isApi: boolean, isAdmin: boolean, secure: boolean
  * no nonce. Everything else stays closed, so inline injection from a third party
  * is still refused — the owner's own scripts simply run.
  */
-function cspForFrontend(secure: boolean): string {
+function cspForFrontend(secure: boolean, allowWasm = false): string {
   return [
     "default-src 'self'",
-    "script-src 'self'",
+    allowWasm ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "font-src 'self' data:",
@@ -328,9 +328,10 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
   // Set when the response is produced by an installed front-end package, either
   // directly or through the rewrite below.
   let servingFrontend = pathname.startsWith("/frontends/");
+  let servingWasmFrontend = false;
   const withCsp = (response: Response): Response => {
     if (!isStaticAsset && !servingFrontend) response.headers.set("Content-Security-Policy", csp);
-    else if (servingFrontend) response.headers.set("Content-Security-Policy", cspForFrontend(secure));
+    else if (servingFrontend) response.headers.set("Content-Security-Policy", cspForFrontend(secure, servingWasmFrontend));
     response.headers.set("x-nonce", nonce);
     // Defense-in-depth security headers on all HTML/app responses.
     for (const [key, value] of Object.entries(securityHeaders(secure))) {
@@ -398,7 +399,15 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
       const url = req.nextUrl.clone();
       url.pathname = target;
       servingFrontend = true;
+      servingWasmFrontend = frontend.hasWasm === true;
       return withCsp(NextResponse.rewrite(url));
+    }
+    if (servingFrontend) {
+      servingWasmFrontend = Boolean(
+        frontend.slug
+        && frontend.hasWasm === true
+        && (pathname.split("/")[2] || "").toLowerCase() === frontend.slug,
+      );
     }
   }
   if (pathname === "/sitemap.xml") {

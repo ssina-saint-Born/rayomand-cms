@@ -646,6 +646,82 @@ test("Docker configuration without a domain keeps plain HTTP on :80", () => {
     assert.match(caddyfile, /^:80 \{/m);
 });
 
+test("Docker configuration --domain updates an existing IP PUBLIC_ORIGIN", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ".env"), [
+        "DATABASE_URL=postgresql://rayomand:synthetic-password@postgres:5432/rayomand",
+        "PUBLIC_ORIGIN=http://203.0.113.10",
+    ].join("\n") + "\n");
+    const result = runConfigure(dir, ["--domain", "cms.example.com"]);
+    assert.equal(result.status, 0, result.stderr);
+    const values = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
+    assert.equal(values.get("PUBLIC_ORIGIN"), "https://cms.example.com");
+    assert.equal(values.get("RAYOMAND_DOMAIN"), "cms.example.com");
+    const caddyfile = fs.readFileSync(path.join(dir, "Caddyfile"), "utf8");
+    assert.match(caddyfile, /cms\.example\.com \{/);
+});
+
+test("Docker configuration --domain changes an existing domain and keeps unrelated secrets", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ".env"), [
+        "DATABASE_URL=postgresql://rayomand:synthetic-password@postgres:5432/rayomand",
+        "PUBLIC_ORIGIN=https://old.example.com",
+        "RAYOMAND_DOMAIN=old.example.com",
+        "SETUP_TOKEN=keep-setup-token",
+        "MAIL_SESSION_SECRET=keep-mail-secret",
+        "TWO_FACTOR_KEY=keep-two-factor-key",
+    ].join("\n") + "\n");
+    const result = runConfigure(dir, ["--domain", "new.example.com"]);
+    assert.equal(result.status, 0, result.stderr);
+    const values = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
+    assert.equal(values.get("DATABASE_URL"), "postgresql://rayomand:synthetic-password@postgres:5432/rayomand");
+    assert.equal(values.get("PUBLIC_ORIGIN"), "https://new.example.com");
+    assert.equal(values.get("RAYOMAND_DOMAIN"), "new.example.com");
+    assert.equal(values.get("SETUP_TOKEN"), "keep-setup-token");
+    assert.equal(values.get("MAIL_SESSION_SECRET"), "keep-mail-secret");
+    assert.equal(values.get("TWO_FACTOR_KEY"), "keep-two-factor-key");
+    const caddyfile = fs.readFileSync(path.join(dir, "Caddyfile"), "utf8");
+    assert.match(caddyfile, /new\.example\.com \{/);
+});
+
+test("Docker configuration without --domain preserves a custom https PUBLIC_ORIGIN", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ".env"), [
+        "DATABASE_URL=postgresql://rayomand:synthetic-password@postgres:5432/rayomand",
+        "PUBLIC_ORIGIN=https://custom.example.com:8443",
+    ].join("\n") + "\n");
+    const result = runConfigure(dir);
+    assert.equal(result.status, 0, result.stderr);
+    const values = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
+    assert.equal(values.get("PUBLIC_ORIGIN"), "https://custom.example.com:8443");
+});
+
+test("Docker configuration without --domain preserves an IP PUBLIC_ORIGIN with port", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ".env"), [
+        "DATABASE_URL=postgresql://rayomand:synthetic-password@postgres:5432/rayomand",
+        "PUBLIC_ORIGIN=http://203.0.113.10:3131",
+    ].join("\n") + "\n");
+    const result = runConfigure(dir);
+    assert.equal(result.status, 0, result.stderr);
+    const values = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
+    assert.equal(values.get("PUBLIC_ORIGIN"), "http://203.0.113.10:3131");
+    const caddyfile = fs.readFileSync(path.join(dir, "Caddyfile"), "utf8");
+    assert.match(caddyfile, /^:80 \{/m);
+});
+
+test("Docker configuration with an IP-only --domain preserves PUBLIC_ORIGIN verbatim", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ".env"), [
+        "DATABASE_URL=postgresql://rayomand:synthetic-password@postgres:5432/rayomand",
+        "PUBLIC_ORIGIN=https://cms.example.com",
+    ].join("\n") + "\n");
+    const result = runConfigure(dir, ["--domain", "203.0.113.10"]);
+    assert.equal(result.status, 0, result.stderr);
+    const values = envMap(fs.readFileSync(path.join(dir, ".env"), "utf8"));
+    assert.equal(values.get("PUBLIC_ORIGIN"), "https://cms.example.com");
+});
+
 test("Dockerfile.init copies both bootstrap modules and runs it", () => {
     const text = fs.readFileSync(path.join(import.meta.dirname, "..", "Dockerfile.init"), "utf8");
     assert.match(text, /COPY scripts\/postgres-url-init\.mjs scripts\/deployment-env\.mjs/);

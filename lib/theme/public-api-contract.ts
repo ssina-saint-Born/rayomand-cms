@@ -88,7 +88,7 @@ export const PUBLIC_API_ENDPOINTS: readonly PublicApiEndpoint[] = [
         path: "/api/public/frontend",
         method: "GET",
         params: [],
-        summary: "{slug, entry} of the active uploaded front-end (\"\" / null when none); middleware-facing.",
+        summary: "{slug, entry, hasWasm} of the active uploaded front-end (\"\" / null / false when none); middleware-facing.",
     },
     {
         path: "/api/public/profile-fields",

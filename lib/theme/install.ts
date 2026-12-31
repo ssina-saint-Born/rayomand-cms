@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile, readdir, stat } from "node:fs/promises";
+import { mkdir, rm, writeFile, readdir, stat, lstat } from "node:fs/promises";
 import path from "node:path";
 import { normalizeTheme, toActiveTheme } from "./spec";
 import { listPacks, savePacks, getActiveFrontend, type StoredPack } from "./store";
@@ -71,6 +71,67 @@ export async function cleanupStaleStagingDirs(maxAgeMs = 60 * 60 * 1000): Promis
     } catch { /* housekeeping must never break an install or a listing */ }
 }
 
+const FRONTEND_WASM_CACHE_TTL_MS = 10_000;
+const MAX_WASM_SCAN_DEPTH = 12;
+const MAX_WASM_SCAN_ENTRIES = 5500;
+const frontendWasmCache = new Map<string, { at: number; value: boolean }>();
+
+/** Drop cached `.wasm` detection for one front-end, or all front-ends. */
+export function invalidateFrontendWasmCache(slug?: string): void {
+    if (slug === undefined) frontendWasmCache.clear();
+    else frontendWasmCache.delete(slug);
+}
+
+/**
+ * Whether an installed front-end contains a servable `.wasm` file. Bounded,
+ * symlink-refusing scan under public/frontends/<slug>; any error or unsafe
+ * path fails closed as false. Cached briefly because the public metadata
+ * endpoint is hit on page requests.
+ */
+export async function frontendHasWasm(slug: string): Promise<boolean> {
+    if (!/^[a-z0-9][a-z0-9-]{1,63}$/.test(slug)) return false;
+    const cached = frontendWasmCache.get(slug);
+    if (cached && Date.now() - cached.at < FRONTEND_WASM_CACHE_TTL_MS) return cached.value;
+
+    let found = false;
+    try {
+        const root = path.resolve(FRONTEND_ROOT, slug);
+        const relRoot = path.relative(FRONTEND_ROOT, root);
+        if (relRoot && !relRoot.startsWith("..") && !path.isAbsolute(relRoot)) {
+            const info = await lstat(root);
+            if (info.isDirectory() && !info.isSymbolicLink()) {
+                let scanned = 0;
+                const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+                while (stack.length && !found) {
+                    const current = stack.pop()!;
+                    const entries = await readdir(current.dir, { withFileTypes: true });
+                    for (const e of entries) {
+                        scanned++;
+                        if (scanned > MAX_WASM_SCAN_ENTRIES) {
+                            stack.length = 0;
+                            break;
+                        }
+                        if (e.isSymbolicLink() || e.name.startsWith(".")) continue;
+                        if (e.isDirectory()) {
+                            if (current.depth < MAX_WASM_SCAN_DEPTH)
+                                stack.push({ dir: path.join(current.dir, e.name), depth: current.depth + 1 });
+                            continue;
+                        }
+                        if (e.isFile() && e.name.toLowerCase().endsWith(".wasm")) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    } catch {
+        found = false;
+    }
+    frontendWasmCache.set(slug, { at: Date.now(), value: found });
+    return found;
+}
+
 /**
  * Permanently delete an installed front-end's directory under
  * public/frontends/<slug>. Strictly validated: the slug must be a plain name
@@ -91,6 +152,7 @@ export async function deleteInstalledFrontend(slug: string): Promise<void> {
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel))
         throw new Error("Unsafe front-end path.");
     await rm(target, { recursive: true, force: true });
+    invalidateFrontendWasmCache(clean);
 }
 
 export async function installPackage(pkg: ParsedPackage, opts: InstallOptions = {}): Promise<InstallResult> {
@@ -163,6 +225,7 @@ export async function installPackage(pkg: ParsedPackage, opts: InstallOptions = 
             await rm(staging, { recursive: true, force: true }).catch(() => { });
             return { ...base, ok: false, status: "rejected", message: `Static install failed: ${error?.message || error}` };
         }
+        invalidateFrontendWasmCache(manifest.slug);
         await recordInstalled(pkg, "installed", `Static frontend at /frontends/${manifest.slug}/${manifest.entry}`);
         // Uploading a front-end is the operator saying "this is my site now",
         // so it is made live immediately rather than waiting for a second click.
@@ -199,6 +262,7 @@ export async function installPackage(pkg: ParsedPackage, opts: InstallOptions = 
             await rm(staging, { recursive: true, force: true }).catch(() => { });
             return { ...base, ok: false, status: "rejected", message: `Server frontend install failed: ${error?.message || error}` };
         }
+        invalidateFrontendWasmCache(manifest.slug);
         await recordInstalled(pkg, "installed", `Server frontend written to public/frontends/${manifest.slug}. Start it with: ${manifest.start?.command} on port ${manifest.start?.port}.`);
         return {
             ...base, ok: true, status: "installed",

@@ -35,6 +35,8 @@ if ! printf '%s' "$domain" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]
     || printf '%s' "$domain" | grep -Eq '^[0-9]+(\.[0-9]+){3}$'; then
     domain=""
 fi
+domain_explicit=0
+[ -z "$domain" ] || domain_explicit=1
 
 if [ -f .env ]; then
     database_url=$(env_get DATABASE_URL .env)
@@ -65,12 +67,16 @@ two_factor_key=$(env_get TWO_FACTOR_KEY .env)
 [ -n "$mail_secret" ] || mail_secret=$(random_secret)
 [ -n "$two_factor_key" ] || two_factor_key=$(random_secret)
 
-# PUBLIC_ORIGIN is preserved exactly as the operator (or the mobile
-# installer) wrote it — an https:// origin for a domain deployment must
-# never be rewritten to http://. The scheme is only derived when the
-# variable is absent: https for a domain, http for an IP-only install.
+# An explicit valid --domain updates PUBLIC_ORIGIN to match the new domain
+# and regenerated Caddyfile (matching install.sh). Otherwise PUBLIC_ORIGIN is
+# preserved exactly as the operator (or the mobile installer) wrote it — an
+# https:// origin for a domain deployment must never be rewritten to http://.
+# The scheme is only derived when the variable is absent: https for a domain,
+# http for an IP-only install.
 public_origin=$(env_get PUBLIC_ORIGIN .env)
-if [ -n "$public_origin" ] && [ -z "$domain" ]; then
+if [ "$domain_explicit" = 1 ]; then
+    public_origin="https://$domain"
+elif [ -n "$public_origin" ] && [ -z "$domain" ]; then
     # Recover the domain from a preserved https origin so the Caddyfile
     # matches PUBLIC_ORIGIN (e.g. the mobile installer already wrote
     # https://<domain> and ./configure-docker.sh runs without flags).
