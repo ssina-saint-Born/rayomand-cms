@@ -346,8 +346,15 @@ function connectOnce(host: string, port: number, timeoutMs: number, family?: 4 |
     return new Promise((resolve, reject) => {
         const socket = net.createConnection({ host, port, family });
         socket.setTimeout(timeoutMs);
-        socket.once("connect", () => resolve(socket));
-        socket.once("timeout", () => { socket.destroy(); reject(new Error(`Connection to ${host} timed out.`)); });
+        const onTimeout = () => { socket.destroy(); reject(new Error(`Connection to ${host} timed out.`)); };
+        socket.once("connect", () => {
+            // The connect timeout must not survive into the SMTP session: otherwise
+            // an idle period between commands destroys a live connection.
+            socket.setTimeout(0);
+            socket.off("timeout", onTimeout);
+            resolve(socket);
+        });
+        socket.once("timeout", onTimeout);
         socket.once("error", (error) => {
             socket.destroy();
             reject(new Error(`${host}: ${formatNetError(error)}`, { cause: error }));
@@ -378,8 +385,9 @@ interface SmtpWaiter {
 }
 
 // Small line-oriented SMTP client used only for outbound relay.
-class SmtpSession {
+export class SmtpSession {
     private buffer = "";
+    private lines: string[] = [];
     private waiters: SmtpWaiter[] = [];
     private fatalError: Error | null = null;
     private stage = "banner";
@@ -438,10 +446,20 @@ class SmtpSession {
                 clearTimeout(waiter.timer);
                 waiter.resolve(line);
             }
+            else {
+                // A multi-line reply can arrive in one chunk while readReply is
+                // only waiting for its first line. Queue the rest instead of
+                // dropping them, or the next readLine() times out.
+                this.lines.push(line);
+            }
         }
     }
 
     private readLine(): Promise<string> {
+        // Lines already received (including the final reply of a server that
+        // closed right after sending it) win over a later close/error.
+        if (this.lines.length > 0)
+            return Promise.resolve(this.lines.shift()!);
         if (this.fatalError)
             return Promise.reject(this.fatalError);
         return new Promise((resolve, reject) => {
@@ -519,6 +537,11 @@ class SmtpSession {
         await this.expect(220);
         const oldSocket = this.socket;
         this.detachSocket(oldSocket);
+        // Hold the raw socket so no plaintext bytes are consumed without a
+        // listener during the TLS handshake, and drop any pre-TLS leftovers.
+        oldSocket.pause();
+        this.buffer = "";
+        this.lines = [];
         const secured = await new Promise<tls.TLSSocket>((resolve, reject) => {
             const onError = (error: Error) => {
                 tlsSocket.destroy();
@@ -532,7 +555,6 @@ class SmtpSession {
         });
         this.attachSocket(secured as unknown as net.Socket);
         this.secure = true;
-        this.buffer = "";
     }
 }
 
