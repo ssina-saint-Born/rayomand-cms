@@ -31,13 +31,27 @@ const headersOf = async (url) => {
   return { status: res.status(), headers: res.headers() };
 };
 
+function hasUnsafeEval(cspHeader) {
+  const header = typeof cspHeader === "string" ? cspHeader : "";
+  return header.split(",").some((policy) =>
+    policy.split(";").some((directive) => {
+      const tokens = directive.trim().split(/\s+/).filter(Boolean);
+      return tokens.slice(1).some((token) => {
+        const value = token.replace(/^(['"])(.*)\1$/, "$2").toLowerCase();
+        return value === "unsafe-eval";
+      });
+    }),
+  );
+}
+
 try {
   // ---- Priority 1 + 8: response headers on the public site ----
   const home = await headersOf(BASE + "/");
   const csp = home.headers["content-security-policy"] || "";
   rec("csp/header-present", !!csp, csp.slice(0, 90) + "…");
   rec("csp/no-unsafe-inline", !/\bunsafe-inline\b/.test(csp), `contains unsafe-inline=${/\bunsafe-inline\b/.test(csp)}`);
-  rec("csp/no-unsafe-eval", !/\bunsafe-eval\b/.test(csp), `contains unsafe-eval=${/\bunsafe-eval\b/.test(csp)}`);
+  const containsUnsafeEval = hasUnsafeEval(csp);
+  rec("csp/no-unsafe-eval", !containsUnsafeEval, `contains unsafe-eval=${containsUnsafeEval}`);
   rec("header/x-content-type-options", (home.headers["x-content-type-options"] || "") === "nosniff", home.headers["x-content-type-options"]);
   rec("header/x-frame-options", (home.headers["x-frame-options"] || "") === "DENY", home.headers["x-frame-options"]);
   rec("header/referrer-policy", (home.headers["referrer-policy"] || "") === "strict-origin-when-cross-origin", home.headers["referrer-policy"]);

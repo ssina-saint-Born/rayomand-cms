@@ -218,3 +218,48 @@ test("source invariants: zero-import route, gated wasm CSP, three hasWasm respon
   assert.equal((routeHandler.match(/hasWasm:\s*false/g) || []).length, 2, "both empty paths emit hasWasm: false");
   assert.match(routeHandler, /\{\s*slug,\s*entry:\s*found\.entry,\s*hasWasm\s*\}/);
 });
+
+test("hasUnsafeEval tokenizes CSP policies, directives and source tokens", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const source = readFileSync(path.join(repoRoot, "scripts/sec-live-test.mjs"), "utf8");
+  const start = source.indexOf("function hasUnsafeEval(");
+  assert.ok(start >= 0, "hasUnsafeEval must exist in sec-live-test.mjs");
+  const bodyStart = source.indexOf("{", start);
+  assert.ok(bodyStart > start, "hasUnsafeEval must have a body");
+  let depth = 0;
+  let end = -1;
+  for (let i = bodyStart; i < source.length; i++) {
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  assert.ok(end > bodyStart, "hasUnsafeEval body must be balanced");
+  const fnSource = source.slice(start, end);
+  const hasUnsafeEval = runInNewContext(`(${fnSource})`, Object.create(null)) as (header: unknown) => boolean;
+
+  const cases: Array<[unknown, boolean, string]> = [
+    ["", false, "empty header"],
+    ["default-src 'self'; script-src 'self'", false, "no eval token"],
+    ["default-src 'self'; script-src 'self' 'wasm-unsafe-eval'", false, "wasm token"],
+    ["default-src 'self'; script-src 'self' 'WASM-UNSAFE-EVAL'", false, "uppercase wasm token"],
+    ["default-src 'self'; report-uri /unsafe-eval", false, "path containing unsafe-eval"],
+    ["default-src 'self'; script-src 'self' https://unsafe-eval.example", false, "hostname containing unsafe-eval"],
+    ["default-src 'self'; script-src 'self' 'unsafe-eval'", true, "single-quoted token"],
+    ["default-src 'self'; script-src 'self' 'UNSAFE-EVAL'", true, "uppercase single-quoted token"],
+    ["default-src 'self'; script-src 'self' \"unsafe-eval\"", true, "double-quoted token"],
+    ["default-src 'self'; script-src 'self' unsafe-eval", true, "bare token"],
+    ["default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'", true, "allowed token next to wasm token"],
+    ["default-src 'self'; script-src 'self' 'unsafe-eval', default-src 'self'", true, "multi-policy merged header"],
+    [undefined, false, "undefined header"],
+    [null, false, "null header"],
+    ["unsafe-eval", false, "directive name only"],
+  ];
+  for (const [header, expected, label] of cases) {
+    assert.equal(hasUnsafeEval(header), expected, `${label}: ${String(header)}`);
+  }
+});
