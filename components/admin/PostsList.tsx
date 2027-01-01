@@ -154,7 +154,7 @@ export default function PostsList({ type }: {
       </div>
 
       <div className="rm-admin-card overflow-hidden">
-        {loading ? (<Spinner />) : pageItems.length === 0 ? (<EmptyState>{tr("No")}{" "}{type === "page" ? tr("pages") : tr("posts")} {" "}{tr("found.")}</EmptyState>) : (<table className="rm-table">
+        {loading ? (<Spinner />) : pageItems.length === 0 ? (<EmptyState>{type === "page" ? tr("No pages found.") : tr("No posts found.")}</EmptyState>) : (<table className="rm-table">
             <thead>
               <tr>
                 <th className="w-8"><input type="checkbox" checked={allChecked} onChange={() => setSelected(allChecked ? [] : pageItems.map((p) => p.id))}/></th>

@@ -122,7 +122,7 @@ export function registerCommerceTools(registry: ToolRegistry): void {
         description: "Post a reply on a support ticket.",
         scope: "commerce:write",
         inputSchema: { id: idField, message: z.string().min(1), dry_run: dryRun },
-        plan: (args) => ({ method: "POST", path: `/api/commerce/tickets/${args.id}/reply`, body: { message: args.message } }),
+        plan: (args) => ({ method: "POST", path: `/api/commerce/tickets/${args.id}/reply`, body: { body: args.message } }),
     });
 
     registry.register({

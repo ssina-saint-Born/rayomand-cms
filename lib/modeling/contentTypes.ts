@@ -1,6 +1,7 @@
 import { getDb, now, withTransaction } from "../db";
 import { parseJson } from "../shop/core";
 import { isKnownEntityType } from "./entityTypes";
+import { parseAccessRules } from "./access";
 
 export interface DcContentType {
   id: number;
@@ -48,6 +49,12 @@ export function assertMachineName(name: string): string | null {
 
 const BASE_TYPES = new Set(["post", "page", "custom"]);
 
+function assertValidAccessRules(value: unknown): void {
+  if (!parseAccessRules(value).valid) {
+    throw new Error("Invalid access rules: the access field contains malformed rules or unknown keys.");
+  }
+}
+
 export async function createContentType(input: Record<string, any>): Promise<DcContentType> {
   return withTransaction(async () => {
     const db = getDb();
@@ -55,8 +62,15 @@ export async function createContentType(input: Record<string, any>): Promise<DcC
     const err = assertMachineName(machine);
     if (err) throw new Error(err);
     if (!input.label) throw new Error("A label is required.");
-    const base = BASE_TYPES.has(input.base_type) ? input.base_type : "custom";
-    const entityType = isKnownEntityType(input.entity_type) ? String(input.entity_type) : "custom";
+    if (input.base_type !== undefined && (typeof input.base_type !== "string" || !BASE_TYPES.has(input.base_type))) {
+      throw new Error(`Invalid base_type "${String(input.base_type)}". Expected one of: post, page, custom.`);
+    }
+    if (input.entity_type !== undefined && (typeof input.entity_type !== "string" || !isKnownEntityType(input.entity_type))) {
+      throw new Error(`Invalid entity_type "${String(input.entity_type)}".`);
+    }
+    if (input.access !== undefined) assertValidAccessRules(input.access);
+    const base = input.base_type !== undefined ? input.base_type : "custom";
+    const entityType = input.entity_type !== undefined ? String(input.entity_type) : "custom";
     const position = Number(input.position ?? 0);
     const workflowId = input.workflow_id ? Number(input.workflow_id) : null;
     if (workflowId != null && (!Number.isSafeInteger(workflowId) || workflowId <= 0)) throw new Error("Invalid workflow.");
@@ -80,6 +94,13 @@ export async function updateContentType(id: number, input: Record<string, any>):
       const err = assertMachineName(String(input.machine_name));
       if (err) throw new Error(err);
     }
+    if (input.base_type !== undefined && (typeof input.base_type !== "string" || !BASE_TYPES.has(input.base_type))) {
+      throw new Error(`Invalid base_type "${String(input.base_type)}". Expected one of: post, page, custom.`);
+    }
+    if (input.entity_type !== undefined && (typeof input.entity_type !== "string" || !isKnownEntityType(input.entity_type))) {
+      throw new Error(`Invalid entity_type "${String(input.entity_type)}".`);
+    }
+    if (input.access !== undefined) assertValidAccessRules(input.access);
     if (input.workflow_id !== undefined && input.workflow_id != null && Number(input.workflow_id) !== 0) {
       const workflowId = Number(input.workflow_id);
       if (!Number.isSafeInteger(workflowId) || workflowId <= 0) throw new Error("Invalid workflow.");
@@ -92,8 +113,8 @@ export async function updateContentType(id: number, input: Record<string, any>):
     if (input.label !== undefined) push("label", String(input.label).trim());
     if (input.description !== undefined) push("description", String(input.description));
     if (input.machine_name !== undefined) push("machine_name", String(input.machine_name).trim());
-    if (input.base_type !== undefined) push("base_type", BASE_TYPES.has(input.base_type) ? input.base_type : existing.base_type);
-    if (input.entity_type !== undefined) push("entity_type", isKnownEntityType(input.entity_type) ? String(input.entity_type) : existing.entity_type);
+    if (input.base_type !== undefined) push("base_type", input.base_type);
+    if (input.entity_type !== undefined) push("entity_type", String(input.entity_type));
     if (input.workflow_id !== undefined) {
       const wid = input.workflow_id == null || Number(input.workflow_id) === 0 ? null : Number(input.workflow_id);
       push("workflow_id", wid);
