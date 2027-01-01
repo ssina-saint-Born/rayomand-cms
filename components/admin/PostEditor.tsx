@@ -40,6 +40,45 @@ interface ModerationDetail {
         snapshot: Record<string, any>;
     } | null;
 }
+interface CustomField {
+    id: number;
+    machine_name: string;
+    label: string;
+    description: string;
+    field_type: string;
+    cardinality: number;
+    required: number;
+    settings: Record<string, unknown>;
+}
+function isMultiField(field: CustomField): boolean {
+    return field.cardinality === -1 || field.cardinality > 1;
+}
+function customInputValue(field: CustomField, raw: any): any {
+    if (raw === null || raw === undefined) return field.field_type === "boolean" ? false : "";
+    if (field.field_type === "boolean") return !!raw;
+    if (field.field_type === "entity_reference" || field.field_type === "media_reference") {
+        return typeof raw === "object" && raw !== null ? (raw.target_id ?? "") : raw;
+    }
+    return raw;
+}
+function customFieldInput(field: CustomField, value: any, onChange: (value: any) => void) {
+    const v = customInputValue(field, value);
+    if (field.field_type === "textarea")
+        return <textarea className="rm-input min-h-[60px]" value={String(v ?? "")} onChange={(e) => onChange(e.target.value)}/>;
+    if (field.field_type === "boolean")
+        return <input type="checkbox" checked={!!v} onChange={(e) => onChange(e.target.checked)}/>;
+    if (field.field_type === "integer" || field.field_type === "decimal")
+        return <input type="number" className="rm-input" step={field.field_type === "decimal" ? "any" : "1"} value={String(v ?? "")} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}/>;
+    if (field.field_type === "email")
+        return <input type="email" className="rm-input" dir="ltr" value={String(v ?? "")} onChange={(e) => onChange(e.target.value)}/>;
+    if (field.field_type === "url")
+        return <input type="url" className="rm-input" dir="ltr" value={String(v ?? "")} onChange={(e) => onChange(e.target.value)}/>;
+    if (field.field_type === "datetime")
+        return <input type="datetime-local" className="rm-input" value={String(v ?? "")} onChange={(e) => onChange(e.target.value)}/>;
+    if (field.field_type === "entity_reference" || field.field_type === "media_reference")
+        return <input type="number" min={1} step={1} className="rm-input" value={String(v ?? "")} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}/>;
+    return <input type="text" className="rm-input" dir="ltr" value={String(v ?? "")} onChange={(e) => onChange(e.target.value)}/>;
+}
 function BlockEdit({ block, onChange, openPicker, }: {
     block: Block;
     onChange: (attrs: Record<string, any>) => void;
@@ -171,6 +210,9 @@ export default function PostEditor({ postId, type }: {
     const [status, setStatus] = useState("draft");
     const [contentTypes, setContentTypes] = useState<DcContentType[]>([]);
     const [contentTypeId, setContentTypeId] = useState<number | null>(null);
+    const [customFields, setCustomFields] = useState<CustomField[]>([]);
+    const [customValues, setCustomValues] = useState<Record<string, any>>({});
+    const [customFieldsLoaded, setCustomFieldsLoaded] = useState(false);
     const [moderation, setModeration] = useState<ModerationDetail | null>(null);
     const [categoryIds, setCategoryIds] = useState<number[]>([]);
     const [tagIds, setTagIds] = useState<number[]>([]);
@@ -310,6 +352,87 @@ export default function PostEditor({ postId, type }: {
             setLoading(false);
         })();
     }, [postId, type, loadTerms]);
+    useEffect(() => {
+        let cancelled = false;
+        if (!contentTypeId) {
+            setCustomFields([]);
+            setCustomValues({});
+            setCustomFieldsLoaded(false);
+            return;
+        }
+        setCustomFieldsLoaded(false);
+        (async () => {
+            try {
+                const defs = await api<{ items: CustomField[] }>(`/api/modeling/content-types/${contentTypeId}/fields`);
+                if (cancelled)
+                    return;
+                const fields = defs.items || [];
+                let values: Record<string, any> = {};
+                if (savedId) {
+                    try {
+                        const stored = await api<Record<string, any>>(`/api/modeling/entity-fields?table=posts&id=${savedId}&content_type_id=${contentTypeId}`);
+                        if (cancelled)
+                            return;
+                        values = stored || {};
+                    }
+                    catch {
+                        if (cancelled)
+                            return;
+                        values = {};
+                    }
+                }
+                const normalized: Record<string, any> = {};
+                for (const field of fields) {
+                    const existing = values[field.machine_name];
+                    if (isMultiField(field)) {
+                        if (Array.isArray(existing))
+                            normalized[field.machine_name] = existing;
+                        else if (existing === undefined || existing === null || existing === "")
+                            normalized[field.machine_name] = [];
+                        else
+                            normalized[field.machine_name] = [existing];
+                    }
+                    else {
+                        normalized[field.machine_name] = existing === undefined ? "" : existing;
+                    }
+                }
+                setCustomFields(fields);
+                setCustomValues(normalized);
+                setCustomFieldsLoaded(true);
+            }
+            catch (e: any) {
+                if (cancelled)
+                    return;
+                setCustomFields([]);
+                setCustomValues({});
+                setCustomFieldsLoaded(false);
+                setMessage({ type: "error", text: e.message || tr("Could not load custom fields.") });
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [contentTypeId, savedId, tr]);
+    function updateCustomValue(machine: string, value: any) {
+        setCustomValues((prev) => ({ ...prev, [machine]: value }));
+    }
+    function buildCustomPayload(): Record<string, any> {
+        const payload: Record<string, any> = {};
+        for (const field of customFields) {
+            const value = customValues[field.machine_name];
+            if (isMultiField(field)) {
+                const items = Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
+                const cleaned = items.filter((item) => item !== "" && item !== null && item !== undefined);
+                payload[field.machine_name] = cleaned;
+            }
+            else {
+                if (value === undefined || value === null || value === "" || value === false) {
+                    if (field.required || value === false) payload[field.machine_name] = value === undefined ? "" : value;
+                    continue;
+                }
+                payload[field.machine_name] = value;
+            }
+        }
+        return payload;
+    }
     function updateBlock(id: string, attrs: Record<string, any>) {
         setBlocks((prev) => prev.map((b) => (b.id === id ? { ...b, attrs } : b)));
     }
@@ -415,6 +538,14 @@ export default function PostEditor({ postId, type }: {
                 result = await api<Post>(base, { method: "POST", body: JSON.stringify(payload) });
             setSavedId(result.id);
             setContentTypeId(result.content_type_id || contentTypeId);
+            const savedPostId = result.id || savedId;
+            const savedCtId = result.content_type_id || contentTypeId;
+            if (savedPostId && savedCtId && customFieldsLoaded && customFields.length > 0) {
+                await api(`/api/modeling/entity-fields?table=posts&id=${savedPostId}&content_type_id=${savedCtId}`, {
+                    method: "PUT",
+                    body: JSON.stringify(buildCustomPayload()),
+                });
+            }
             const moderated = (result as Post).moderation;
             let submitted = false;
             if (moderated) {
@@ -616,6 +747,37 @@ export default function PostEditor({ postId, type }: {
                 </select>
               </label>)}
           </div>
+
+          {contentTypeId && customFields.length > 0 && (<div className="rm-admin-card p-4 space-y-3">
+              <h3 className="font-semibold text-sm text-rm-dark">{tr("Custom fields")}</h3>
+              {!customFieldsLoaded && <p className="text-xs text-rm-muted">{tr("Loading custom fields…")}</p>}
+              {customFields.map((field) => {
+                  const multi = isMultiField(field);
+                  const value = customValues[field.machine_name];
+                  const max = field.cardinality > 1 ? field.cardinality : null;
+                  if (multi) {
+                      const items: any[] = Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [""] : [value];
+                      return (<div key={field.id} className="space-y-1">
+                          <div className="text-xs text-rm-muted">{tr(field.label)}{field.required ? " *" : ""}</div>
+                          {field.description && <p className="text-xs text-rm-muted">{field.description}</p>}
+                          {items.map((item, index) => (<div key={index} className="flex gap-2 items-center">
+                              <div className="flex-1">{customFieldInput(field, item, (next) => {
+                                  const copy = [...items];
+                                  copy[index] = next;
+                                  updateCustomValue(field.machine_name, copy);
+                              })}</div>
+                              <button type="button" className="rm-btn rm-btn-ghost" title={tr("Remove")} onClick={() => updateCustomValue(field.machine_name, items.filter((_, i) => i !== index))}>×</button>
+                            </div>))}
+                          {(!max || items.length < max) && <button type="button" className="rm-btn rm-btn-ghost text-xs" onClick={() => updateCustomValue(field.machine_name, [...items, ""])}>{tr("+ Add value")}</button>}
+                        </div>);
+                  }
+                  return (<div key={field.id} className="space-y-1">
+                      <div className="text-xs text-rm-muted">{tr(field.label)}{field.required ? " *" : ""}</div>
+                      {field.description && <p className="text-xs text-rm-muted">{field.description}</p>}
+                      <div>{customFieldInput(field, value, (next) => updateCustomValue(field.machine_name, next))}</div>
+                    </div>);
+              })}
+            </div>)}
 
           {languages.length > 1 && (<div className="rm-admin-card p-4 space-y-2">
               <h3 className="font-semibold text-sm text-rm-dark">{tr("Translations")}</h3>

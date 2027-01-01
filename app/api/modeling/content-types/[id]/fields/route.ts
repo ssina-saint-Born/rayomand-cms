@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
-  const { res } = await auth("editor");
+  const { res } = await auth("contributor");
   if (res) return res;
   const contentTypeId = Number(params.id);
   return ok({ items: await listFields(contentTypeId), types: MODELING_FIELD_TYPES });
