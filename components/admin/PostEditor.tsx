@@ -3,6 +3,7 @@ import { useI18n } from "@/components/LanguageProvider";
 
 import React, { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import type { Block, Media, Post, Term } from "@/lib/types";
 import { BLOCK_DEFS, newBlock, blockLabel } from "@/lib/block-defs";
 import { RenderBlocks } from "@/lib/blocks";
@@ -371,11 +372,11 @@ export default function PostEditor({ postId, type }: {
             });
             await loadTerms();
             if (tax === "category") {
-                setCategoryIds((p) => [...p, term.id]);
+                setCategoryIds((p) => p.includes(term.id) ? p : [...p, term.id]);
                 setNewCat("");
             }
             else {
-                setTagIds((p) => [...p, term.id]);
+                setTagIds((p) => p.includes(term.id) ? p : [...p, term.id]);
                 setNewTag("");
             }
         }
@@ -672,7 +673,10 @@ export default function PostEditor({ postId, type }: {
 
           {type === "post" && (<>
               <div className="rm-admin-card p-4 space-y-2">
-                <h3 className="font-semibold text-sm text-rm-dark">{tr("Categories")}</h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-semibold text-sm text-rm-dark">{tr("Categories")}</h3>
+                  <Link href="/studio/categories" className="text-xs text-rm-blue hover:underline">{tr("Manage")}</Link>
+                </div>
                 <div className="max-h-36 overflow-y-auto space-y-1">
                   {categories.map((c) => (<label key={c.id} className="flex items-center gap-2 text-sm">
                       <input type="checkbox" checked={categoryIds.includes(c.id)} onChange={() => setCategoryIds((p) => toggle(p, c.id))}/> {c.name}
@@ -685,7 +689,10 @@ export default function PostEditor({ postId, type }: {
               </div>
 
               <div className="rm-admin-card p-4 space-y-2">
-                <h3 className="font-semibold text-sm text-rm-dark">{tr("Tags")}</h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-semibold text-sm text-rm-dark">{tr("Tags")}</h3>
+                  <Link href="/studio/tags" className="text-xs text-rm-blue hover:underline">{tr("Manage")}</Link>
+                </div>
                 <div className="max-h-36 overflow-y-auto space-y-1">
                   {tags.map((t) => (<label key={t.id} className="flex items-center gap-2 text-sm">
                       <input type="checkbox" checked={tagIds.includes(t.id)} onChange={() => setTagIds((p) => toggle(p, t.id))}/> {t.name}

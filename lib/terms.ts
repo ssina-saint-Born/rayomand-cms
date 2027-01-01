@@ -25,6 +25,10 @@ export async function getTermBySlug(taxonomy: string, slug: string, lang?: strin
         : await getDb().one("SELECT * FROM terms WHERE taxonomy=$1 AND slug=$2", taxonomy, slug)) as Term | undefined;
     return r ? (await withCount(r)) : null;
 }
+export async function findTermByName(taxonomy: string, name: string, lang?: string): Promise<Term | null> {
+    const r = (await getDb().one("SELECT * FROM terms WHERE taxonomy=$1 AND lang=$2 AND LOWER(TRIM(name))=LOWER(TRIM($3))", taxonomy, lang || "", name)) as Term | undefined;
+    return r ? (await withCount(r)) : null;
+}
 export async function createTerm(data: {
     taxonomy: "category" | "tag";
     name: string;

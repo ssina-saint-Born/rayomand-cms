@@ -1,4 +1,4 @@
-import { listTerms, getTerm, createTerm, updateTerm, deleteTerm } from "./terms";
+import { listTerms, getTerm, findTermByName, createTerm, updateTerm, deleteTerm } from "./terms";
 import { ok, fail, readBody, auth } from "./api";
 type Tax = "category" | "tag";
 export async function handleTermList(tax: Tax): Promise<Response> {
@@ -9,14 +9,20 @@ export async function handleTermCreate(tax: Tax, req: Request): Promise<Response
     if (res)
         return res;
     const body = await readBody(req);
-    if (!body.name)
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name)
         return fail("Name is required");
+    const lang = typeof body.lang === "string" ? body.lang : "";
+    const existing = await findTermByName(tax, name, lang);
+    if (existing)
+        return ok(existing);
     const id = (await createTerm({
         taxonomy: tax,
-        name: body.name,
+        name,
         slug: body.slug,
         description: body.description,
         parent_id: body.parent_id,
+        lang,
     }));
     return ok((await getTerm(id)), 201);
 }
