@@ -3,7 +3,7 @@
 import { useI18n } from "@/components/LanguageProvider";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BLOCK_DEFS, blockLabel, newBlock } from "@/lib/block-defs";
 import { RenderBlocks } from "@/lib/blocks";
 import { api } from "@/lib/client";
@@ -16,6 +16,8 @@ import { Notice, PageHeader } from "../ui";
 import { isStructuredBlockType } from "@/lib/structured-blocks";
 
 let regionCounter = 0;
+const MACHINE_RE = /^[a-z][a-z0-9_]*$/;
+const REGION_ID_RE = /^[a-z][a-z0-9_-]*$/;
 function newRegion(): LayoutRegion {
   regionCounter += 1;
   const suffix = `${Date.now().toString(36)}_${regionCounter}`;
@@ -179,7 +181,12 @@ export default function LayoutEditor({ layout }: { layout?: LayoutDefinition }) 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
+  const errorRef = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState(false);
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error]);
 
   useEffect(() => {
     let active = true;
@@ -260,6 +267,7 @@ export default function LayoutEditor({ layout }: { layout?: LayoutDefinition }) 
   };
   const previewLayouts = [previewLayout, ...layouts.filter((item) => item.id !== previewLayout.id)];
   const reusableLayouts = layouts.filter((item) => item.id !== layout?.id);
+  const machineInvalid = !!machineName && !MACHINE_RE.test(machineName);
 
   return <div>
     <PageHeader title={layout ? tr("Edit layout") : tr("Create layout")} action={<div className="flex flex-wrap gap-2">
@@ -267,10 +275,10 @@ export default function LayoutEditor({ layout }: { layout?: LayoutDefinition }) 
       {layout && <button className="rm-btn rm-btn-danger" disabled={deleting} onClick={() => void remove()}>{tr("Delete")}</button>}
       <button className="rm-btn rm-btn-primary" disabled={saving || deleting} onClick={() => void save()}>{saving ? tr("Saving…") : tr("Save")}</button>
     </div>}/>
-    {error && <Notice type="error">{tr(error)}</Notice>}
+    {error && <div ref={errorRef} role="alert"><Notice type="error">{tr(error)}</Notice></div>}
     <div className="rm-admin-card p-4 grid gap-4 md:grid-cols-3 mb-4">
       <label className="block text-xs text-rm-muted">{tr("Label")}<input className="rm-input mt-1" value={label} onChange={(event) => setLabel(event.target.value)}/></label>
-      <label className="block text-xs text-rm-muted">{tr("Machine name")}<input className="rm-input mt-1" dir="ltr" pattern="[a-z][a-z0-9_]*" value={machineName} onChange={(event) => setMachineName(event.target.value)}/></label>
+      <label className="block text-xs text-rm-muted">{tr("Machine name")}<input className="rm-input mt-1" dir="ltr" pattern="[a-z][a-z0-9_]*" value={machineName} onChange={(event) => setMachineName(event.target.value.toLowerCase())} autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={machineInvalid || undefined}/>{machineInvalid && <span className="block text-xs text-rm-red mt-1" role="alert">{tr("Use lowercase letters, numbers and underscores.")}</span>}</label>
       <label className="block text-xs text-rm-muted">{tr("Description")}<input className="rm-input mt-1" value={description} onChange={(event) => setDescription(event.target.value)}/></label>
     </div>
     <div className="flex items-center justify-between mb-3">
@@ -289,10 +297,11 @@ export default function LayoutEditor({ layout }: { layout?: LayoutDefinition }) 
       {regions.map((region, regionIndex) => <section key={region.id} className="rm-admin-card p-4 space-y-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block text-xs text-rm-muted flex-1 min-w-40">{tr("Region label")}<input className="rm-input mt-1" value={region.label} onChange={(event) => updateRegion(region.id, { label: event.target.value })}/></label>
-          <label className="block text-xs text-rm-muted flex-1 min-w-40">{tr("Region machine name")}<input className="rm-input mt-1" dir="ltr" value={region.machine_name} onChange={(event) => updateRegion(region.id, { machine_name: event.target.value })}/></label>
-          <label className="block text-xs text-rm-muted w-40">{tr("Region ID")}<input className="rm-input mt-1" dir="ltr" value={region.id} onChange={(event) => updateRegion(region.id, { id: event.target.value })}/></label>
+          <label className="block text-xs text-rm-muted flex-1 min-w-40">{tr("Region machine name")}<input className="rm-input mt-1" dir="ltr" value={region.machine_name} onChange={(event) => updateRegion(region.id, { machine_name: event.target.value.toLowerCase() })} autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={!!region.machine_name && !MACHINE_RE.test(region.machine_name) || undefined}/></label>
+          <label className="block text-xs text-rm-muted w-40">{tr("Region ID")}<input className="rm-input mt-1" dir="ltr" value={region.id} onChange={(event) => updateRegion(region.id, { id: event.target.value })} autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={!!region.id && !REGION_ID_RE.test(region.id) || undefined}/></label>
           <button className="rm-btn rm-btn-ghost" disabled={regions.length === 1} onClick={() => setRegions((current) => current.filter((item) => item.id !== region.id))}>{tr("Remove region")}</button>
         </div>
+        {layout?.id && <p className="text-xs text-rm-muted">{tr("Changing a region ID can break existing section block references.")}</p>}
         <div className="space-y-3">
           {region.blocks.map((block, blockIndex) => <div key={block.id} className="border border-rm-border rounded p-3">
             <div className="flex items-center justify-between gap-2 mb-2">

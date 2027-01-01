@@ -35,6 +35,22 @@ function transitionHydrate(row: any): DcWorkflowTransition {
   return { ...row, weight: Number(row.weight) };
 }
 const TRANSITION_ROLES = new Set(["contributor", "author", "editor", "administrator"]);
+const MACHINE_RE = /^[a-z][a-z0-9_]*$/;
+function assertMachineName(value: string, message: string): void {
+  if (value.length > 64) throw new Error("The machine name is too long.");
+  if (!MACHINE_RE.test(value)) throw new Error(message);
+}
+function assertWeight(value: unknown, message: string): number {
+  const weight = Number(value ?? 0);
+  if (!Number.isInteger(weight)) throw new Error(message);
+  return weight;
+}
+function flagValue(value: unknown): number {
+  return value === true || value === 1 || value === "1" || value === "true" ? 1 : 0;
+}
+function initialLabel(state: string): string {
+  return state.charAt(0).toUpperCase() + state.slice(1).replace(/_/g, " ");
+}
 function assertId(id: number): void {
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Invalid workflow id.");
 }
@@ -94,10 +110,10 @@ export async function createWorkflow(input: Record<string, any>): Promise<DcWork
   return withTransaction(async () => {
     const db = getDb();
     const machine = String(input.machine_name || "").trim();
-    if (!/^[a-z][a-z0-9_]*$/.test(machine)) throw new Error("Use lowercase letters, numbers and underscores.");
+    assertMachineName(machine, "Use lowercase letters, numbers and underscores.");
     if (!input.label) throw new Error("A label is required.");
     const initial = String(input.initial_state || "draft").trim();
-    if (!/^[a-z][a-z0-9_]*$/.test(initial)) throw new Error("Invalid initial state.");
+    assertMachineName(initial, "Invalid initial state.");
     const r = await db.execute(
       "INSERT INTO model_workflows (machine_name,label,initial_state,created_at) VALUES ($1,$2,$3,$4) RETURNING id",
       machine, String(input.label).trim(), initial, now(),
@@ -106,7 +122,7 @@ export async function createWorkflow(input: Record<string, any>): Promise<DcWork
     // Always seed at least one state so the workflow is valid.
     await db.execute(
       "INSERT INTO model_workflow_states (workflow_id,state,label,weight,published,created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-      id, initial, input.label, 0, 0, now(),
+      id, initial, initialLabel(initial), 0, 0, now(),
     );
     return (await getWorkflow(id))!;
   });
@@ -171,13 +187,12 @@ export async function addState(workflowId: number, input: Record<string, any>): 
     const db = getDb();
     if (!(await lockWorkflowRow(db, workflowId))) throw new Error("Workflow not found.");
     const state = String(input.state || "").trim();
-    if (!/^[a-z0-9_]+$/.test(state)) throw new Error("Use lowercase letters, numbers and underscores.");
+    assertMachineName(state, "Use lowercase letters, numbers and underscores.");
     if (!input.label) throw new Error("A label is required.");
-    const weight = Number(input.weight ?? 0);
-    if (!Number.isFinite(weight)) throw new Error("Invalid state weight.");
+    const weight = assertWeight(input.weight, "Invalid state weight.");
     const r = await db.execute(
       "INSERT INTO model_workflow_states (workflow_id,state,label,weight,published,created_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-      workflowId, state, String(input.label).trim(), weight, input.published ? 1 : 0, now(),
+      workflowId, state, String(input.label).trim(), weight, flagValue(input.published), now(),
     );
     return stateHydrate(await db.one("SELECT * FROM model_workflow_states WHERE id=$1", Number(r.id)));
   });
@@ -200,11 +215,9 @@ export async function updateState(workflowId: number, stateId: number, input: Re
       push("label", label);
     }
     if (input.weight !== undefined) {
-      const weight = Number(input.weight);
-      if (!Number.isFinite(weight)) throw new Error("Invalid state weight.");
-      push("weight", weight);
+      push("weight", assertWeight(input.weight, "Invalid state weight."));
     }
-    if (input.published !== undefined) push("published", input.published ? 1 : 0);
+    if (input.published !== undefined) push("published", flagValue(input.published));
     if (!sets.length) return stateHydrate(row);
     vals.push(stateId);
     await db.execute(`UPDATE model_workflow_states SET ${sets.join(",")} WHERE id=$${vals.length}`, ...vals);
@@ -286,8 +299,7 @@ export async function addTransition(workflowId: number, input: Record<string, an
     if (!fromRow || !toRow) throw new Error("Referenced state does not exist in this workflow.");
     const minRole = String(input.min_role || "editor");
     assertTransitionRole(minRole);
-    const weight = Number(input.weight ?? 0);
-    if (!Number.isFinite(weight)) throw new Error("Invalid transition weight.");
+    const weight = assertWeight(input.weight, "Invalid transition weight.");
     const r = await db.execute(
       "INSERT INTO model_workflow_transitions (workflow_id,from_state,to_state,label,weight,min_role,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
       workflowId, from, to, String(input.label || `${from} → ${to}`), weight,
@@ -314,9 +326,7 @@ export async function updateTransition(workflowId: number, transitionId: number,
       push("label", label);
     }
     if (input.weight !== undefined) {
-      const weight = Number(input.weight);
-      if (!Number.isFinite(weight)) throw new Error("Invalid transition weight.");
-      push("weight", weight);
+      push("weight", assertWeight(input.weight, "Invalid transition weight."));
     }
     if (input.min_role !== undefined) {
       const role = String(input.min_role);

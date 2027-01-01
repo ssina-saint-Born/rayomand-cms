@@ -24,6 +24,23 @@ export async function setOption(name: string, value: string | number): Promise<v
         detail: { name },
     });
 }
+export async function deleteOption(name: string): Promise<void> {
+    (await getDb().execute("DELETE FROM options WHERE name=$1", name));
+    // Every configuration deletion is recorded the same way as a write: the
+    // key only, never the value, so secrets stay out of the log.
+    let actor = null;
+    try {
+        actor = await currentUser();
+    } catch { /* called outside a request scope, e.g. a setup script */ }
+    await recordSecurityEvent({
+        event: "settings.changed",
+        actorUserId: actor?.id ?? null,
+        actorUsername: actor?.username ?? "",
+        targetType: "option",
+        targetId: name,
+        detail: { name, action: "delete" },
+    });
+}
 export async function getAllOptions(): Promise<Record<string, string>> {
     let rows: { name: string; value: string }[];
     try {

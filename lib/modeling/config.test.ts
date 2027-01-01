@@ -35,7 +35,7 @@ function manifest(overrides: Record<string, unknown> = {}): Record<string, unkno
     slug_translations: [{ language_slug: "fa", kind: "taxonomy", source: "category", translation: "دسته" }],
     content_types: [{
       machine_name: "article", label: { en: "Article", fa: "مقاله" }, description: "", base_type: "post", entity_type: "post",
-      workflow: "editorial", access: { view: ["editor"] }, position: 0,
+      workflow: "editorial", access: { view_roles: ["editor"] }, position: 0,
     }],
     fields: [{ content_type: "article", machine_name: "summary", label: { en: "Summary", fa: "خلاصه" }, description: "", field_type: "text", cardinality: 1, required: false, settings: { max_length: 200 }, position: 0 }],
     workflows: [{

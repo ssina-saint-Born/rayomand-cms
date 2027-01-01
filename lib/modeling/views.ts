@@ -227,10 +227,12 @@ export async function getViewFieldCatalog(base: ViewBase): Promise<ViewFieldDefi
     ORDER BY ct.position, ct.id, f.position, f.id
   `, base);
 
+  const MACHINE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
   const compatibleRows = rows.filter((row) => {
-    const contentType = String(row.content_type_machine || "");
     return !!row.used_on_base || resolveBundleEntityType(row).table === base;
-  }).filter((row) => row.field_id && /^[a-z][a-z0-9_]{0,63}$/.test(String(row.field_machine || "")));
+  }).filter((row) => row.field_id
+    && MACHINE_NAME.test(String(row.field_machine || ""))
+    && MACHINE_NAME.test(String(row.content_type_machine || "")));
   const machineCounts = new Map<string, number>();
   for (const row of compatibleRows) {
     const machine = String(row.field_machine);
@@ -503,7 +505,8 @@ export async function updateView(id: number, input: Record<string, any>): Promis
 
 export async function deleteView(id: number): Promise<void> {
   if (!Number.isInteger(id) || id <= 0) throw new Error("Invalid view id.");
-  await getDb().execute("DELETE FROM model_views WHERE id=$1", id);
+  const result = await getDb().execute("DELETE FROM model_views WHERE id=$1 RETURNING id", id);
+  if (!result.changes) throw new Error("View not found.");
 }
 
 export function viewAccessDecision(view: Pick<ViewDefinition, "access" | "published">, user: Pick<User, "role"> | null): { status: number; message: string } | null {

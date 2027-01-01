@@ -1,5 +1,5 @@
 import { auth } from "@/lib/api";
-import { deleteSnapshot, getSnapshot } from "@/lib/modeling/config";
+import { ConfigValidationError, deleteSnapshot, getSnapshot } from "@/lib/modeling/config";
 import { adminOk, configFail, snapshotId } from "../../shared";
 
 export const runtime = "nodejs";
@@ -10,7 +10,7 @@ export async function GET(req: Request, ctx: { params: { id: string } }) {
   if (res) return res;
   try {
     const snapshot = await getSnapshot(snapshotId(ctx.params.id));
-    if (!snapshot) return configFail(new Error("Snapshot not found."));
+    if (!snapshot) return configFail(new ConfigValidationError("Snapshot not found."));
     if (new URL(req.url).searchParams.get("download") === "1") {
       return new Response(JSON.stringify(snapshot.data, null, 2), {
         headers: {

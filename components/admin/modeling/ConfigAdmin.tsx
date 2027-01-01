@@ -62,6 +62,11 @@ export default function ConfigAdmin() {
   const [pendingName, setPendingName] = useState("");
   const [result, setResult] = useState<{ title: string; data: ConfigResult } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error]);
 
   const request = useCallback(async <T,>(url: string, init?: RequestInit): Promise<T> => {
     const response = await apiFetch(url, init);
@@ -249,7 +254,7 @@ export default function ConfigAdmin() {
         )}
       </section>
 
-      {error && <div role="alert" className="text-red-600 mb-4">{error}</div>}
+      {error && <div ref={errorRef} role="alert" className="text-red-600 mb-4">{error}</div>}
       {notice && <div role="status" className="text-green-700 mb-4">{notice}</div>}
 
       {result && (
@@ -273,17 +278,30 @@ export default function ConfigAdmin() {
                   </li>
                 ))}
               </ol>
+              {result.data.operations.length > 100 && (
+                <div className="text-xs text-gray-500 mt-1">{tr("Showing {0}–{1} of {2}", { "0": 1, "1": 100, "2": result.data.operations.length })}</div>
+              )}
             </details>
           )}
           {diff.length === 0 ? <p className="text-sm text-gray-600">{tr("No configuration changes.")}</p> : (
-            <ul className="divide-y max-h-96 overflow-auto text-sm">
-              {diff.slice(0, 200).map((entry, index) => (
-                <li key={`${entry.path}-${index}`} className="py-2 flex gap-3">
-                  <span className={entry.kind === "deleted" ? "text-red-600" : entry.kind === "created" ? "text-green-700" : "text-amber-700"}>{tr(entry.kind)}</span>
-                  <code className="break-all" dir="ltr">{entry.path}</code>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="divide-y max-h-96 overflow-auto text-sm">
+                {diff.slice(0, 200).map((entry, index) => {
+                  const retained = mode === "merge" && entry.kind === "deleted";
+                  return (
+                    <li key={`${entry.path}-${index}`} className="py-2 flex gap-3">
+                      <span className={retained ? "text-gray-500" : entry.kind === "deleted" ? "text-red-600" : entry.kind === "created" ? "text-green-700" : "text-amber-700"}>
+                        {tr(entry.kind)}{retained ? ` — ${tr("preserved")}` : ""}
+                      </span>
+                      <code className="break-all" dir="ltr">{entry.path}</code>
+                    </li>
+                  );
+                })}
+              </ul>
+              {diff.length > 200 && (
+                <div className="text-xs text-gray-500 mt-1">{tr("Showing {0}–{1} of {2}", { "0": 1, "1": 200, "2": diff.length })}</div>
+              )}
+            </>
           )}
         </section>
       )}

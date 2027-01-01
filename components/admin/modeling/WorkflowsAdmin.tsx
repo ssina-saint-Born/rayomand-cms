@@ -1,7 +1,9 @@
 "use client";
 import { useI18n } from "@/components/LanguageProvider";
 import { apiFetch } from "@/lib/client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
+
+const MACHINE_RE = /^[a-z][a-z0-9_]*$/;
 
 type Translate = (text: string, values?: Record<string, string | number>) => string;
 interface State { id: number; state: string; label: string; published: number; }
@@ -45,6 +47,12 @@ export default function WorkflowsAdmin() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const machineInvalid = machine.trim().length > 0 && !MACHINE_RE.test(machine.trim());
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -148,15 +156,59 @@ export default function WorkflowsAdmin() {
     setNotice(workflowId ? tr("Workflow assigned.") : tr("Workflow unassigned."));
   }
 
+  async function updateWorkflow(wf: Workflow, nextLabel: string, nextInitialState: string) {
+    if (!nextLabel.trim()) { setError(tr("A label is required.")); return; }
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest<Workflow>(`/api/modeling/workflows/${wf.id}`, tr, "PUT", { label: nextLabel.trim(), initial_state: nextInitialState });
+      setNotice(tr("Workflow updated."));
+      await load();
+    } catch (cause) {
+      setError(errorMessage(cause, tr));
+      throw cause;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeWorkflow(wf: Workflow) {
+    if (!window.confirm(tr("Delete workflow “{0}”?", { "0": wf.label }))) return;
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest(`/api/modeling/workflows/${wf.id}`, tr, "DELETE");
+      setNotice(tr("Workflow deleted."));
+      await load();
+    } catch (cause) {
+      setError(errorMessage(cause, tr));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="p-6 max-w-5xl">
       <h1 className="text-xl font-bold mb-4">{tr("Workflows")}</h1>
       <div className="flex gap-2 mb-6 flex-wrap">
         <input className="border rounded px-3 py-2" placeholder={tr("Label")} value={label} onChange={(event) => setLabel(event.target.value)} required />
-        <input className="border rounded px-3 py-2" placeholder={tr("Machine name")} value={machine} onChange={(event) => setMachine(event.target.value)} required />
+        <input
+          className="border rounded px-3 py-2"
+          placeholder={tr("Machine name")}
+          value={machine}
+          onChange={(event) => setMachine(event.target.value.toLowerCase())}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          dir="ltr"
+          pattern="[a-z][a-z0-9_]*"
+          maxLength={64}
+          aria-invalid={machineInvalid || undefined}
+          required
+        />
         <button className="bg-blue-600 text-white rounded px-4 py-2 disabled:opacity-50" disabled={busy || loading} onClick={create}>{tr("Create")}</button>
       </div>
-      {error && <div className="text-red-600 mb-4" role="alert">{error}</div>}
+      {error && <div ref={errorRef} className="text-red-600 mb-4" role="alert">{error}</div>}
       {notice && <div className="text-green-700 mb-4" role="status">{notice}</div>}
       {loading && <div className="text-gray-500 mb-4">{tr("Loading…")}</div>}
 
@@ -175,7 +227,12 @@ export default function WorkflowsAdmin() {
       <ul className="space-y-4">
         {items.map((wf) => (
           <li key={wf.id} className="border rounded p-4">
-            <div className="font-medium">{wf.label} <span className="text-gray-500 text-sm">({wf.machine_name})</span></div>
+            <WorkflowHeader
+              wf={wf}
+              busy={busy || loading}
+              onSave={(nextLabel, nextInitialState) => updateWorkflow(wf, nextLabel, nextInitialState)}
+              onRemove={() => removeWorkflow(wf)}
+            />
             <div className="mt-2 flex gap-2 flex-wrap items-center">
               <span className="text-sm text-gray-600">{tr("States:")}</span>
               {wf.states?.map((state) => (
@@ -197,6 +254,43 @@ export default function WorkflowsAdmin() {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function WorkflowHeader({ wf, busy, onSave, onRemove }: {
+  wf: Workflow;
+  busy: boolean;
+  onSave: (label: string, initialState: string) => Promise<void>;
+  onRemove: () => void;
+}) {
+  const { t: tr } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [label, setLabel] = useState(wf.label);
+  const [initialState, setInitialState] = useState(wf.initial_state);
+  if (!editing) {
+    return (
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-medium">{wf.label} <span className="text-gray-500 text-sm">({wf.machine_name})</span></div>
+        <span className="flex gap-2 shrink-0">
+          <button className="text-blue-600 text-xs disabled:opacity-50" disabled={busy} onClick={() => { setLabel(wf.label); setInitialState(wf.initial_state); setEditing(true); }}>{tr("Edit workflow")}</button>
+          <button className="text-red-600 text-xs disabled:opacity-50" disabled={busy} onClick={onRemove}>{tr("Delete workflow")}</button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      <input className="border rounded px-2 py-1 text-sm" aria-label={tr("Label")} value={label} onChange={(event) => setLabel(event.target.value)} />
+      <select className="border rounded px-2 py-1 text-sm" aria-label={tr("Initial state")} value={initialState} onChange={(event) => setInitialState(event.target.value)}>
+        {(wf.states || []).map((state) => <option key={state.id} value={state.state}>{state.label}</option>)}
+      </select>
+      <button className="bg-blue-600 text-white rounded px-2 py-1 text-xs disabled:opacity-50" disabled={busy || !label.trim()} onClick={async () => {
+        if (!label.trim()) return;
+        try { await onSave(label, initialState); setEditing(false); }
+        catch { /* The parent displays the API error and keeps this form open. */ }
+      }}>{tr("Save")}</button>
+      <button className="text-gray-600 text-xs" disabled={busy} onClick={() => setEditing(false)}>{tr("Cancel")}</button>
     </div>
   );
 }
@@ -286,9 +380,22 @@ function AddStateForm({ wf, busy, onAdd }: { wf: Workflow; busy: boolean; onAdd:
   const { t: tr } = useI18n();
   const [state, setState] = useState("");
   const [published, setPublished] = useState(false);
+  const stateInvalid = state.trim().length > 0 && !MACHINE_RE.test(state.trim());
   return (
     <div className="flex gap-1 items-center ml-2">
-      <input className="border rounded px-2 py-1 text-sm w-32" placeholder={tr("State machine name")} value={state} onChange={(event) => setState(event.target.value)} />
+      <input
+        className="border rounded px-2 py-1 text-sm w-32"
+        placeholder={tr("State machine name")}
+        value={state}
+        onChange={(event) => setState(event.target.value.toLowerCase())}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        dir="ltr"
+        pattern="[a-z][a-z0-9_]*"
+        maxLength={64}
+        aria-invalid={stateInvalid || undefined}
+      />
       <label className="text-xs flex items-center gap-1"><input type="checkbox" checked={published} onChange={(event) => setPublished(event.target.checked)} /> {tr("published")}</label>
       <button className="bg-gray-700 text-white rounded px-2 py-1 text-xs disabled:opacity-50" disabled={busy || !state.trim()} onClick={async () => {
         if (!state.trim()) return;

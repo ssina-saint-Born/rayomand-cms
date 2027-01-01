@@ -252,6 +252,7 @@ export async function applyTransition(
       }
       else {
         await db.execute("UPDATE revisions SET moderation_state=$1 WHERE id=$2 AND is_working=1", tr.to_state, reviewedRevisionId);
+        if (adapter.isPublished(row)) await adapter.setPublished(entityId, false);
       }
     }
     else {
@@ -272,7 +273,12 @@ export async function pendingItems(user?: User | null): Promise<Array<{ entityTa
        FROM revisions r JOIN posts p ON p.id=r.post_id
        JOIN model_entity_bundles b ON b.entity_table='posts' AND b.entity_id=p.id
        JOIN model_content_types ct ON ct.id=b.content_type_id
-      WHERE r.is_working=1 AND r.moderation_state IS NOT NULL AND ct.workflow_id IS NOT NULL
+      WHERE r.is_working=1 AND NULLIF(r.moderation_state,'') IS NOT NULL AND ct.workflow_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM model_workflow_states ws
+          WHERE ws.workflow_id=ct.workflow_id
+            AND ws.state=r.moderation_state AND ws.published=1
+        )
       ORDER BY r.post_id, r.id DESC`,
   );
   for (const r of posts) {

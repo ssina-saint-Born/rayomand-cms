@@ -1,5 +1,5 @@
 import { getDb, now, withTransaction } from "../db";
-import { getAllOptions, setOption } from "../options";
+import { deleteOption, getAllOptions, setOption } from "../options";
 import { parseJson } from "../shop/core";
 import {
   invalidateConfigCache,
@@ -15,13 +15,16 @@ import { isWorkflowStateInUse } from "./workflows";
 // slugs, never installation-specific row ids. Only the snapshot table's numeric
 // id identifies the stored snapshot itself.
 
+import { parseAccessRules } from "./access";
+import { validateLayoutInput, validateLayoutRegions, type LayoutRegion } from "./layouts";
+
 export const CONFIG_MANIFEST_FORMAT = "noma.modeling-config";
 export const CONFIG_MANIFEST_VERSION = 1;
 export const REDACTED_VALUE = "[REDACTED]";
 
 const MANIFEST_SECTIONS = [
   "options", "languages", "language_strings", "language_fallbacks", "slug_translations",
-  "content_types", "fields", "workflows", "views", "bundles",
+  "content_types", "fields", "workflows", "views", "layouts", "bundles",
 ] as const;
 type ManifestSection = (typeof MANIFEST_SECTIONS)[number];
 type JsonRecord = Record<string, unknown>;
@@ -110,6 +113,13 @@ export interface ConfigView extends ViewDefinition, LocalizedLabel {
   updated_at?: string;
 }
 
+export interface ConfigLayout {
+  machine_name: string;
+  label: string;
+  description: string;
+  regions: LayoutRegion[];
+}
+
 export interface ConfigBundle {
   entity_table: "posts" | "products" | "media";
   entity_id: number;
@@ -136,6 +146,7 @@ export interface ConfigManifest {
   fields: ConfigField[];
   workflows: ConfigWorkflow[];
   views: ConfigView[];
+  layouts: ConfigLayout[];
   bundles: ConfigBundle[];
   redaction?: RedactionSummary;
 }
@@ -152,6 +163,7 @@ export interface ManifestSummary {
   states: number;
   transitions: number;
   views: number;
+  layouts: number;
   bundles: number;
   localizedLabels: number;
   redacted: number;
@@ -324,6 +336,12 @@ function unique<T>(items: T[], key: (item: T) => string, path: string): T[] {
   return items;
 }
 
+function assertAccessRules(access: Record<string, unknown>, path: string): void {
+  if (!parseAccessRules(access).valid) {
+    throw new ConfigValidationError(`${path} contains invalid access rules.`);
+  }
+}
+
 function byName<T>(items: T[], key: (item: T) => string): Map<string, T> {
   return new Map(items.map((item) => [key(item), item]));
 }
@@ -463,6 +481,8 @@ function normalizeContentTypes(value: unknown, preferred: string): ConfigContent
     if (!isKnownEntityType(entityType)) throw new ConfigValidationError(`content_types.${index}.entity_type is unknown.`);
     const baseType = text(item.base_type, `content_types.${index}.base_type`, 64);
     if (baseType !== "post" && baseType !== "page" && baseType !== "custom") throw new ConfigValidationError(`content_types.${index}.base_type is invalid.`);
+    const access = jsonRecord(item.access ?? {}, `content_types.${index}.access`);
+    assertAccessRules(access, `content_types.${index}.access`);
     return {
       machine_name: machine(item.machine_name, `content_types.${index}.machine_name`),
       ...normalizeLabel(item, `content_types.${index}`, preferred),
@@ -471,7 +491,7 @@ function normalizeContentTypes(value: unknown, preferred: string): ConfigContent
       entity_type: entityType,
       workflow: item.workflow === null || item.workflow === undefined || item.workflow === ""
         ? null : machine(item.workflow, `content_types.${index}.workflow`),
-      access: jsonRecord(item.access ?? {}, `content_types.${index}.access`),
+      access,
       position: integer(item.position, `content_types.${index}.position`, -1000),
       ...(item.created_at === undefined ? {} : { created_at: text(item.created_at, `content_types.${index}.created_at`, 80) }),
     };
@@ -494,6 +514,7 @@ function normalizeFields(value: unknown, preferred: string): ConfigField[] {
     }
     const settings = jsonRecord(item.settings ?? {}, `fields.${index}.settings`);
     const access = jsonRecord(item.access ?? settings.access ?? {}, `fields.${index}.access`);
+    assertAccessRules(access, `fields.${index}.access`);
     settings.access = access;
     return {
       content_type: machine(item.content_type, `fields.${index}.content_type`),
@@ -615,6 +636,22 @@ function normalizeViews(value: unknown, preferred: string, model: Pick<ConfigMan
   return items.sort((a, b) => a.machine_name.localeCompare(b.machine_name));
 }
 
+function normalizeLayouts(value: unknown): ConfigLayout[] {
+  const items = array(value, "layouts").map((raw, index) => {
+    const item = object(raw, `layouts.${index}`);
+    const check = validateLayoutInput(item);
+    if (!check.ok) throw new ConfigValidationError(`layouts.${index} is invalid: ${check.errors[0]}`);
+    return {
+      machine_name: check.machine_name,
+      label: check.label,
+      description: check.description,
+      regions: check.regions,
+    };
+  });
+  unique(items, (item) => item.machine_name, "layouts");
+  return items.sort((a, b) => a.machine_name.localeCompare(b.machine_name));
+}
+
 function normalizeBundles(value: unknown): ConfigBundle[] {
   const items = array(value, "bundles").map((raw, index) => {
     const item = object(raw, `bundles.${index}`);
@@ -639,6 +676,9 @@ export function normalizeManifest(input: unknown): ConfigManifest {
     throw new ConfigValidationError("Unsupported configuration manifest format or version.");
   }
   for (const section of MANIFEST_SECTIONS) {
+    // "layouts" was added after v1 shipped; older v1 manifests and the legacy
+    // snapshot shape omit it, so they default to [] instead of failing.
+    if (section === "layouts") continue;
     if (!(section in root)) throw new ConfigValidationError(`manifest.${section} is required.`);
   }
   const options = normalizeOptions(root.options);
@@ -651,6 +691,7 @@ export function normalizeManifest(input: unknown): ConfigManifest {
   const contentTypes = normalizeContentTypes(root.content_types, preferred);
   const fields = normalizeFields(root.fields, preferred);
   const workflows = normalizeWorkflows(root.workflows, preferred);
+  const layouts = normalizeLayouts(root.layouts ?? []);
   const bundles = normalizeBundles(root.bundles);
   const views = normalizeViews(root.views, preferred, { content_types: contentTypes, fields, bundles });
   return {
@@ -666,6 +707,7 @@ export function normalizeManifest(input: unknown): ConfigManifest {
     fields,
     workflows,
     views,
+    layouts,
     bundles,
   };
 }
@@ -715,6 +757,7 @@ function normalizeLegacy(input: unknown): ConfigManifest {
     fields,
     workflows: workflowsInput,
     views: [],
+    layouts: [],
     bundles: [],
   });
 }
@@ -1133,6 +1176,7 @@ export function summarizeManifest(manifest: ConfigManifest): ManifestSummary {
     states: manifest.workflows.reduce((sum, workflow) => sum + workflow.states.length, 0),
     transitions: manifest.workflows.reduce((sum, workflow) => sum + workflow.transitions.length, 0),
     views: manifest.views.length,
+    layouts: manifest.layouts.length,
     bundles: manifest.bundles.length,
     localizedLabels,
     redacted: manifest.redaction?.count || 0,
@@ -1161,7 +1205,7 @@ export function compareManifests(currentInput: ConfigManifest, targetInput: Conf
   };
 }
 
-const PLAN_SECTIONS: ManifestSection[] = ["languages", "options", "workflows", "content_types", "fields", "views", "bundles", "language_strings", "language_fallbacks", "slug_translations"];
+const PLAN_SECTIONS: ManifestSection[] = ["languages", "options", "workflows", "content_types", "fields", "views", "layouts", "bundles", "language_strings", "language_fallbacks", "slug_translations"];
 
 function listKey(section: ManifestSection, item: unknown): string {
   if (section === "options") return "";
@@ -1190,6 +1234,30 @@ const LANGUAGE_METADATA_SECTIONS: ReadonlySet<ManifestSection> = new Set([
   "language_strings", "language_fallbacks", "slug_translations",
 ]);
 
+// Options that make the installation itself work. A portable manifest carries
+// content architecture, not the running site's identity, theme state or
+// runtime credentials, so omitting one from a sync must never delete it.
+const PROTECTED_SYSTEM_OPTIONS: ReadonlySet<string> = new Set([
+  // core site / auth / i18n / setup
+  "site_title", "site_url", "admin_email", "users_can_register", "default_role",
+  "default_language", "force_lang", "hide_default", "browser_detect", "media_support",
+  "multilingual_wizard_done", "privacy_page_id",
+  // theme and frontend state
+  "theme", "theme_engine", "theme_packs", "theme_licenses", "active_frontend",
+  "theme_vendor_base", "theme_install_fingerprint",
+  // runtime / subsystem settings
+  "shop_settings", "downloads_settings", "sms_settings",
+]);
+const PROTECTED_SYSTEM_OPTION_PREFIXES = ["access_", "shop_cart_coupon_", "sms_"] as const;
+
+export function isProtectedSystemOption(name: string): boolean {
+  if (PROTECTED_SYSTEM_OPTIONS.has(name)) return true;
+  if (PROTECTED_SYSTEM_OPTION_PREFIXES.some((prefix) => name.startsWith(prefix))) return true;
+  // Secret-bearing keys are withheld from exports, so a redacted manifest that
+  // omits one says nothing about whether the live credential should go away.
+  return isSecretKey(name);
+}
+
 export function buildImportPlan(currentInput: ConfigManifest, targetInput: ConfigManifest, mode: ImportMode = "merge", preservedSecrets: string[] = []): ImportPlan {
   if (mode !== "merge" && mode !== "sync") throw new ConfigValidationError("Import mode must be merge or sync.");
   const current = redactManifest(currentInput);
@@ -1207,7 +1275,12 @@ export function buildImportPlan(currentInput: ConfigManifest, targetInput: Confi
       const before = current.options;
       const after = target.options;
       for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
-        if (!(key in after)) { if (mode === "sync") remove(section, key); }
+        if (!(key in after)) {
+          if (mode === "sync") {
+            if (isProtectedSystemOption(key)) add(section, "preserve", key);
+            else remove(section, key);
+          }
+        }
         else if (!(key in before)) add(section, "create", key);
         else if (!same(before[key], after[key])) add(section, "update", key);
       }
@@ -1236,6 +1309,8 @@ export function buildImportPlan(currentInput: ConfigManifest, targetInput: Confi
     for (const key of removals.get(section) || []) add(section, "delete", key);
   }
   const diff = diffManifests(current, target);
+  const protectedOptionsRetained = mode === "sync"
+    && Object.keys(current.options).some((name) => !(name in target.options) && isProtectedSystemOption(name));
   return {
     mode,
     dryRun: true,
@@ -1248,6 +1323,7 @@ export function buildImportPlan(currentInput: ConfigManifest, targetInput: Confi
     warnings: [
       ...(mode === "merge" && diff.some((entry) => entry.kind === "deleted") ? ["Merge mode retains active entries omitted by the manifest."] : []),
       ...(diff.some((entry) => entry.kind === "deleted" && /^(language_strings|language_fallbacks|slug_translations)\./.test(entry.path)) ? ["Language metadata omitted by the manifest is preserved."] : []),
+      ...(protectedOptionsRetained ? ["Protected system and runtime options omitted by the manifest are retained."] : []),
     ],
   };
 }
@@ -1319,6 +1395,12 @@ export function validateManifestDependencies(current: ConfigManifest, target: Co
     }
     const check = validateView(view, customCatalog(model, view.base));
     if (!check.ok) throw new ConfigValidationError(`views.${view.machine_name} has an invalid field, filter, sort, display or pager definition.`);
+  }
+  for (const layout of target.layouts) {
+    const check = validateLayoutInput(layout);
+    if (!check.ok) throw new ConfigValidationError(`layouts.${layout.machine_name} has an invalid layout definition.`);
+    const regions = validateLayoutRegions(layout.regions);
+    if (!regions.ok) throw new ConfigValidationError(`layouts.${layout.machine_name} has invalid regions.`);
   }
   for (const bundle of target.bundles) {
     if (!contentTypes.has(bundle.content_type)) throw new ConfigValidationError(`bundles.${bundle.entity_table}.${bundle.entity_id} references a missing content type.`);
@@ -1395,7 +1477,7 @@ export function materializeLabelTranslations(input: ConfigManifest): ConfigManif
 export async function loadActiveConfig(): Promise<ConfigManifest> {
   const db = getDb();
   const options = await getAllOptions();
-  const [languageRows, stringRows, fallbackRows, slugRows, contentTypeRows, fieldRows, workflowRows, viewRows, bundleRows] = await Promise.all([
+  const [languageRows, stringRows, fallbackRows, slugRows, contentTypeRows, fieldRows, workflowRows, viewRows, layoutRows, bundleRows] = await Promise.all([
     db.many("SELECT * FROM languages ORDER BY position, id"),
     db.many("SELECT s.language_id,s.context,s.source,s.translation,l.slug AS language_slug FROM language_strings s LEFT JOIN languages l ON l.id=s.language_id ORDER BY s.id"),
     db.many("SELECT f.language_id,f.fallback_slug,f.position,l.slug AS language_slug FROM language_fallbacks f LEFT JOIN languages l ON l.id=f.language_id ORDER BY f.position,f.fallback_slug"),
@@ -1404,6 +1486,7 @@ export async function loadActiveConfig(): Promise<ConfigManifest> {
     db.many("SELECT * FROM model_fields ORDER BY position,id"),
     db.many("SELECT * FROM model_workflows ORDER BY id"),
     listViews(),
+    db.many("SELECT machine_name,label,description,regions FROM model_layouts ORDER BY id"),
     db.many("SELECT b.*,c.machine_name AS content_type FROM model_entity_bundles b LEFT JOIN model_content_types c ON c.id=b.content_type_id ORDER BY b.entity_table,b.entity_id"),
   ]);
   if ([...stringRows, ...fallbackRows, ...slugRows].some((row) => !row.language_slug)) throw new ConfigValidationError("Language metadata has orphaned rows.");
@@ -1453,6 +1536,15 @@ export async function loadActiveConfig(): Promise<ConfigManifest> {
       };
     }),
     views: viewRows.map(({ id: _id, ...view }) => ({ ...view, created_at: view.created_at, updated_at: view.updated_at })),
+    layouts: layoutRows.map((row) => {
+      let regions: unknown;
+      try { regions = typeof row.regions === "string" ? JSON.parse(row.regions) : row.regions ?? []; }
+      catch { throw new ConfigValidationError(`Layout '${String(row.machine_name)}' has invalid region data.`); }
+      return {
+        machine_name: String(row.machine_name), label: String(row.label), description: String(row.description || ""),
+        regions: Array.isArray(regions) ? regions : [],
+      };
+    }),
     bundles: bundleRows.map((row) => ({
       entity_table: row.entity_table as ConfigBundle["entity_table"], entity_id: Number(row.entity_id), entity_type: String(row.entity_type || ""),
       content_type: String(row.content_type), created_at: String(row.created_at),
@@ -1550,6 +1642,39 @@ async function validateDatabaseDependencies(target: ConfigManifest, current: Con
       }
     }
   }
+  const targetLayouts = new Set(target.layouts.map((item) => item.machine_name));
+  const removedLayouts = current.layouts.filter((layout) => !targetLayouts.has(layout.machine_name));
+  if (!removedLayouts.length) return;
+  const rows = await db.many("SELECT id,machine_name FROM model_layouts");
+  const byName = new Map(rows.map((row) => [String(row.machine_name), Number(row.id)]));
+  const removedIds = new Map<number, string>();
+  for (const layout of removedLayouts) {
+    const id = byName.get(layout.machine_name);
+    if (id !== undefined) removedIds.set(id, layout.machine_name);
+  }
+  if (!removedIds.size) return;
+  const removedNames = new Set(removedLayouts.map((layout) => layout.machine_name));
+  const posts = await db.many("SELECT id,content FROM posts");
+  for (const post of posts) {
+    let blocks: unknown;
+    try { blocks = JSON.parse(String(post.content || "[]")); }
+    catch { continue; }
+    if (!Array.isArray(blocks)) continue;
+    for (const block of blocks) {
+      if (!isRecord(block) || !isRecord(block.attrs)) continue;
+      if (block.type !== "layout" && block.type !== "section") continue;
+      // Same matching semantics as findReferencedLayout: numeric layout_id
+      // first, then the layout machine_name attribute.
+      const layoutId = Number(block.attrs.layout_id);
+      const byId = Number.isInteger(layoutId) && layoutId > 0 ? removedIds.get(layoutId) : undefined;
+      const byMachine = typeof block.attrs.machine_name === "string" ? block.attrs.machine_name : "";
+      const machine = byMachine && removedNames.has(byMachine) ? byMachine : undefined;
+      const referenced = byId || machine;
+      if (referenced) {
+        throw new ConfigValidationError(`Sync cannot remove layout '${referenced}' because it is referenced by post #${Number(post.id) || "?"}.`);
+      }
+    }
+  }
 }
 
 async function upsertManifest(target: ConfigManifest, current: ConfigManifest, mode: ImportMode): Promise<void> {
@@ -1615,6 +1740,11 @@ async function upsertManifest(target: ConfigManifest, current: ConfigManifest, m
     JSON.stringify(view.filters), JSON.stringify(view.sorts), JSON.stringify(view.pager), view.access, view.published ? 1 : 0,
     view.created_at || timestamp, view.updated_at || timestamp);
   }
+  for (const layout of target.layouts) {
+    await db.execute(`INSERT INTO model_layouts (machine_name,label,description,regions,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6)
+      ON CONFLICT(machine_name) DO UPDATE SET label=EXCLUDED.label,description=EXCLUDED.description,regions=EXCLUDED.regions,updated_at=EXCLUDED.updated_at`,
+    layout.machine_name, layout.label, layout.description, JSON.stringify(layout.regions), timestamp, timestamp);
+  }
   for (const bundle of target.bundles) {
     await db.execute(`INSERT INTO model_entity_bundles (entity_table,entity_id,entity_type,content_type_id,created_at) VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT(entity_table,entity_id) DO UPDATE SET entity_type=EXCLUDED.entity_type,content_type_id=EXCLUDED.content_type_id`,
@@ -1643,6 +1773,8 @@ async function upsertManifest(target: ConfigManifest, current: ConfigManifest, m
     }
     const targetViews = new Set(target.views.map((item) => item.machine_name));
     for (const view of current.views) if (!targetViews.has(view.machine_name)) await db.execute("DELETE FROM model_views WHERE machine_name=$1", view.machine_name);
+    const targetLayoutNames = new Set(target.layouts.map((item) => item.machine_name));
+    for (const layout of current.layouts) if (!targetLayoutNames.has(layout.machine_name)) await db.execute("DELETE FROM model_layouts WHERE machine_name=$1", layout.machine_name);
     const targetWorkflows = new Map(target.workflows.map((item) => [item.machine_name, item]));
     for (const workflow of current.workflows) {
       const next = targetWorkflows.get(workflow.machine_name);
@@ -1675,7 +1807,10 @@ async function upsertManifest(target: ConfigManifest, current: ConfigManifest, m
     }
     // Language strings, fallbacks and translated slugs are additive in sync:
     // omitting a translation must never make existing multilingual content vanish.
-    for (const [name] of Object.entries(current.options)) if (!(name in target.options)) await db.execute("DELETE FROM options WHERE name=$1", name);
+    for (const [name] of Object.entries(current.options)) {
+      if (name in target.options || isProtectedSystemOption(name)) continue;
+      await deleteOption(name);
+    }
   }
 }
 

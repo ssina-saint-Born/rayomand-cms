@@ -118,7 +118,7 @@ export function validateLayoutRegions(raw: unknown): LayoutValidationResult {
   const regionMachines = new Set<string>();
   const blockIds = new Set<string>();
   const regions: LayoutRegion[] = [];
-  value.slice(0, 50).forEach((region, index) => {
+  value.forEach((region, index) => {
     const path = `Region ${index + 1}`;
     if (!isRecord(region)) {
       errors.push(`${path}: region must be an object.`);
@@ -137,12 +137,13 @@ export function validateLayoutRegions(raw: unknown): LayoutValidationResult {
     }
     if (region.blocks.length > 200) errors.push(`${path}: a region can contain at most 200 blocks.`);
     const blocks: Block[] = [];
-    region.blocks.slice(0, 200).forEach((block, blockIndex) => {
+    region.blocks.forEach((block, blockIndex) => {
       const validated = validateBlock(block, `${path}, block ${blockIndex + 1}`, errors, blockIds);
       if (validated) blocks.push(validated);
     });
     regions.push({ id: String(region.id || ""), machine_name: String(region.machine_name || ""), label: String(region.label || ""), blocks });
   });
+  if (errors.length > 0) return { ok: false, errors, regions };
   try {
     if (JSON.stringify(regions).length > 1_000_000) errors.push("Layout is too large.");
   } catch { errors.push("Layout contains invalid values."); }
@@ -154,9 +155,10 @@ export function validateLayoutInput(input: Record<string, any>): { ok: boolean; 
   const source = isRecord(input) ? input : {};
   const machine_name = typeof source.machine_name === "string" ? source.machine_name.trim() : "";
   const label = typeof source.label === "string" ? source.label.trim() : "";
-  const description = typeof source.description === "string" ? source.description : "";
+  const description = typeof source.description === "string" ? source.description.trim() : "";
   if (!MACHINE_NAME.test(machine_name) || machine_name.length > 64) errors.push("Use lowercase letters, numbers and underscores for the machine name.");
-  if (!label || typeof source.label !== "string" || label.length > 160) errors.push("A layout label is required.");
+  if (source.label !== undefined && typeof source.label !== "string") errors.push("The layout label must be text.");
+  else if (!label || label.length > 160) errors.push("A layout label is required.");
   if (source.description !== undefined && typeof source.description !== "string") errors.push("The layout description must be text.");
   if (description.length > 2000) errors.push("The layout description is too long.");
   const checked = validateLayoutRegions(source.regions);

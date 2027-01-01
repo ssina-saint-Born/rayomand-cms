@@ -34,49 +34,67 @@ export default function ModerationAdmin() {
         fetch("/api/modeling/layouts").catch(() => null),
       ]);
       const data = await pendingResponse.json();
+      if (!pendingResponse.ok) {
+        setError(data?.error || tr("Could not load pending moderation items."));
+        return;
+      }
       setItems(data.items || data);
       if (layoutsResponse?.ok) setLayouts(await layoutsResponse.json());
     }
-    catch { /* ignore */ }
-  }, []);
+    catch {
+      setError(tr("Could not load pending moderation items."));
+    }
+  }, [tr]);
   useEffect(() => { load(); }, [load]);
 
   async function viewDetail(item: PendingItem) {
     const key = `${item.entityTable}-${item.entityId}`;
     setError("");
-    const r = await fetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}`);
-    const data = await r.json();
-    if (!r.ok) { setError(data.error || tr("Could not load moderation detail")); return; }
-    setDetails((current) => ({ ...current, [key]: data }));
+    try {
+      const r = await fetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}`);
+      const data = await r.json();
+      if (!r.ok) { setError(data.error || tr("Could not load moderation detail")); return; }
+      setDetails((current) => ({ ...current, [key]: data }));
+    }
+    catch {
+      setError(tr("Could not load moderation detail"));
+    }
   }
 
   async function apply(item: PendingItem, transition: Transition) {
     const key = `${item.entityTable}-${item.entityId}`;
     setBusy(`${key}-${transition.id}`);
     setError("");
-    const r = await apiFetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}/transition`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        transition_id: transition.id,
-        ...(details[key]?.workingRevision ? { revision_id: details[key].workingRevision!.id } : {}),
-      }),
-    });
-    const data = await r.json();
-    setBusy("");
-    if (!r.ok) { setError(data.error || tr("Transition failed")); return; }
-    await load();
-    const refreshed = await fetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}`);
-    if (refreshed.ok) {
-      const detail = await refreshed.json();
-      setDetails((current) => ({ ...current, [key]: detail }));
+    try {
+      const r = await apiFetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}/transition`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          transition_id: transition.id,
+          ...(details[key]?.workingRevision ? { revision_id: details[key].workingRevision!.id } : {}),
+        }),
+      });
+      const data = await r.json();
+      if (!r.ok) { setError(data.error || tr("Transition failed")); return; }
+      await load();
+      const refreshed = await fetch(`/api/modeling/moderation/${item.entityTable}/${item.entityId}`);
+      if (refreshed.ok) {
+        const detail = await refreshed.json();
+        setDetails((current) => ({ ...current, [key]: detail }));
+      }
+    }
+    catch {
+      setError(tr("Transition failed"));
+    }
+    finally {
+      setBusy("");
     }
   }
 
   return (
     <div className="p-6 max-w-5xl">
       <h1 className="text-xl font-bold mb-4">{tr("Moderation Inbox")}</h1>
-      {error && <div className="text-red-600 mb-4">{error}</div>}
+      {error && <div className="text-red-600 mb-4" role="alert">{error}</div>}
       {items.length === 0 ? (
         <p className="text-gray-500">{tr("No pending moderation items.")}</p>
       ) : (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useI18n } from "@/components/LanguageProvider";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 
 type ViewBase = "posts" | "products" | "media";
 type ViewDisplay = "list" | "table" | "grid";
@@ -120,6 +120,11 @@ export default function ViewsAdmin() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error]);
 
   const load = useCallback(async () => {
     try {
@@ -229,7 +234,26 @@ export default function ViewsAdmin() {
       setItems((current) => current.map((view) => view.id === data.id ? data : view));
       setDirty(false);
       setNotice(tr("View saved."));
-      await refreshPreview(data.id, 1, filterValues);
+      // A failed preview refresh must not make a successful save look failed.
+      // Refresh inline (not via refreshPreview) so this save owns the busy lock.
+      try {
+        const query = new URLSearchParams();
+        for (const [field, value] of Object.entries(filterValues)) {
+          if (value !== "") query.set(field, value);
+        }
+        const previewResponse = await fetch(`/api/modeling/views/${data.id}/render?${query.toString()}`);
+        const previewData = await previewResponse.json();
+        if (previewResponse.ok) {
+          setPreview(previewData);
+          setPreviewPage(previewData.page || 1);
+        }
+        else {
+          setPreview(null);
+        }
+      }
+      catch {
+        setPreview(null);
+      }
     }
     catch (e: any) {
       setError(e.message);
@@ -362,7 +386,19 @@ export default function ViewsAdmin() {
             <input className="rm-input block mt-1" value={newLabel} onChange={(event) => setNewLabel(event.target.value)} placeholder={tr("Latest posts")} />
           </label>
           <label className="text-sm">{tr("Machine name")}
-            <input className="rm-input block mt-1 font-mono" value={newMachine} onChange={(event) => setNewMachine(event.target.value)} placeholder="latest_posts" />
+            <input
+              className="rm-input block mt-1 font-mono"
+              value={newMachine}
+              dir="ltr"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              inputMode="text"
+              pattern="[a-z][a-z0-9_]{0,63}"
+              maxLength={64}
+              onChange={(event) => setNewMachine(event.target.value.toLowerCase())}
+              placeholder="latest_posts"
+            />
           </label>
           <label className="text-sm">{tr("Base")}
             <select className="rm-input block mt-1" value={newBase} onChange={(event) => setNewBase(event.target.value as ViewBase)}>
@@ -373,7 +409,7 @@ export default function ViewsAdmin() {
         </div>
       </section>
 
-      {error && <div className="ry-notice text-rm-red bg-red-50 mb-4" role="alert">{error}</div>}
+      {error && <div ref={errorRef} className="ry-notice text-rm-red bg-red-50 mb-4" role="alert">{error}</div>}
       {notice && <div className="ry-notice text-rm-green bg-green-50 mb-4" role="status">{notice}</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-[290px_minmax(0,1fr)] gap-5">
@@ -383,13 +419,13 @@ export default function ViewsAdmin() {
             {items.map((view) => <li key={view.id} className={`border rounded-lg p-3 ${draft?.id === view.id ? "border-rm-blue bg-blue-50" : "border-rm-border"}`}>
               <button type="button" className="text-start w-full" onClick={() => openView(view)}>
                 <span className="font-medium text-rm-dark block">{view.label}</span>
-                <span className="text-xs text-rm-muted font-mono block">{view.machine_name}</span>
+                <span className="text-xs text-rm-muted font-mono block" dir="ltr">{view.machine_name}</span>
                 <span className="text-xs text-rm-muted block mt-1">{tr(BASE_LABELS[view.base])} · {tr(view.display)} · {tr(view.access)}</span>
                 {dirty && draft?.id === view.id && <span className="text-xs text-rm-yellow block">{tr("Unsaved changes")}</span>}
               </button>
               <div className="flex gap-2 mt-2">
                 <button type="button" className="text-xs text-rm-blue" onClick={() => openView(view)}>{tr("Edit / preview")}</button>
-                <button type="button" className="text-xs text-rm-red ms-auto" onClick={() => removeView(view)}>{tr("Delete")}</button>
+                <button type="button" className="text-xs text-rm-red ms-auto" disabled={busy} onClick={() => removeView(view)}>{tr("Delete")}</button>
               </div>
             </li>)}
           </ul>}
@@ -400,7 +436,7 @@ export default function ViewsAdmin() {
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h2 className="font-semibold text-rm-dark">{tr("Definition")}</h2>
-                <p className="text-xs text-rm-muted font-mono">#{draft.id} · {draft.machine_name}</p>
+                <p className="text-xs text-rm-muted font-mono" dir="ltr">#{draft.id} · {draft.machine_name}</p>
               </div>
               <button type="button" className="rm-btn rm-btn-primary" disabled={busy} onClick={saveView}>{tr("Save view")}</button>
             </div>
@@ -409,7 +445,18 @@ export default function ViewsAdmin() {
                 <input className="rm-input block mt-1" value={draft.label} onChange={(event) => patchDraft({ label: event.target.value })} />
               </label>
               <label className="text-sm">{tr("Machine name")}
-                <input className="rm-input block mt-1 font-mono" value={draft.machine_name} onChange={(event) => patchDraft({ machine_name: event.target.value })} />
+                <input
+                  className="rm-input block mt-1 font-mono"
+                  value={draft.machine_name}
+                  dir="ltr"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  inputMode="text"
+                  pattern="[a-z][a-z0-9_]{0,63}"
+                  maxLength={64}
+                  onChange={(event) => patchDraft({ machine_name: event.target.value.toLowerCase() })}
+                />
               </label>
               <label className="text-sm">{tr("Base")}
                 <select className="rm-input block mt-1" value={draft.base} onChange={(event) => changeBase(event.target.value as ViewBase)}>
@@ -432,7 +479,18 @@ export default function ViewsAdmin() {
                 </select>
               </label>
               <label className="text-sm">{tr("Items per page")}
-                <input className="rm-input block mt-1" type="number" min={1} max={100} value={draft.pager.per_page} onChange={(event) => patchDraft({ pager: { ...draft.pager, per_page: Number(event.target.value) } })} />
+                <input
+                  className="rm-input block mt-1"
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={draft.pager.per_page}
+                  onChange={(event) => {
+                    const value = Math.floor(Number(event.target.value));
+                    if (!Number.isFinite(value) || value < 1) return;
+                    patchDraft({ pager: { ...draft.pager, per_page: Math.min(100, value) } });
+                  }}
+                />
               </label>
               <label className="flex items-center gap-2 text-sm mt-6">
                 <input type="checkbox" checked={draft.published} onChange={(event) => patchDraft({ published: event.target.checked })} />
@@ -458,7 +516,7 @@ export default function ViewsAdmin() {
             {draft.fields.length ? <ol className="space-y-2">
               {draft.fields.map((selection, index) => <li key={selection.field} className="flex flex-wrap items-center gap-2 border border-rm-border rounded-lg p-2">
                 <span className="text-xs text-rm-muted w-5">{index + 1}</span>
-                <span className="font-mono text-sm min-w-40">{selection.field}</span>
+                <span className="font-mono text-sm min-w-40" dir="ltr">{selection.field}</span>
                 <input className="rm-input flex-1 min-w-40" value={selection.label || ""} placeholder={tr("Column label")} onChange={(event) => updateSelectedField(index, { label: event.target.value })} />
                 <button type="button" className="rm-btn rm-btn-secondary text-xs" disabled={index === 0} onClick={() => patchDraft({ fields: moveItem(draft.fields, index, -1) })}>{tr("Up")}</button>
                 <button type="button" className="rm-btn rm-btn-secondary text-xs" disabled={index === draft.fields.length - 1} onClick={() => patchDraft({ fields: moveItem(draft.fields, index, 1) })}>{tr("Down")}</button>

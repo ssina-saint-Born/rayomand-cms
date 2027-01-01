@@ -102,7 +102,7 @@ function postAdapter(et: EntityTypeDef): EntityAdapter {
           tag_ids: snapshot.tag_ids,
           scheduled_at: snapshot.scheduled_at,
           lang: snapshot.lang,
-        });
+        }, { skipRevision: true });
         if (snapshot.seo && typeof snapshot.seo === "object")
           await setMetaBatch(id, snapshot.seo as Record<string, string>);
         const postType = String(snapshot.post_type || "post") as "post" | "page";

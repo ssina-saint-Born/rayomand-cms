@@ -320,7 +320,7 @@ export async function createPost(input: PostInput, authorId: number): Promise<nu
         return id;
     });
 }
-export async function updatePost(id: number, input: Partial<PostInput>): Promise<void> {
+export async function updatePost(id: number, input: Partial<PostInput>, opts?: { skipRevision?: boolean }): Promise<void> {
     return withTransaction(async () => {
         const db = getDb();
         const existing = (await db.one("SELECT * FROM posts WHERE id=$1", id)) as any;
@@ -355,7 +355,9 @@ export async function updatePost(id: number, input: Partial<PostInput>): Promise
         if (input.category_ids || input.tag_ids)
             (await saveTerms(id, input.category_ids, input.tag_ids));
         // revision snapshot
-        (await db.execute("INSERT INTO revisions (post_id,title,content,author_id,created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id", id, input.title !== undefined ? input.title : existing.title, input.content !== undefined ? JSON.stringify(input.content) : existing.content, existing.author_id, t));
+        if (!opts?.skipRevision) {
+            (await db.execute("INSERT INTO revisions (post_id,title,content,author_id,created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id", id, input.title !== undefined ? input.title : existing.title, input.content !== undefined ? JSON.stringify(input.content) : existing.content, existing.author_id, t));
+        }
     });
 }
 export async function saveTerms(postId: number, categoryIds?: number[], tagIds?: number[]): Promise<void> {
