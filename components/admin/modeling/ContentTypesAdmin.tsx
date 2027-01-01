@@ -1,7 +1,7 @@
 "use client";
 import { useI18n } from "@/components/LanguageProvider";
 import { apiFetch } from "@/lib/client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 
 type Translate = (text: string, values?: Record<string, string | number>) => string;
 interface Field {
@@ -46,6 +46,7 @@ interface FieldInput {
 }
 
 const ACCESS_ROLES = new Set(["administrator", "editor", "author", "contributor", "subscriber", "customer"]);
+const MACHINE_RE = /^[a-z][a-z0-9_]*$/;
 const ACCESS_ROLE_KEYS = new Set(["view_roles", "edit_roles", "create_roles", "delete_roles"]);
 const ACCESS_OWNER_KEYS = new Set(["owner", "owners", "owner_view", "owner_edit", "owner_delete"]);
 
@@ -318,12 +319,18 @@ function ContentTypeForm({ initial, workflows, busy, onSave, onCancel }: {
   const [workflowId, setWorkflowId] = useState(initial?.workflow_id?.toString() || "");
   const [access, setAccess] = useState(JSON.stringify(initial?.access ?? {}, null, 2));
   const [error, setError] = useState("");
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const machineInvalid = !initial && machine.trim().length > 0 && !MACHINE_RE.test(machine.trim());
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
     if (!label.trim()) { setError(tr("A label is required.")); return; }
-    if (!initial && !/^[a-z][a-z0-9_]*$/.test(machine.trim())) { setError(tr("Use lowercase letters, numbers and underscores.")); return; }
+    if (!initial && !MACHINE_RE.test(machine.trim())) { setError(tr("Use lowercase letters, numbers and underscores.")); return; }
     try {
       await onSave({
         ...(!initial ? { machine_name: machine.trim() } : {}),
@@ -339,13 +346,27 @@ function ContentTypeForm({ initial, workflows, busy, onSave, onCancel }: {
   return (
     <form className="border rounded p-4 mb-6 space-y-3" onSubmit={submit}>
       <h2 className="font-semibold">{initial ? tr("Edit content type") : tr("New content type")}</h2>
-      {error && <div className="text-red-600 text-sm" role="alert">{error}</div>}
+      {error && <div ref={errorRef} className="text-red-600 text-sm" role="alert">{error}</div>}
       <div className="grid gap-3 md:grid-cols-2">
         <label className="text-sm space-y-1 block">{tr("Label")}
           <input className="border rounded px-3 py-2 w-full" value={label} onChange={(event) => setLabel(event.target.value)} required maxLength={160} />
         </label>
         <label className="text-sm space-y-1 block">{tr("Machine name (lowercase_underscore)")}
-          <input className="border rounded px-3 py-2 w-full bg-gray-50" value={machine} onChange={(event) => setMachine(event.target.value)} required={!initial} readOnly={!!initial} />
+          <input
+            className="border rounded px-3 py-2 w-full bg-gray-50"
+            value={machine}
+            onChange={(event) => setMachine(event.target.value.toLowerCase())}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            inputMode="text"
+            dir="ltr"
+            aria-invalid={machineInvalid || undefined}
+            aria-describedby={machineInvalid ? "machine-name-error" : undefined}
+            required={!initial}
+            readOnly={!!initial}
+          />
+          {machineInvalid && <span id="machine-name-error" className="block text-red-600 text-xs" role="alert">{tr("Use lowercase letters, numbers and underscores.")}</span>}
         </label>
         <label className="text-sm space-y-1 block">{tr("Description")}
           <textarea className="border rounded px-3 py-2 w-full" value={description} onChange={(event) => setDescription(event.target.value)} rows={2} />
@@ -371,10 +392,11 @@ function ContentTypeForm({ initial, workflows, busy, onSave, onCancel }: {
         <textarea className="border rounded px-3 py-2 w-full font-mono text-xs" dir="ltr" rows={6} value={access} onChange={(event) => setAccess(event.target.value)} aria-describedby="access-rules-help" />
         <span id="access-rules-help" className="block text-gray-500 text-xs">{tr("Use a JSON object with view_roles, edit_roles, create_roles, delete_roles arrays and owner_view, owner_edit, owner_delete booleans. {} keeps the default manager and owner permissions; invalid rules block non-manager access.")}</span>
       </label>
-      <div className="flex gap-2">
-        <button className="bg-blue-600 text-white rounded px-4 py-2 disabled:opacity-50" disabled={busy}>{tr("Save")}</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 disabled:opacity-50" disabled={busy}>{tr("Save")}</button>
         <button type="button" className="border rounded px-4 py-2" disabled={busy} onClick={onCancel}>{tr("Cancel")}</button>
       </div>
+      {error && <p className="text-red-600 text-sm" role="alert">{error}</p>}
     </form>
   );
 }
