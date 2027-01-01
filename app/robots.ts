@@ -28,7 +28,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
   addBotRule("GPTBot", discovery.robots.bots.gptbot);
   addBotRule("CCBot", discovery.robots.bots.ccbot);
   const sitemaps = origin ? [`${origin}/sitemap.xml`] : [];
-  if (origin && discovery.news_enabled) sitemaps.push(`${origin}/sitemap-news.xml`);
-  if (origin && discovery.video_enabled) sitemaps.push(`${origin}/sitemap-video.xml`);
+  if (origin && discovery.enabled && discovery.news_enabled) sitemaps.push(`${origin}/sitemap-news.xml`);
+  if (origin && discovery.enabled && discovery.video_enabled) sitemaps.push(`${origin}/sitemap-video.xml`);
   return { rules, sitemap: sitemaps.length ? sitemaps : undefined, host: origin || undefined };
 }

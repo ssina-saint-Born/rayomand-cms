@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 
 export async function GET() {
   const [catalog, site] = await Promise.all([getDiscoveryCatalog(), getSettings()]);
-  if (!catalog.origin || !catalog.settings.schema_aggregation_enabled) return Response.json({ error: "Not found" }, { status: 404 });
+  if (!catalog.origin || !catalog.settings.enabled || !catalog.settings.schema_aggregation_enabled) return Response.json({ error: "Not found" }, { status: 404 });
   const [person, bindings, templates, representations] = await Promise.all([
     catalog.settings.person_user_id ? getPerson(catalog.settings.person_user_id) : null,
     listAllSchemaBindings(), listSchemaTemplates(), listRepresentations(),

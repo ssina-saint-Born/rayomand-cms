@@ -15,7 +15,8 @@ export async function POST(req: Request) {
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail("Forbidden", 403);
     await recordDiscoveryHit(Number(body.rule_id), String(body.path || "/").slice(0, 4096), String(body.referrer || "").slice(0, 2048));
     return ok({ recorded: true });
-  } catch {
-    return ok({ recorded: false });
+  } catch (error) {
+    console.error("[discovery] redirect hit could not be recorded:", error instanceof Error ? error.message : String(error));
+    return fail("Unable to record the redirect hit.", 500);
   }
 }

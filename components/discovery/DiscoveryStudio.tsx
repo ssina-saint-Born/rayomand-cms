@@ -423,11 +423,11 @@ function AdminOnly() {
   return <Notice type="info">{t("This section is available to administrators only.")}</Notice>;
 }
 
-function Metric({ label, value, detail, loading, error, onOpen }: { label: string; value: string; detail?: string; loading: boolean; error?: string; onOpen?: () => void }) {
+function Metric({ label, value, detail, loading, error, unavailable = false, onOpen }: { label: string; value: string; detail?: string; loading: boolean; error?: string; unavailable?: boolean; onOpen?: () => void }) {
   const { t } = useI18n();
   const content = <div className="rm-admin-card p-4 text-start">
     <p className="text-xs font-medium text-rm-muted">{t(label)}</p>
-    <p className="mt-2 text-2xl font-semibold text-rm-dark">{loading ? "…" : error ? t("Unavailable") : value}</p>
+    <p className="mt-2 text-2xl font-semibold text-rm-dark">{loading ? "…" : error ? t("Unavailable") : unavailable ? t("Editor access required") : value}</p>
     {detail && <p className="mt-1 text-[11px] text-rm-muted">{t(detail)}</p>}
   </div>;
   return onOpen ? <button type="button" className="block w-full" onClick={onOpen}>{content}</button> : content;
@@ -443,12 +443,12 @@ function OverviewTab({ isAdmin, canEdit, onOpen }: { isAdmin: boolean; canEdit: 
   const stale = useRemoteData<Paged<Dict>>(canEdit ? "/api/discovery/workouts/stale?per_page=1" : null, EMPTY_PAGED, parsePaged);
   const totalHits = redirects.data.reduce((sum, row) => sum + numberValue(row.hits), 0);
   const outputs = [
-    { label: "Sitemap", path: "/sitemap.xml" },
-    { label: "Robots", path: "/robots.txt" },
-    { label: "LLMs", path: "/llms.txt" },
-    { label: "News sitemap", path: "/sitemap-news.xml" },
-    { label: "Video sitemap", path: "/sitemap-video.xml" },
-    { label: "Knowledge graph", path: "/discovery-graph.json" },
+    { label: "Sitemap", path: "/sitemap.xml", enabled: settings.data.enabled },
+    { label: "Robots", path: "/robots.txt", enabled: true },
+    { label: "LLMs", path: "/llms.txt", enabled: settings.data.enabled && settings.data.llms_enabled },
+    { label: "News sitemap", path: "/sitemap-news.xml", enabled: settings.data.enabled && settings.data.news_enabled },
+    { label: "Video sitemap", path: "/sitemap-video.xml", enabled: settings.data.enabled && settings.data.video_enabled },
+    { label: "Knowledge graph", path: "/discovery-graph.json", enabled: settings.data.enabled && settings.data.schema_aggregation_enabled },
   ];
   const settingRows: Array<[string, boolean]> = [
     ["Search Intelligence", settings.data.enabled],
@@ -469,7 +469,7 @@ function OverviewTab({ isAdmin, canEdit, onOpen }: { isAdmin: boolean; canEdit: 
         <Metric label={t("Exact orphans")} value={String(orphans.data.pagination.total)} loading={orphans.loading} error={orphans.error} onOpen={() => onOpen("links")} />
         <Metric label={t("Orphan candidates")} value={String(candidates.data.pagination.total)} loading={candidates.loading} error={candidates.error} onOpen={() => onOpen("links")} />
         <Metric label={t("Stale cornerstones")} value={String(stale.data.pagination.total)} loading={stale.loading} error={stale.error} onOpen={() => onOpen("links")} />
-        <Metric label={t("Sitemap page size")} value={isAdmin ? String(settings.data.sitemap_page_size) : t("Unavailable")} loading={settings.loading} error={settings.error} onOpen={isAdmin ? () => onOpen("defaults") : undefined} />
+        <Metric label={t("Sitemap page size")} value={isAdmin ? String(settings.data.sitemap_page_size) : ""} unavailable={!isAdmin} loading={settings.loading} error={settings.error} onOpen={isAdmin ? () => onOpen("defaults") : undefined} />
       </div>
     </Card>
     <div className="grid gap-5 lg:grid-cols-2">
@@ -477,7 +477,10 @@ function OverviewTab({ isAdmin, canEdit, onOpen }: { isAdmin: boolean; canEdit: 
         <p className="mb-4 text-xs leading-relaxed text-rm-muted">{t("Open the native public endpoints. Availability depends on the saved output settings and your public site URL.")}</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {outputs.map((output) => <a key={output.path} href={output.path} target="_blank" rel="noreferrer" className="rm-btn rm-btn-secondary justify-between">
-            <span>{t(output.label)}</span><code dir="ltr">{output.path}</code>
+            <span className="flex items-center gap-2">
+              {t(output.label)}
+              <span className={output.enabled ? "rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-rm-green" : "rounded-full bg-rm-gray px-2 py-0.5 text-[11px] font-medium text-rm-muted"}>{output.enabled ? t("Enabled") : t("Disabled")}</span>
+            </span><code dir="ltr">{output.path}</code>
           </a>)}
         </div>
       </Card>

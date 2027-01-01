@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 
 export async function GET() {
   const catalog = await getDiscoveryCatalog();
-  if (!catalog.origin || !catalog.settings.llms_enabled) return new Response("Not found", { status: 404 });
+  if (!catalog.origin || !catalog.settings.enabled || !catalog.settings.llms_enabled) return new Response("Not found", { status: 404 });
   const lines = [
     `# ${catalog.siteTitle.replace(/[\r\n]+/g, " ")}`,
     "",

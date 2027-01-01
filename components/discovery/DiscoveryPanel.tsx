@@ -113,6 +113,7 @@ export default function DiscoveryPanel({
   const [linkBusy, setLinkBusy] = useState(false);
   const [rewriteMode, setRewriteMode] = useState<"rewrite" | "summarize" | null>(null);
   const [rewriteText, setRewriteText] = useState("");
+  const [aiStatus, setAiStatus] = useState<{ enabled: boolean; consent: boolean; provider: boolean } | null>(null);
   const profile = value.profile;
   const primary = value.keyphrases.find((item) => item.phrase.trim())?.phrase || "";
   const path = kind === "product" ? `/collection/items/${slug}` : `/read/${slug}`;
@@ -121,6 +122,17 @@ export default function DiscoveryPanel({
     setSchemaText(JSON.stringify(value.profile.schema_json || {}, null, 2));
     setSchemaError("");
   }, [value.profile.schema_json]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ enabled?: boolean; consent?: boolean; provider?: { configured?: boolean } }>("/api/discovery/ai/status")
+      .then((status) => {
+        if (cancelled) return;
+        setAiStatus({ enabled: status?.enabled === true, consent: status?.consent === true, provider: status?.provider?.configured === true });
+      })
+      .catch(() => { if (!cancelled) setAiStatus({ enabled: false, consent: false, provider: false }); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     setAnalysis(null);
@@ -168,7 +180,7 @@ export default function DiscoveryPanel({
           twitter_title: profile.twitter_title || "",
           twitter_description: profile.twitter_description || "",
           twitter_image: profile.twitter_image || "",
-          alignment: "left",
+          alignment: locale === "fa" ? "right" : "left",
           cornerstone: !!profile.cornerstone,
           noindex: profile.robots_index === "noindex",
           entity_type: kind,
@@ -195,7 +207,7 @@ export default function DiscoveryPanel({
       });
       setLinkSuggestions(result.items || []);
     } catch (caught: any) {
-      setError(caught?.message || "Unable to suggest internal links.");
+      setError(caught?.message || tr("Unable to suggest internal links."));
     } finally {
       setLinkBusy(false);
     }
@@ -207,13 +219,19 @@ export default function DiscoveryPanel({
     setRewriteText("");
     setError("");
     try {
+      const status = await api<{ enabled?: boolean; consent?: boolean; provider?: { configured?: boolean } }>("/api/discovery/ai/status");
+      const current = { enabled: status?.enabled === true, consent: status?.consent === true, provider: status?.provider?.configured === true };
+      setAiStatus(current);
+      if (!current.enabled) throw new Error("An administrator must enable AI assistance before proposals can be generated.");
+      if (!current.consent) throw new Error("AI consent is required. Grant consent in Search Intelligence.");
+      if (!current.provider) throw new Error("An administrator must configure an approved provider first.");
       const result = await api<{ text: string }>("/api/discovery/ai/rewrite", {
         method: "POST",
         body: JSON.stringify({ kind, id, mode, consent: true }),
       });
       setRewriteText(result.text || "");
     } catch (caught: any) {
-      setError(caught?.message || "Unable to generate advisory text.");
+      setError(caught?.message || tr("Unable to generate advisory text."));
     } finally {
       setRewriteMode(null);
     }
@@ -357,6 +375,10 @@ export default function DiscoveryPanel({
               </button>
             </div>
             {!id && <p className="text-[11px] text-rm-muted">{tr("Save the content before requesting AI writing assistance.")}</p>}
+            {aiStatus && (!aiStatus.enabled || !aiStatus.consent || !aiStatus.provider) && <p role="status" className="text-[11px] rounded px-3 py-2 bg-amber-50 text-amber-800">
+              {!aiStatus.enabled ? tr("An administrator must enable AI assistance before proposals can be generated.") : !aiStatus.consent ? tr("AI consent is required. Grant consent in Search Intelligence.") : tr("An administrator must configure an approved provider first.")}{" "}
+              <a href="/studio/discovery" className="underline">{tr("Search Intelligence")}</a>
+            </p>}
             {rewriteText && <textarea className="rm-input min-h-[160px]" readOnly dir="auto" value={rewriteText}/>}
             <p className="text-[11px] text-rm-muted">{tr("Advisory only. Review the text and apply changes manually; nothing is saved or published automatically. Requires saved content, consent, and an approved provider.")}</p>
           </div>
